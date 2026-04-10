@@ -2,9 +2,16 @@
 
 **一款现代化、轻量级、安全的 Mihomo GUI 客户端**
 
-![Home](assets/screenshot-home.png)
-![Dark](assets/screenshot-dark.png)
-![Settings](assets/screenshot-settings.png)
+![主页 - 浅色模式](https://raw.githubusercontent.com/Juwan-Hwang/Zephyr/main/assets/screenshot-home.png)
+
+<details>
+<summary>📷 更多截图</summary>
+
+| 设置页面 | 深色模式 |
+|:---:|:---:|
+| ![设置](https://raw.githubusercontent.com/Juwan-Hwang/Zephyr/main/assets/screenshot-settings.png) | ![深色模式](https://raw.githubusercontent.com/Juwan-Hwang/Zephyr/main/assets/screenshot-dark.png) |
+
+</details>
 
 ## 简介
 
