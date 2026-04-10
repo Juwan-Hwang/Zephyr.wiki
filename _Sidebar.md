@@ -3,7 +3,7 @@
 * [[Home]]
 * [[Features]]
 * [[Installation]]
-* [[Build-from-Source]]
+* [[BuildGuide]]
 * [[Configuration]]
 * [[Security]]
 * [[Architecture]]
