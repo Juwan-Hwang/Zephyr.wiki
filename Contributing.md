@@ -4,7 +4,7 @@
 
 ## 开发环境搭建
 
-详见 [[Build-from-Source]]。
+详见 [[BuildGuide]]。
 
 ## 代码规范
 
