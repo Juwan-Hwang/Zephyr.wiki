@@ -39,7 +39,7 @@ Zephyr 基于 [Tauri v2](https://tauri.app/) 和原生 Web 技术构建，专注
 
 - [[Features]] — 功能特性
 - [[Installation]] — 安装指南
-- [[Build-from-Source]] — 从源码构建
+- [[BuildGuide]] — 从源码构建
 - [[Configuration]] — 配置说明
 - [[Security]] — 安全架构
 - [[Architecture]] — 系统架构
