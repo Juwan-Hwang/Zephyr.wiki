@@ -208,7 +208,7 @@ connect-src 'self' ws://127.0.0.1:* http://127.0.0.1:* ipc://localhost http://ip
 
 ## 11. CI/CD 安全扫描
 
-10 个独立安全 Job，详见 [[Contributing#安全扫描|安全扫描]]。
+10 个独立安全 Job，详见 [[Contributing]]。
 
 ## 12. Semgrep 自定义规则
 
