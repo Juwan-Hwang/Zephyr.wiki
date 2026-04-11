@@ -918,7 +918,7 @@ flowchart TD
     E -->|取消| F[操作取消]
     E -->|确认| G[执行 PowerShell<br/>CheckNetIsolation 命令]
 
-    G --> H[自动豁免所有非框架 UWP 应用<br/>Get-AppxPackage | IsFramework -eq $false]
+    G --> H[自动豁免所有非框架 UWP 应用<br/>Get-AppxPackage &#124; IsFramework -eq $false]
 
     H --> K[逐个添加环回豁免规则<br/>CheckNetIsolation LoopbackExempt -a]
     K --> L{所有规则添加成功?}
