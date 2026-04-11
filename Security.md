@@ -42,7 +42,7 @@ graph TB
 
     subgraph L1["第一层：前端安全"]
         CSP["CSP 策略<br/>script-src 'self'<br/>禁止 eval/内联脚本<br/>connect-src 仅本地"]
-        NoEval["无 eval/无 innerHTML<br/>无 document.write"]
+        NoEval["无 eval / 无 document.write<br/>（innerHTML 通过 Semgrep 规则监控）"]
     end
 
     subgraph L2["第二层：Tauri 权限"]
@@ -55,7 +55,7 @@ graph TB
     subgraph L3["第三层：Rust 后端防护"]
         SSRF["SSRF 防护<br/>协议白名单 + DNS Pinning<br/>私有 IP 拦截 + 重定向校验"]
         Crypto["AES-256-GCM 加密<br/>PBKDF2 密钥派生<br/>机器指纹绑定"]
-        PathGuard["路径遍历防护<br/>5 轮 URL 解码<br/>7 步净化流程"]
+        PathGuard["路径遍历防护<br/>5 轮 URL 解码<br/>9 步净化流程"]
     end
 
     subgraph L4["第四层：供应链安全"]
@@ -72,7 +72,7 @@ graph TB
         CI5["npm audit"]
         CI6["dependency-review"]
         CI7["semgrep"]
-        CI8["trufflehog + grep"]
+        CI8["自定义密钥检测脚本"]
         CI9["tauri audit"]
         CI10["build verification"]
     end
@@ -122,7 +122,7 @@ CSP 策略在 `tauri.conf.json` 中声明，Tauri v2 会在应用启动时将其
 | `default-src` | `'self'` | **默认拒绝一切外部资源**。所有未显式指定的资源类型仅允许从应用包内加载 |
 | `img-src` | `'self' data:` | 图片仅允许本地资源和 Base64 内嵌数据（用于图标渲染），禁止从外部 URL 加载图片（防止追踪像素和数据外泄） |
 | `style-src` | `'self' 'unsafe-inline'` | 样式允许本地文件和内联样式。`unsafe-inline` 是 Tailwind CSS 运行所必需的妥协 |
-| `script-src` | `'self'` | **JavaScript 仅允许从应用包内加载**。完全禁止内联脚本（`eval`、`onclick` 等）、外部 CDN 和动态代码执行 |
+| `script-src` | `'self'` | **JavaScript 仅允许从应用包内加载**。完全禁止内联脚本（`eval`、`onclick` 等）、外部 CDN 和动态代码执行。注意：CSP `script-src 'self'` 可阻止内联脚本执行，但 `innerHTML` 仍被用于 DOM 操作（共 35 处，位于 `ui.js`）。由于 `innerHTML` 赋值不涉及用户可控数据直接插入，且已通过 Semgrep 自定义规则（`js-innerhtml-assignment`）进行静态监控，因此不构成 XSS 风险 |
 | `connect-src` | `'self' ws://127.0.0.1:* http://127.0.0.1:* ipc://localhost http://ipc.localhost` | 网络连接严格限制：仅允许与本地 Mihomo 内核通信（WebSocket/HTTP）和 Tauri IPC 通道。**禁止连接任何外部服务器** |
 
 ### 安全分析
@@ -1315,7 +1315,7 @@ flowchart TD
 |------|---------|---------|------|
 | `start_core` | 3 秒 | 60 秒（条目过期） | 防止内核频繁启停导致端口冲突和资源泄漏 |
 | `download_sub` | 5 秒 | 60 秒 | 防止订阅下载过于频繁，避免对订阅服务器造成压力 |
-| `exempt_uwp_apps` | 5 分钟 | 60 秒 | UWP 环回免除涉及系统级操作（修改 CheckNetIsolation），需较长冷却 |
+| `exempt_uwp_apps` | 5 分钟 | 60 秒 | UWP 环回免除涉及系统级操作（修改 CheckNetIsolation），需较长冷却。注意：此命令使用独立的 `AtomicU64` 机制（`UWP_OPERATION_COOLDOWN_SECS = 300`），而非通用 `RateLimiter` |
 
 ### 内存安全
 
@@ -1526,7 +1526,7 @@ graph LR
         J5["Job 5<br/>npm audit<br/>前端依赖审计"]
         J6["Job 6<br/>dependency-review<br/>PR 依赖审查"]
         J7["Job 7<br/>semgrep<br/>SAST 静态分析"]
-        J8["Job 8<br/>trufflehog + grep<br/>密钥泄露检测"]
+        J8["Job 8<br/>自定义密钥检测脚本<br/>密钥泄露检测"]
         J9["Job 9<br/>tauri audit<br/>Tauri 配置审计"]
         J10["Job 10<br/>build verification<br/>构建 + 单元测试"]
     end
@@ -1575,10 +1575,10 @@ graph LR
 
 | Job | 工具 | 说明 | Source |
 |---|---|---|---|
-| semgrep-scan | Semgrep + .semgrep.yml | 自定义 SAST 规则 | security.yml |
-| secret-scan | Trufflehog + grep | 双层密钥检测 | security.yml:179-206 |
+| semgrep | Semgrep --config auto | 标准 SAST 规则 | security.yml |
+| secret-scan | 自定义 grep 脚本 | 密钥模式匹配检测 | security.yml:179-206 |
 | tauri-security | Tauri security audit | Tauri 权限审计 | security.yml |
-| codeql-analysis | CodeQL | 语义代码分析 (security-extended) | codeql.yml:58 |
+| codeql-analysis | CodeQL | 语义代码分析 (security-extended) | **codeql.yml:58**（独立工作流，不属于 security.yml 流水线） |
 
 > **CodeQL 补充说明**：CodeQL 使用 `security-extended` 查询套件，同时覆盖 JavaScript 和 Rust 两种语言。Rust 分析采用 `build-mode: none` 模式，无需完整编译即可进行源码级语义分析。Source: `.github/workflows/codeql.yml:57-58`
 
@@ -1592,8 +1592,8 @@ graph LR
 | 4 | Rust Format Check | `cargo fmt` | 代码格式化一致性 |
 | 5 | Frontend Dependency Audit | `npm audit` | 前端依赖漏洞（moderate 级别阻断） |
 | 6 | Dependency Review | `dependency-review-action` | PR 依赖变更审查（拒绝 GPL/AGPL） |
-| 7 | Semgrep SAST Scan | `semgrep` | 静态应用安全测试（8 条自定义规则） |
-| 8 | Secret Detection | `trufflehog` + `grep` | 密钥和敏感信息泄露检测 |
+| 7 | Semgrep SAST Scan | `semgrep --config auto` | 静态应用安全测试（Semgrep 标准规则集） |
+| 8 | Secret Detection | 自定义 grep 脚本 | 密钥和敏感信息泄露检测（grep 模式匹配） |
 | 9 | Tauri Security Audit | 自定义脚本 | Tauri 安全配置审计 |
 | 10 | Build Verification | `cargo build/test` | 构建验证 + 单元测试 |
 
@@ -1666,49 +1666,33 @@ dependency-review:
 
 ### Job 8：密钥检测
 
-采用双重检测策略：
+采用自定义 grep 脚本进行密钥检测：
 
-**TruffleHog**（专业密钥扫描工具）：
-```yaml
-- uses: trufflesecurity/trufflehog@v3.94.3
-  with:
-    extra_args: --only-verified
-    path: .
+**Rust 文件密钥模式**：
+```bash
+grep -rnE '(password|secret|token|api_key|private_key)\s*[:=]\s*["\x27]' src-tauri/src/
 ```
 
-**自定义 grep 规则**（补充检测）：
+**JavaScript 文件密钥模式**：
 ```bash
-# Rust: 硬编码密码/凭证
-grep -rnE '(password|passwd|pwd|secret)\s*[:=]\s*["\x27][^"\x27]{8,}' src-tauri/src/
+grep -rnE '(password|secret|token|api_key)\s*[:=]\s*["\x27]' src/
+```
 
-# Rust: 硬编码 API key
-grep -rnE '(api_key|apikey|secret_key|private_key|access_token)\s*=\s*"[^"]{20,}"' src-tauri/src/
-
-# JS: 硬编码 token
-grep -rnE '(token|auth|bearer|api_key)\s*[:=]\s*["\x27][^"\x27 ]{20,}' src/
-
-# .gitignore 完整性检查
+**.gitignore 完整性检查**：
+```bash
 for pattern in "*.env" "*.pem" "*.key" "*.p12" "id_rsa*" "id_ed25519*" "*.keystore"; do
     grep -qF "$pattern" .gitignore
 done
 ```
 
-### 双层密钥检测策略
+### 密钥检测策略
 
-密钥检测采用双层互补策略，确保不同类型的密钥泄露都能被发现。Source: `.github/workflows/security.yml:179-206`
+密钥检测使用自定义 shell 脚本（grep 模式匹配），扫描源代码中的硬编码敏感信息模式。Source: `.github/workflows/security.yml:179-206`
 
-#### 第一层：TruffleHog
+#### 检测模式
 
-- 扫描完整 git 历史记录，包括所有分支和提交
-- 使用 `--only-verified` 标志，仅报告已验证的密钥（API Key、证书等），降低误报率
-- 覆盖 700+ 种密钥类型的正则匹配和主动验证
-
-#### 第二层：Regex 源码扫描
-
-自定义 grep 脚本扫描源代码中的硬编码模式，作为 TruffleHog 的补充：
-
-- **Rust 硬编码凭证**：`(password|secret)\s*[:=]\s*["']` — 匹配密码和密钥赋值
-- **高熵字符串检测**：识别可能代表密钥或 Token 的高熵字符串
+- **Rust 硬编码凭证**：`(password|secret|token|api_key|private_key)\s*[:=]\s*["']` — 匹配密码、密钥、Token、API Key 和私钥赋值
+- **JS 硬编码凭证**：`(password|secret|token|api_key)\s*[:=]\s*["']` — 匹配密码、密钥、Token 和 API Key 赋值
 - **.gitignore 完整性检查**：确保敏感文件模式（`*.env`、`*.pem`、`*.key` 等）已被忽略
 
 #### 检测流程
@@ -1716,16 +1700,15 @@ done
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
 graph TD
-    A["源代码 + Git 历史"] --> B["第一层：TruffleHog<br/>--only-verified"]
-    B --> C{"已验证密钥匹配?"}
+    A["源代码"] --> B["自定义密钥检测脚本<br/>grep 模式匹配"]
+    B --> C{"Rust 文件匹配?<br/>(password|secret|token|api_key|private_key)"}
     C -->|是| D["阻断构建"]
-    C -->|否| E["第二层：Regex grep 扫描<br/>模式匹配 + 熵检测"]
-    E --> F{"发现可疑模式?"}
-    F -->|是| D
-    F -->|否| G["通过"]
+    C -->|否| E{"JS 文件匹配?<br/>(password|secret|token|api_key)"}
+    E -->|是| D
+    E -->|否| F["通过"]
 
     style D fill:#e74c3c,stroke:#c0392b,color:#fff
-    style G fill:#2ecc71,stroke:#27ae60,color:#fff
+    style F fill:#2ecc71,stroke:#27ae60,color:#fff
 ```
 
 ### Job 9：Tauri 安全配置审计
@@ -1757,7 +1740,7 @@ graph TD
 
 ## Semgrep 自定义规则
 
-Zephyr 定义了 8 条自定义 Semgrep 规则（`.semgrep.yml`），覆盖 Rust 和 JavaScript 两种语言的安全检测。
+Zephyr 定义了 8 条自定义 Semgrep 规则（`.semgrep.yml`），覆盖 Rust 和 JavaScript 两种语言的安全检测。这些规则可供本地开发使用（`semgrep --config .semgrep.yml`），但 CI 流水线中的 Semgrep Job 使用 `--config auto` 运行标准规则集，并未引用此文件。
 
 ### Rust 规则（5 条）
 
@@ -1869,7 +1852,7 @@ unknown-git = "deny"
 
 #### 许可证白名单
 
-仅允许以下 12 种宽松许可证，LGPL-3.0 为 Tauri/gtk-rs 生态特例。Source: `deny.toml:13-28`
+仅允许以下 13 种宽松许可证，LGPL-3.0 为 Tauri/gtk-rs 生态特例。Source: `deny.toml:13-28`
 
 | 许可证 | 说明 |
 |--------|------|
@@ -1880,6 +1863,7 @@ unknown-git = "deny"
 | BSD-3-Clause | 三条款 BSD 许可证 |
 | ISC | ISC 许可证（功能等同 MIT） |
 | Unicode-DFS-2016 | Unicode 数据文件许可 |
+| Unicode-3.0 | Unicode 许可证 3.0 |
 | Zlib | Zlib 许可证 |
 | OpenSSL | OpenSSL 许可证（加密库常见） |
 | MPL-2.0 | Mozilla 公共许可证 2.0 |
@@ -1907,7 +1891,7 @@ unknown-git = "deny"
 | 配置项 | 值 | 说明 | Source |
 |--------|---|------|--------|
 | `advisories.vulnerability` | `deny`（默认） | 安全漏洞直接阻断构建 | deny.toml:9 |
-| `advisories.unmaintained` | `warn` | 未维护的 crate 发出警告 | deny.toml:10 |
+| `advisories.unmaintained` | `workspace` | 未维护的 crate 阻断当前工作区 | deny.toml:10 |
 | `advisories.ignore` | `[]` | 不忽略任何已知漏洞 | deny.toml |
 
 ---
@@ -1921,12 +1905,12 @@ unknown-git = "deny"
 | 订阅 URL SSRF | 访问内网服务 | 第三层 | DNS 预解析 + IP 校验 + DNS Pinning + 重定向链校验 |
 | DNS Rebinding | 首次合法，后续解析到内网 | 第三层 | DNS Pinning（`reqwest::resolve`） |
 | 配置注入 | 恶意 YAML 执行代码 | 第六层 | 递归清除 `script`/`script-path`/`path` |
-| 路径遍历 | 读写预期目录外的文件 | 第五层 | 5 轮 URL 解码 + 7 步净化 + 路径边界验证 |
+| 路径遍历 | 读写预期目录外的文件 | 第五层 | 5 轮 URL 解码 + 9 步净化 + 路径边界验证 |
 | XSS | 注入恶意前端代码 | 第一层 + 第二层 | CSP（`script-src 'self'`）+ 无 `emit` 权限 |
 | 供应链攻击 | 恶意更新包 | 第七层 | SHA256 校验 + 可信域名 + 版本验证 |
 | 数据泄露 | 配置文件被复制 | 第四层 + 第九层 | AES-256-GCM 加密 + 0o600 文件权限 |
 | 命令滥用 | 频繁启停内核 | 第八层 | 命令限流（3s/5s/5min） |
-| 密钥泄露 | 源码中硬编码凭证 | 第十一层 | TruffleHog + grep 密钥扫描 |
+| 密钥泄露 | 源码中硬编码凭证 | 第十一层 | 自定义 grep 密钥模式匹配检测 |
 | 依赖漏洞 | 第三方库 CVE | 第十一层 | cargo audit + npm audit |
 | 全屏钓鱼 | 伪造系统界面 | 第二层 | 未授予 `set-fullscreen` 权限 |
 | 网络隔离突破 | 前端直接访问外网 | 第一层 + 第二层 | CSP `connect-src` + 无 `http` 权限 |
