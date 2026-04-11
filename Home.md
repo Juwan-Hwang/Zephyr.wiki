@@ -24,7 +24,7 @@ Zephyr 是一款基于 Tauri v2 框架与原生 Web 技术构建的跨平台桌�
 ## 技术栈架构
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
 graph TB
     subgraph Frontend["前端层 (UI Layer)"]
         JS["原生 JavaScript<br/>ES Modules"]
@@ -76,7 +76,7 @@ graph LR
 下图展示了 Zephyr 各层级的外部依赖及其之间的关系：
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
 graph TB
     subgraph 前端依赖["前端依赖"]
         TW["Tailwind CSS v4<br/>原子化样式"]
