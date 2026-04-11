@@ -275,7 +275,7 @@ flowchart TD
 ```css
 /* 伪代码：3D 悬浮效果核心样式 */
 .node-card {
-  perspective: 800px;
+  perspective: 1000px;
   transform-style: preserve-3d;
   transition: transform 0.15s ease-out;
 }
@@ -423,6 +423,7 @@ flowchart TD
 | Clash Verge | 模拟 Clash Verge 客户端请求 |
 | Mihomo Party | 模拟 Mihomo Party 客户端请求 |
 | FlClash | 模拟 FlClash 客户端请求 |
+| Shadowrocket | 模拟 Shadowrocket 客户端请求 |
 | 自定义 | 用户可输入任意 UA 字符串 |
 
 ### 流量信息解析
@@ -484,7 +485,7 @@ flowchart TD
     Q -->|是| S[TCP 健康检查 API 端口]
 
     S --> T{端口可达?}
-    T -->|否 - 重试 20 次| U[等待 500ms 后重试]
+    T -->|否 - 重试 10 次| U[等待 500ms 后重试]
     U --> S
     T -->|是| V[设置 TUN_MODE_ACTIVE = true]
     V --> W[更新托盘图标为红色]
@@ -619,6 +620,7 @@ flowchart TD
 | 链路本地 | 169.254.0.0/16 | 自动分配地址 |
 | 广播地址 | 255.255.255.255 | 网络广播 |
 | 未指定 | 0.0.0.0 | 通配绑定地址 |
+| 文档用途地址 | 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24 | RFC 5737 文档与示例用途（TEST-NET-1/2/3） |
 
 **IPv6 检测范围：**
 
@@ -636,8 +638,8 @@ flowchart TD
 | 校验项 | 策略 | 说明 |
 |--------|------|------|
 | SHA256 校验 | 哈希比对 | 验证下载文件的完整性 |
-| 可信域名白名单 | 域名匹配 | 仅允许从已知可信域名下载订阅 |
-| 大小限制 | 100MB | 超过限制的文件直接丢弃 |
+| 可信域名白名单 | 域名匹配 | 仅允许从已知可信域名下载内核更新（updater.rs TRUSTED_HOSTS），订阅下载使用 IP 级别 SSRF 防护 |
+| 大小限制 | 10MB | 超过限制的文件直接丢弃 |
 | 路径遍历防护 | 5 轮 URL 解码 + 文件名净化 | 防止目录穿越攻击 |
 
 ### 数据加密存储
@@ -735,7 +737,7 @@ sequenceDiagram
 // 伪代码：merge_yaml 递归合并实现
 fn merge_yaml(base: &mut Value, overlay: &Value, depth: u32) {
     // 深度限制：防止栈溢出攻击
-    if depth >= 50 {
+    if depth > 50 {
         return;
     }
 
@@ -766,7 +768,7 @@ fn merge_yaml(base: &mut Value, overlay: &Value, depth: u32) {
 | 安全键 | 保护原因 | 恢复值 |
 |--------|---------|--------|
 | `external-controller` | 防止 API 绑定到非 loopback 地址 | `127.0.0.1:{port}` |
-| `secret` | 防止移除 API 认证 | 随机生成的 32 字节密钥 |
+| `secret` | 防止移除 API 认证 | 随机生成的 32 个字母数字字符（Alphanumeric）；如果原配置中无 secret，则不会自动添加新 secret |
 
 ### PATCH API 调用
 
@@ -916,11 +918,9 @@ flowchart TD
     E -->|取消| F[操作取消]
     E -->|确认| G[执行 PowerShell<br/>CheckNetIsolation 命令]
 
-    G --> H[枚举已安装的 UWP 应用列表]
-    H --> I[展示 UWP 应用选择界面]
-    I --> J[用户勾选目标应用]
+    G --> H[自动豁免所有非框架 UWP 应用<br/>Get-AppxPackage | IsFramework -eq $false]
 
-    J --> K[逐个添加环回豁免规则<br/>CheckNetIsolation LoopbackExempt -a]
+    H --> K[逐个添加环回豁免规则<br/>CheckNetIsolation LoopbackExempt -a]
     K --> L{所有规则添加成功?}
     L -->|否| M[报告部分失败的应用]
     L -->|是| N[全部豁免规则添加成功]
@@ -964,7 +964,7 @@ flowchart TD
 
 Zephyr 内置了可视化的自定义规则编辑器，无需手动编辑 YAML 即可管理代理规则。
 
-- **13 种规则类型**：DOMAIN、DOMAIN-SUFFIX、DOMAIN-KEYWORD、IP-CIDR、IP-CIDR6、GEOIP、GEOSITE、PROCESS-NAME、MATCH、SRC-IP-CIDR、SRC-PORT、DST-PORT、RULE-SET
+- **14 种规则类型**：DOMAIN、DOMAIN-SUFFIX、DOMAIN-KEYWORD、IP-CIDR、IP-CIDR6、GEOIP、GEOSITE、PROCESS-NAME、MATCH、SRC-IP-CIDR、SRC-PORT、DST-PORT、RULE-SET、USER-AGENT
 - **Shadowrocket 规则导入**：支持从 Shadowrocket 格式的规则列表一键导入
 - **可视化编辑**：通过表单控件添加、编辑、删除、排序规则
 - **热重载**：规则修改后通过 `PATCH /configs?force=true` 实时生效，无需重启内核
@@ -1043,8 +1043,7 @@ flowchart TD
     O --> P[停止当前 Mihomo 进程]
     P --> Q[替换旧版二进制文件]
     Q --> R{替换成功?}
-    R -->|否| S[重试替换<br/>最多 3 次]
-    S --> T{重试成功?}
+    R -->|否| S[重试替换<br/>最多 5 次] --> T{重试成功?}
     T -->|否| U[回退到旧版本启动]
     T -->|是| V
     R -->|是| V[启动新版 Mihomo 内核]
@@ -1137,12 +1136,10 @@ Zephyr 的前端界面完全基于原生 JavaScript 与 Tailwind CSS 构建，�
 }
 
 .node-name-scrolling {
-  animation: text-scroll 8s linear infinite;
+  animation: text-scroll 4s linear infinite alternate;
   mask-image: linear-gradient(
     to right,
-    transparent 0%,
-    black 10%,
-    black 90%,
+    black 80%,
     transparent 100%
   );
 }
@@ -1152,18 +1149,18 @@ Zephyr 的前端界面完全基于原生 JavaScript 与 Tailwind CSS 构建，�
 
 ### 通知系统
 
-内置轻量级通知系统，支持四种通知级别：
+内置轻量级通知系统，支持四种通知级别。通知超时按是否有标题区分：有标题的通知 4 秒自动消失，无标题的通知 3 秒自动消失。
 
-| 级别 | 用途 | 自动消失时间 |
-|------|------|------------|
-| `info` | 一般信息提示 | 3 秒 |
-| `success` | 操作成功反馈 | 3 秒 |
-| `warning` | 警告信息 | 4 秒 |
-| `error` | 错误信息 | 4 秒 |
+| 级别 | 用途 |
+|------|------|
+| `info` | 一般信息提示 |
+| `success` | 操作成功反馈 |
+| `warning` | 警告信息 |
+| `error` | 错误信息 |
 
 ### 自定义下拉菜单
 
-所有下拉菜单组件通过 Portal 挂载到 `document.body`，避免被父容器的 `overflow: hidden` 裁切，确保在复杂布局中始终正确显示。
+所有下拉菜单组件通过预定义的 DOM 容器元素挂载，避免被父容器的 `overflow: hidden` 裁切，确保在复杂布局中始终正确显示。
 
 ### 无边框窗口
 
