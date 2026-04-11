@@ -69,7 +69,7 @@ graph LR
 | 操作系统 | 最低版本 | 推荐版本 | 架构 |
 |----------|---------|----------|------|
 | Windows | Windows 10 1809 (Build 17763) | Windows 11 23H2 | x64 |
-| macOS | macOS 12 Monterey | macOS 14 Sonoma | x64, ARM64 |
+| macOS | macOS 10.13 High Sierra | macOS 14 Sonoma | x64, ARM64 |
 | Ubuntu | 20.04 LTS | 22.04 LTS | x64 |
 | Fedora | 36 | 40 | x64 |
 | Arch Linux | 滚动更新 (最新) | 滚动更新 (最新) | x64 |
@@ -100,7 +100,7 @@ flowchart TD
     E --> F["下载 Zephyr 安装包"]
     D -- "是" --> F
 
-    B -- "macOS" --> G["检查 macOS 版本<br/>(>= 12 Monterey)"]
+    B -- "macOS" --> G["检查 macOS 版本<br/>(>= 10.13 High Sierra)"]
     G --> H["下载对应芯片 DMG<br/>Intel / Apple Silicon"]
 
     B -- "Linux" --> I["检查发行版"]
@@ -132,8 +132,8 @@ flowchart TD
 
 ### 方式一：安装包安装 (.exe)
 
-1. 前往 [GitHub Releases](https://github.com/zephyr-project/zephyr/releases) 页面
-2. 下载 `Zephyr_x.x.x_x64-setup.exe`（Full 版）或 `Zephyr_x.x.x_x64-lite-setup.exe`（Lite 版）
+1. 前往 [GitHub Releases](https://github.com/Juwan-Hwang/Zephyr/releases) 页面
+2. 下载 `Zephyr_x.x.x_x64-setup-full.exe`（Full 版）或 `Zephyr_x.x.x_x64-lite-setup.exe`（Lite 版）
 3. 双击运行安装程序
 4. 如果 Windows Defender 弹出提示，点击"更多信息" → "仍要运行"
 5. 选择安装目录（默认 `C:\Program Files\Zephyr\`）
@@ -148,6 +148,8 @@ flowchart TD
 3. 按照安装向导完成安装
 
 ### 方式三：便携版
+
+> **注意**：便携版 (.zip) 可能未提供，请以 GitHub Releases 页面实际发布的文件为准。Tauri 构建配置目前仅包含 NSIS 和 MSI 安装包目标。
 
 1. 下载 `Zephyr_x.x.x_x64_portable.zip`
 2. 解压到任意目录
@@ -169,10 +171,10 @@ flowchart TD
 
 ### 方式一：DMG 安装（推荐）
 
-1. 前往 [GitHub Releases](https://github.com/zephyr-project/zephyr/releases) 页面
+1. 前往 [GitHub Releases](https://github.com/Juwan-Hwang/Zephyr/releases) 页面
 2. 根据芯片类型选择下载：
-   - Apple Silicon (M1/M2/M3/M4)：`Zephyr_x.x.x_aarch64.dmg`
-   - Intel：`Zephyr_x.x.x_x64.dmg`
+   - Apple Silicon (M1/M2/M3/M4)：`Zephyr_x.x.x_aarch64-full.dmg`
+   - Intel：`Zephyr_x.x.x_x64-full.dmg`
 3. 双击打开 DMG 文件
 4. 将 Zephyr 图标拖入 Applications 文件夹
 5. 首次打开时，如果提示"已损坏"，执行以下命令：
@@ -185,8 +187,10 @@ xattr -cr /Applications/Zephyr.app
 
 ### 方式二：Homebrew 安装
 
+> **注意**：Zephyr 目前未发布到 Homebrew，以下命令暂不可用。请使用 DMG 方式安装。
+
 ```bash
-brew install --cask zephyr
+# brew install --cask zephyr  # 暂不可用
 ```
 
 ### Lite 版内核放置
@@ -208,10 +212,10 @@ chmod +x /Applications/Zephyr.app/Contents/MacOS/mihomo
 
 ```bash
 # 下载 .deb 包
-wget https://github.com/zephyr-project/zephyr/releases/download/v1.0.0/Zephyr_1.0.0_amd64.deb
+wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v0.1.0/Zephyr_0.1.0_amd64.deb
 
 # 安装
-sudo dpkg -i Zephyr_1.0.0_amd64.deb
+sudo dpkg -i Zephyr_0.1.0_amd64.deb
 
 # 如果提示缺少依赖，执行
 sudo apt-get install -f
@@ -221,10 +225,10 @@ sudo apt-get install -f
 
 ```bash
 # 下载 .rpm 包
-wget https://github.com/zephyr-project/zephyr/releases/download/v1.0.0/Zephyr-1.0.0.x86_64.rpm
+wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v0.1.0/Zephyr-0.1.0.x86_64.rpm
 
 # 安装
-sudo dnf install Zephyr-1.0.0.x86_64.rpm
+sudo dnf install Zephyr-0.1.0.x86_64.rpm
 ```
 
 ### Arch Linux (AUR)
@@ -241,13 +245,13 @@ paru -S zephyr-bin
 
 ```bash
 # 下载 AppImage
-wget https://github.com/zephyr-project/zephyr/releases/download/v1.0.0/Zephyr-1.0.0-x86_64.AppImage
+wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v0.1.0/Zephyr-0.1.0-x86_64.AppImage
 
 # 赋予执行权限
-chmod +x Zephyr-1.0.0-x86_64.AppImage
+chmod +x Zephyr-0.1.0-x86_64.AppImage
 
 # 运行
-./Zephyr-1.0.0-x86_64.AppImage
+./Zephyr-0.1.0-x86_64.AppImage
 ```
 
 ### 安装系统依赖
