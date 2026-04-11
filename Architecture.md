@@ -1,327 +1,1256 @@
 # 系统架构
 
-## 整体架构
+> Zephyr 采用 Tauri v2 混合架构，以 Rust 后端为核心引擎、原生 JavaScript 前端为交互层、Mihomo 内核为代理执行层，三层协同工作，实现高性能、低资源占用的代理管理体验。
 
+---
+
+## 目录
+
+- [架构总览](#架构总览)
+- [核心启动流程](#核心启动流程)
+- [订阅下载流程](#订阅下载流程)
+- [配置热重载流程](#配置热重载流程)
+- [系统代理设置流程](#系统代理设置流程)
+- [前端初始化顺序](#前端初始化顺序)
+- [加密体系](#加密体系)
+- [Tauri Commands 分类表](#tauri-commands-分类表)
+- [事件系统](#事件系统)
+- [数据结构定义](#数据结构定义)
+- [数据流设计](#数据流设计)
+- [Rust 后端模块详解](#rust-后端模块详解)
+- [前端架构](#前端架构)
+- [并发安全与原子变量](#并发安全与原子变量)
+- [应用生命周期](#应用生命周期)
+
+---
+
+## 架构总览
+
+Zephyr 的架构可以概括为 **四层模型**，从上到下依次为前端层、IPC 桥接层、Rust 后端层和 Mihomo 内核层。
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
+graph TB
+    subgraph Frontend["前端层 (Frontend Layer)"]
+        direction LR
+        main_js["main.js<br/>应用入口"]
+        ui_js["ui.js<br/>界面交互"]
+        api_js["api.js<br/>API 封装"]
+        ws_js["websocket.js<br/>流量监控"]
+        chart_js["traffic-chart.js<br/>图表渲染"]
+        rules_js["rules.js<br/>规则转换"]
+        i18n_js["i18n.js<br/>国际化"]
+    end
+
+    subgraph Bridge["Tauri IPC 桥接层 (Bridge Layer)"]
+        direction LR
+        cmd_registry["Command Registry<br/>命令注册表"]
+        event_sys["Event System<br/>事件系统"]
+        state_mgr["State Management<br/>状态管理"]
+        rate_lim["RateLimiter<br/>命令限流"]
+    end
+
+    subgraph Backend["Rust 后端层 (Backend Layer)"]
+        direction LR
+        lib_rs["lib.rs<br/>应用入口"]
+        core_mgr["core_manager.rs<br/>核心进程管理"]
+        config_mgr["config_manager.rs<br/>配置管理"]
+        sys_proxy["sys_proxy.rs<br/>系统代理"]
+        tray_rs["tray.rs<br/>系统托盘"]
+        updater["updater.rs<br/>内核更新"]
+        uwp_loop["uwp_loopback.rs<br/>UWP 环回"]
+    end
+
+    subgraph Core["Mihomo 内核层 (Core Layer)"]
+        direction LR
+        rest_api["RESTful API<br/>:9090"]
+        http_stream["HTTP Streaming<br/>/traffic"]
+        tun["TUN 虚拟网卡"]
+        rule_engine["规则引擎"]
+        dns_resolver["DNS 解析"]
+    end
+
+    Frontend -->|"invoke() / emit()"| Bridge
+    Bridge -->|"Command Handlers"| Backend
+    Backend -->|"Process spawn<br/>REST API<br/>System API"| Core
+    Core -->|"HTTP Streaming<br/>JSON Response"| Frontend
+
+    style Frontend fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
+    style Bridge fill:#fff3e0,stroke:#e65100,color:#bf360c
+    style Backend fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    style Core fill:#fce4ec,stroke:#c62828,color:#b71c1c
 ```
-┌──────────────────────────────────────────────────────────┐
-│                    前端 (JavaScript)                       │
-│  ┌─────────┐ ┌──────────┐ ┌───────────┐ ┌─────────────┐  │
-│  │  ui.js   │ │  api.js  │ │websocket │ │ traffic-    │  │
-│  │ UI 逻辑  │ │ API 调用  │ │   .js    │ │ chart.js   │  │
-│  └────┬─────┘ └────┬─────┘ └─────┬─────┘ └──────┬──────┘  │
-│       │            │             │               │         │
-│       └────────────┴──────┬──────┴───────────────┘         │
-│                          │ invoke / listen                 │
-├──────────────────────────┼─────────────────────────────────┤
-│                    Tauri IPC 层                              │
-├──────────────────────────┼─────────────────────────────────┤
-│                    Rust 后端                                 │
-│  ┌──────────┐ ┌──────────────┐ ┌──────────┐ ┌──────────┐  │
-│  │  lib.rs  │ │core_manager  │ │  config_ │ │  sys_    │  │
-│  │ 入口/状态│ │  .rs 核心    │ │ manager  │ │ proxy.rs │  │
-│  │  管理    │ │  进程管理    │ │  .rs     │ │ 系统代理 │  │
-│  └──────────┘ └──────┬───────┘ └──────────┘ └──────────┘  │
-│  ┌──────────┐ ┌──────┴───────┐ ┌──────────┐               │
-│  │  tray.rs │ │  updater.rs  │ │  uwp_    │               │
-│  │ 系统托盘 │ │ 内核/Geo更新 │ │ loopback │               │
-│  └──────────┘ └──────────────┘ └──────────┘               │
-├──────────────────────────────────────────────────────────┤
-│                    Mihomo 内核                               │
-│  RESTful API (:9090) · /traffic (Stream) · /proxies · ... │
-└──────────────────────────────────────────────────────────┘
+
+### 设计原则
+
+| 原则 | 实现方式 |
+|------|---------|
+| **零前端框架** | 原生 JavaScript + DOM 操作，无 React/Vue/Svelte 依赖 |
+| **零图表库** | 原生 Canvas 2D API 绘制流量面积图 |
+| **内存安全** | Rust 所有权系统 + 编译期检查，无 GC 停顿 |
+| **纵深防御** | SSRF 防护、命令限流、危险配置清除、AES-256-GCM 加密 |
+| **跨平台一致** | 单一代码库覆盖 Windows / macOS / Linux，差异化能力精准适配 |
+
+### MVVM 架构交互时序图
+
+以下时序图展示了 Zephyr 中 MVVM 架构的完整交互流程，从用户点击 UI 元素到最终视图重新渲染的全链路。
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '10px', 'actorTextColor': '#ccc', 'signalColor': '#666', 'labelTextColor': '#999', 'labelBoxBkgColor': '#333', 'labelBoxBorderColor': '#555', 'lineColor': '#666', 'actorBkg': '#333', 'actorBorder': '#555', 'actorTextColor': '#ccc', 'signalTextColor': '#ccc', 'noteBkgColor': '#333', 'noteTextColor': '#ccc', 'noteBorderColor': '#555'}}}%%
+sequenceDiagram
+    participant User as 用户
+    participant View as View (DOM)
+    participant VM as ViewModel (ui.js)
+    participant API as API Layer (api.js)
+    participant IPC as Tauri IPC Bridge
+    participant Rust as Rust Command Handler
+    participant BL as 业务逻辑<br/>(core_manager / config_manager)
+    participant Core as Mihomo Core / 文件系统
+
+    User->>View: 点击 UI 元素
+    View->>VM: 事件监听器触发<br/>addEventListener
+    VM->>VM: 处理交互逻辑<br/>状态校验 / 参数组装
+    VM->>API: invoke("command_name", params)
+    API->>IPC: Tauri invoke() 调用
+    IPC->>Rust: Command Handler 分发
+    Rust->>Rust: 命令限流检查<br/>RateLimiter
+    Rust->>BL: 调用业务逻辑模块
+    BL->>Core: 操作 Mihomo Core<br/>或读写文件系统
+    Core-->>BL: 返回操作结果
+    BL-->>Rust: Result<T, String>
+    Rust-->>IPC: 序列化返回值
+    IPC-->>API: Promise resolve
+    API-->>VM: 返回结果数据
+    VM->>VM: 更新状态 / 缓存
+    VM->>View: 更新 DOM<br/>textContent / classList / style
+    View-->>User: 界面重新渲染
+
+    style User fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
+    style View fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
+    style VM fill:#fff3e0,stroke:#e65100,color:#bf360c
+    style API fill:#fff3e0,stroke:#e65100,color:#bf360c
+    style IPC fill:#fff3e0,stroke:#e65100,color:#bf360c
+    style Rust fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    style BL fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    style Core fill:#fce4ec,stroke:#c62828,color:#b71c1c
 ```
 
-## Rust 后端模块
+### 整体数据流
 
-### lib.rs — 应用入口与状态管理
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
+graph LR
+    subgraph CommandPath["命令通路 (请求-响应)"]
+        A["用户操作"] --> B["ui.js<br/>事件处理"]
+        B --> C["api.js<br/>Tauri invoke"]
+        C --> D["Tauri IPC Bridge"]
+        D --> E["Rust Command Handler"]
+        E --> F["core_manager / config_manager<br/>sys_proxy / updater / tray"]
+        F --> G["Result&lt;T, String&gt;<br/>返回前端"]
+    end
 
-**职责**：应用生命周期管理、状态初始化、命令注册。
+    subgraph TrafficPath["流量监控通路 (推送流)"]
+        H["Mihomo Core"] --> I["GET /traffic<br/>HTTP Streaming"]
+        I --> J["websocket.js<br/>ReadableStream"]
+        J --> K["滑动窗口<br/>60 数据点"]
+        K --> L["traffic-chart.js<br/>Canvas 2D"]
+        L --> M["requestAnimationFrame<br/>节流渲染"]
+    end
 
-**核心组件**：
+    style CommandPath fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
+    style TrafficPath fill:#fce4ec,stroke:#c62828,color:#b71c1c
+```
 
-- `RateLimiter` — 命令级限流器（HashMap<String, Instant>，60s 自动清理）
-- `rate_limit!` 宏 — 声明式限流装饰器
-- `Settings` 结构体 — 应用配置（close_to_tray, auto_update, autostart, theme, last_config, custom_args, dns_nameservers, dns_fallbacks）
-- `SettingsState(Arc<Mutex<Settings>>)` — 线程安全的状态容器
+---
 
-**生命周期**：
-1. Panic Hook 注册（确保异常时清理）
-2. 插件注册（autostart, dialog, opener）
-3. 状态初始化（MihomoState, TrayState, RateLimiter）
-4. 应用存储目录创建
-5. 设置加载
-6. 托盘初始化
-7. 窗口事件绑定（关闭到托盘、拖拽导入 YAML）
-8. 命令注册（~30 个 Tauri Command）
-9. 退出清理（停止核心、清除系统代理）
+## 核心启动流程
 
-### core_manager.rs — 核心进程管理（~3000 行）
+`start_core` 是整个应用最关键的函数之一，负责安全、可靠地启动 Mihomo 内核进程。整个过程包含 15 个严格有序的步骤。
 
-**职责**：Mihomo 内核的完整生命周期管理。
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+flowchart TD
+    A["start_core 调用"] --> B{"命令限流检查<br/>3 秒冷却"}
+    B -->|"超频调用"| ERR1["返回错误<br/>Rate Limited"]
+    B -->|"通过"| C{"原子锁检查<br/>CORE_STARTING"}
+    C -->|"已有启动操作"| ERR2["返回错误<br/>Already Starting"]
+    C -->|"获取锁成功"| D["设置 10 秒超时<br/>自动释放"]
+    D --> E{"TUN 模式检查<br/>TUN_MODE_ACTIVE"}
+    E -->|"TUN 已激活"| ERR3["拒绝普通启动<br/>需先关闭 TUN"]
+    E -->|"TUN 未激活"| F["终止现有进程<br/>kill_mihomo()"]
+    F --> G["确保目录存在<br/>ensure_dirs()"]
+    G --> H{"平台判断"}
+    H -->|"macOS"| I["端口等待<br/>最多 3 秒"]
+    H -->|"Windows / Linux"| J["解析路径<br/>配置文件 + 内核路径"]
+    I --> J
+    J --> K["验证参数<br/>文件存在性 + 合法性"]
+    K --> L["测试模式验证<br/>mihomo -t -f config.yaml"]
+    L --> M{"配置语法<br/>是否正确?"}
+    M -->|"失败"| ERR4["返回错误<br/>Config Test Failed"]
+    M -->|"通过"| N["生成 API Secret<br/>32 字节随机十六进制"]
+    N --> O["注入运行时配置<br/>external-controller<br/>secret + unified-delay"]
+    O --> P["写入 run_config.yaml"]
+    P --> Q["spawn Mihomo 进程<br/>Command::new(mihomo_path)"]
+    Q --> R["cache.db 锁重试<br/>等待内核释放数据库"]
+    R --> S["TCP 健康检查<br/>127.0.0.1:port<br/>最多 20 次 x 500ms"]
+    S --> T{"健康检查<br/>是否通过?"}
+    T -->|"失败"| U["kill_mihomo()<br/>返回错误"]
+    T -->|"成功"| V["更新 CoreData 状态<br/>返回 secret + port"]
 
-**全局状态**：
-- `TUN_MODE_ACTIVE: AtomicBool` — TUN 模式状态
-- `CORE_STARTING: AtomicBool` — 启动锁（防并发启动）
-- `DERIVED_KEY: OnceLock<Vec<u8>>` — 派生加密密钥（延迟初始化）
+    style ERR1 fill:#ffcdd2,stroke:#c62828,color:#b71c1c
+    style ERR2 fill:#ffcdd2,stroke:#c62828,color:#b71c1c
+    style ERR3 fill:#ffcdd2,stroke:#c62828,color:#b71c1c
+    style ERR4 fill:#ffcdd2,stroke:#c62828,color:#b71c1c
+    style V fill:#c8e6c9,stroke:#2e7d32,color:#1b5e20
+```
 
-**核心数据结构**：
+### 全局原子变量
+
+| 变量 | 类型 | 用途 |
+|------|------|------|
+| `TUN_MODE_ACTIVE` | `AtomicBool` | 标记 TUN 模式是否激活 |
+| `CORE_STARTING` | `AtomicBool` | 防止内核并发启动的互斥锁（10s 超时） |
+| `TUN_TOGGLING` | `AtomicBool` | 防止 TUN 并发切换的互斥锁 |
+
+---
+
+## 订阅下载流程
+
+`download_sub` 负责从远程 URL 下载订阅配置，经过严格的安全验证和清洗后安全存储到本地。
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '10px', 'actorTextColor': '#ccc', 'signalColor': '#666', 'labelTextColor': '#999', 'labelBoxBkgColor': '#333', 'labelBoxBorderColor': '#555', 'lineColor': '#666', 'actorBkg': '#333', 'actorBorder': '#555', 'actorTextColor': '#ccc', 'signalTextColor': '#ccc', 'noteBkgColor': '#333', 'noteTextColor': '#ccc', 'noteBorderColor': '#555'}}}%%
+sequenceDiagram
+    participant FE as 前端 (ui.js)
+    participant TI as Tauri IPC
+    participant CM as core_manager
+    participant DNS as DNS 验证
+    participant HTTP as HTTP 下载
+    participant B64 as Base64 检测
+    participant YAML as YAML 解析
+    participant SEC as 安全清洗
+    participant ENC as 加密存储
+    participant FS as 文件系统
+
+    FE->>TI: invoke("download_sub", {name, url})
+    TI->>CM: download_sub(name, url)
+
+    Note over CM: 命令限流检查 (5 秒冷却)
+
+    CM->>DNS: DNS 预解析 URL
+    DNS-->>CM: IP 地址
+    CM->>CM: SSRF 防护验证<br/>私有 IP 拦截<br/>协议白名单
+
+    alt 直连下载
+        CM->>HTTP: HTTP GET (直连)
+        HTTP-->>CM: 响应内容
+    else 直连失败 → 代理下载
+        CM->>HTTP: HTTP GET (via Mihomo 代理)
+        HTTP-->>CM: 响应内容
+    else 代理失败 → 系统代理
+        CM->>HTTP: HTTP GET (via 系统代理)
+        HTTP-->>CM: 响应内容
+    end
+
+    CM->>B64: 检测内容是否 Base64 编码
+    B64-->>CM: 原始内容 / 解码后内容
+
+    CM->>YAML: serde_yaml::from_str()
+    YAML-->>CM: serde_yaml::Value
+
+    CM->>SEC: 清除危险键<br/>- script / script-path<br/>- provider.path
+    SEC-->>CM: 安全的 YAML Value
+
+    CM->>ENC: get_machine_key()<br/>obfuscate_string(url, key)
+    ENC-->>CM: 加密后的 URL (v2 格式)
+
+    CM->>FS: 原子写入配置文件<br/>写入 ConfigInfo 元数据
+    FS-->>CM: 写入完成
+
+    CM-->>TI: ConfigInfo {name, url_display, sub_info}
+    TI-->>FE: resolve(configInfo)
+```
+
+### 三重下载策略
+
+Zephyr 实现了三重下载策略，确保在各种网络环境下都能成功获取订阅配置：
+
+1. **第一优先级**：直连下载 -- 适用于无代理环境
+2. **第二优先级**：通过 Mihomo 代理下载 -- 适用于已启动代理的环境
+3. **第三优先级**：通过系统代理下载 -- 作为最后的回退方案
+
+### SSRF 防护
+
+- DNS 预解析后校验 IP 地址，拦截 RFC 1918 私有地址、环回地址、链路本地地址
+- 重定向链校验，最多跟踪 5 跳
+- 协议白名单，仅允许 HTTP/HTTPS
+
+---
+
+## 配置热重载流程
+
+`update_config` 负责将前端传入的配置变更合并到运行配置中，并通过 Mihomo 的 PATCH API 实现热重载，无需重启内核。
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '10px', 'actorTextColor': '#ccc', 'signalColor': '#666', 'labelTextColor': '#999', 'labelBoxBkgColor': '#333', 'labelBoxBorderColor': '#555', 'lineColor': '#666', 'actorBkg': '#333', 'actorBorder': '#555', 'actorTextColor': '#ccc', 'signalTextColor': '#ccc', 'noteBkgColor': '#333', 'noteTextColor': '#ccc', 'noteBorderColor': '#555'}}}%%
+sequenceDiagram
+    participant FE as 前端 (ui.js)
+    participant TI as Tauri IPC
+    participant CFG as config_manager
+    participant FILE as run_config.yaml
+    participant API as Mihomo API
+
+    FE->>TI: invoke("update_config", {patch})
+    TI->>CFG: update_config(patch)
+
+    CFG->>FILE: 读取当前运行配置
+    FILE-->>CFG: YAML 内容
+
+    Note over CFG: JSON → YAML 转换<br/>serde_yaml::from_value(patch)
+
+    CFG->>CFG: 保存安全键<br/>备份 external-controller<br/>备份 secret
+
+    CFG->>CFG: merge_yaml()<br/>递归合并 (深度限制 50 层)<br/>null 值表示删除键
+
+    CFG->>CFG: 恢复安全键<br/>写回 external-controller<br/>写回 secret
+
+    CFG->>FILE: 写入更新后的配置
+    FILE-->>CFG: 写入成功
+
+    CFG->>CFG: 同步到订阅配置文件
+
+    CFG->>API: PATCH /configs?force=true
+    API-->>CFG: 200 OK
+
+    CFG-->>TI: Ok(())
+    TI-->>FE: resolve()
+```
+
+### merge_yaml 递归合并算法
 
 ```rust
-struct CoreData {
-    process: Option<Child>,      // Mihomo 子进程
-    last_secret: String,         // API 密钥
-    last_config_path: String,    // 当前配置文件路径
-    last_custom_args: String,    // 自定义启动参数
-    last_port: u16,              // API 端口
+fn merge_yaml(base: &mut Value, overlay: &Value, depth: u32) {
+    // 深度限制：防止栈溢出攻击
+    if depth >= 50 {
+        return;
+    }
+
+    if let (Value::Mapping(base_map), Value::Mapping(overlay_map)) = (base, overlay) {
+        for (key, value) in overlay_map {
+            if value.is_null() {
+                // null 值表示删除该键
+                base_map.remove(key);
+            } else if let Some(existing) = base_map.get_mut(key) {
+                // 递归合并嵌套结构
+                merge_yaml(existing, value, depth + 1);
+            } else {
+                // 新增键值对
+                base_map.insert(key.clone(), value.clone());
+            }
+        }
+    } else {
+        // 非映射类型：直接覆盖
+        *base = overlay.clone();
+    }
 }
-
-struct AppPaths {
-    app_data_dir: PathBuf,       // 应用数据目录
-    core_dir: PathBuf,           // 内核目录
-    profiles_dir: PathBuf,       // 配置文件目录
-}
 ```
 
-**核心启动流程** (`start_core`)：
+---
 
+## 系统代理设置流程
+
+`sys_proxy.rs` 负责在各平台上配置和清除系统代理设置。所有实现都包含严格的安全验证，仅允许 loopback 地址作为代理服务器。
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+flowchart TD
+    A["enable_sysproxy 调用"] --> B["验证代理服务器地址<br/>仅允许 127.0.0.1 / localhost / ::1"]
+    B --> C{"地址合法?"}
+    C -->|"不合法"| ERR["返回错误<br/>Suspicious Proxy Host"]
+    C -->|"合法"| D{"平台检测"}
+    D -->|"Windows"| E["Windows 分支"]
+    D -->|"macOS"| F["macOS 分支"]
+    D -->|"Linux"| G["Linux 分支"]
+
+    subgraph Win["Windows -- 注册表原子写入"]
+        E1["读取当前注册表值<br/>HKCU\\...\\Internet Settings<br/>备份原始值"]
+        E2["原子写入新值<br/>ProxyEnable = 1<br/>ProxyServer = 127.0.0.1:7890<br/>ProxyOverride = localhost;127.*;..."]
+        E3["InternetSetOptionW 刷新<br/>SETTINGS_CHANGED<br/>+ REFRESH"]
+        E4{"写入成功?"}
+        E5["失败时回滚到备份值"]
+        E1 --> E2 --> E3 --> E4
+        E4 -->|"失败"| E5
+    end
+
+    subgraph Mac["macOS -- networksetup 逐服务"]
+        F1["获取所有网络服务列表<br/>networksetup -listallnetworkservices"]
+        F2["遍历每个服务"]
+        F3["跳过 Disabled 状态的服务"]
+        F4["设置 Web Proxy<br/>networksetup -setwebproxy"]
+        F5["设置 Secure Web Proxy<br/>networksetup -setsecurewebproxy"]
+        F6["设置 SOCKS Proxy<br/>networksetup -setsocksfirewallproxy"]
+        F7["启用代理开关<br/>-setwebproxystate on<br/>-setsecurewebproxystate on<br/>-setsocksfirewallproxystate on"]
+        F1 --> F2 --> F3 --> F4 --> F5 --> F6 --> F7
+    end
+
+    subgraph Lin["Linux -- 多桌面环境适配"]
+        G1{"检测桌面环境"}
+        G2["GNOME (gsettings)<br/>mode = manual<br/>http/https/socks host + port"]
+        G3["KDE Plasma<br/>kwriteconfig6 + DBus<br/>reparseConfiguration"]
+        G4["XFCE (xfconf-query)<br/>mode = manual<br/>http/host + port"]
+        G1 -->|"GNOME"| G2
+        G1 -->|"KDE"| G3
+        G1 -->|"XFCE"| G4
+    end
+
+    E --> Win
+    F --> Mac
+    G --> Lin
+
+    E4 -->|"成功"| DONE["返回 Ok"]
+    E5 --> DONE
+    F7 --> DONE
+    G2 --> DONE
+    G3 --> DONE
+    G4 --> DONE
+
+    style ERR fill:#ffcdd2,stroke:#c62828,color:#b71c1c
+    style DONE fill:#c8e6c9,stroke:#2e7d32,color:#1b5e20
+    style Win fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
+    style Mac fill:#fff3e0,stroke:#e65100,color:#bf360c
+    style Lin fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
 ```
-1. 限流检查（3s 冷却）
-2. 原子锁获取（10s 超时 + ResetGuard）
-3. TUN 模式检查 → macOS 需要 root 权限
-4. 终止现有 Mihomo 进程
-5. 确保应用存储目录存在
-6. macOS: 等待端口 9090 释放
-7. 解析配置文件路径
-8. 验证自定义启动参数
-9. 测试模式验证（mihomo -t）
-10. 准备运行时配置（注入 external-controller + secret + unified-delay）
-11. 写入 run_config.yaml
-12. 启动 Mihomo 子进程（日志输出到临时文件）
-13. cache.db 锁重试
-14. TCP 健康检查（20 次轮询）
-15. 更新全局状态
-```
 
-**订阅下载流程** (`download_sub`)：
-
-```
-1. 限流检查（5s 冷却）
-2. SSRF 验证（DNS 解析 + 私有 IP 检查）
-3. 尝试直接下载
-4. 失败 → 通过 Mihomo 代理下载
-5. 再失败 → 通过系统代理下载
-6. Base64 自动检测与解码
-7. YAML + proxies 字段验证
-8. 清除危险配置键
-9. 加密存储元数据
-10. 安全写入文件
-```
-
-### config_manager.rs — 配置管理
-
-**职责**：配置文件的读取、合并、写入和热重载。
-
-**核心流程** (`update_config`)：
-
-```
-1. 读取当前 run_config.yaml
-2. JSON patch → YAML 转换
-3. 递归深度合并（深度限制 50 层）
-4. 安全键保护：
-   - 保存 external-controller（强制 127.0.0.1）
-   - 保存 secret
-   - 保存 TUN enable 状态
-5. 合并后恢复安全键
-6. 写入 run_config.yaml
-7. 同步更新原始 profile 文件
-8. PATCH 到 Mihomo API（/configs?force=true）
-9. 返回详细结果
-```
-
-**YAML 合并规则**：
-- `null` 值删除对应键
-- 嵌套对象递归合并
-- 数组整体替换（非元素级合并）
-- 深度限制 50 层（防止栈溢出）
-
-### sys_proxy.rs — 系统代理
-
-**安全验证** (`validate_proxy_server`)：
-- 仅允许 `127.0.0.1`、`::1`、`localhost`
-- 拒绝欺骗性主机名（如 `127.0.0.1.evil.com`）
-- 最大 512 字符
-
-**Windows 实现**：
-- 注册表路径：`HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`
-- 原子写入：先备份当前值 → 写入新值 → 刷新 `InternetSetOptionW` → 失败则回滚
-- Bypass 默认包含：`localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.2*;172.3*;192.168.*`
-
-**macOS 实现**：
-- 动态获取网络服务列表（`-listallnetworkservices`）
-- 跳过禁用的服务（以 `*` 开头）
-- 逐服务设置 HTTP/HTTPS/SOCKS 代理
-- 任一服务成功即视为成功
-
-**Linux 实现**：
-- GNOME：`gsettings` 原子写入（先设所有值再切 mode=manual，失败回滚）
-- KDE：`kwriteconfig5/6` + DBus 通知 KIODaemon/KWin
-- XFCE：`xfconf-query` 设置 HTTP/HTTPS/SOCKS
-
-### tray.rs — 系统托盘
-
-**状态结构**：
+### 安全验证逻辑
 
 ```rust
-struct TrayMenuState {
-    sys_proxy_enabled: bool,
-    tun_enabled: bool,
-    current_mode: String,        // "rule" / "global" / "direct"
-    active_config: String,
-    active_proxy: String,
+fn validate_proxy_server(host: &str, port: u16) -> Result<(), String> {
+    // 仅允许 loopback 地址，防止代理欺骗攻击
+    let allowed_hosts = ["127.0.0.1", "localhost", "::1", "[::1]"];
+    if !allowed_hosts.contains(&host) {
+        return Err(format!("Proxy server must be on loopback, got: {}", host));
+    }
+    // 拒绝欺骗性主机名
+    let deceptive_patterns = ["0.0.0.0", "169.254", "metadata"];
+    for pattern in deceptive_patterns {
+        if host.contains(pattern) {
+            return Err(format!("Suspicious proxy host: {}", host));
+        }
+    }
+    Ok(())
 }
 ```
 
-**菜单构建** (`update_tray_full_menu`)：
-- 动态获取代理组和节点（每组最多 15 个）
-- 订阅列表从 profiles 目录读取
-- 模式状态用 ●/○ 标记
+---
 
-**事件系统**：
-- 托盘操作通过 Tauri Event 通知前端
-- 前端监听事件后同步 UI 状态
-- 实现前后端双向状态同步
+## 前端初始化顺序
 
-### updater.rs — 内核更新
+`main.js` 中的 `initApp()` 函数编排了整个前端应用的初始化序列，步骤严格有序，确保每个模块在依赖就绪后才启动。
 
-**更新流程** (`update_core`)：
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+flowchart TD
+    A["initApp()"] --> B["Step 1: 禁用右键菜单<br/>contextmenu → preventDefault"]
+    B --> C["Step 2: 应用翻译<br/>i18n.applyTranslations()"]
+    C --> D["Step 3: 窗口控制绑定<br/>最小化 / 最大化 / 关闭"]
+    D --> E["Step 4: 显示窗口<br/>延迟 50ms 确保渲染完成"]
+    E --> F["Step 5: 启动 Mihomo 核心<br/>invoke('start_core')<br/>获取 secret + port"]
+    F --> G{"核心启动<br/>成功?"}
+    G -->|"失败"| ERR["显示错误提示<br/>应用进入降级模式"]
+    G -->|"成功"| H["Step 6: 设置 API 基地址<br/>API_BASE = http://127.0.0.1:port<br/>API_SECRET = secret"]
+    H --> I["Step 7: 初始化各模块<br/>initProxies() 代理节点面板<br/>initConfigs() 订阅管理面板<br/>initSettings() 设置面板<br/>initTrafficChart() 流量图表<br/>initRules() 规则编辑器"]
+    I --> J["Step 8: 检查密钥持久化<br/>invoke('is_machine_key_persisted')<br/>未持久化则提示用户"]
+    J --> K["Step 9: 同步配置与托盘<br/>syncConfig() → 同步配置到 UI<br/>syncTray() → 同步托盘菜单状态"]
+    K --> L["Step 10: 启动周期同步<br/>setInterval 10 秒<br/>syncConfig() + syncTray()"]
+    L --> M["Step 11: 监听后端事件<br/>config-parse-error<br/>profiles-imported<br/>tray-sysproxy-changed<br/>tray-tun-changed<br/>tray-mode-changed<br/>tray-proxy-changed<br/>core-download-progress<br/>geo-download-progress"]
+    M --> N["Step 12: 连接流量监控<br/>connectTrafficStream()<br/>HTTP Streaming → 滑动窗口<br/>→ Canvas 2D 渲染"]
 
+    style ERR fill:#ffcdd2,stroke:#c62828,color:#b71c1c
+    style N fill:#c8e6c9,stroke:#2e7d32,color:#1b5e20
 ```
-1. 解析 GitHub Release URL
-2. 验证 URL 结构（MetaCubeX/mihomo/releases/download/）
-3. 验证版本格式
-4. 下载到 UUID 临时文件（进度 24-80%）
-5. SHA256 校验
-6. 解压到 UUID 临时文件
-7. 停止 Mihomo 核心
-8. 替换二进制文件（Windows 重试 5 次）
-9. 安装内核二进制
-10. 使用上次配置重启核心
-```
 
-**平台标签映射**：
+### 前端模块职责
 
-| OS | arch | Tag |
-|----|------|-----|
-| Windows | x86_64 | `windows-amd64` |
-| Windows | aarch64 | `windows-arm64` |
-| macOS | x86_64 | `darwin-amd64` |
-| macOS | aarch64 | `darwin-arm64` |
-| Linux | x86_64 | `linux-amd64` |
-
-> Windows 优先选择 `compatible` 架构的资产。
-
-### uwp_loopback.rs — UWP 环回免除
-
-- **5 分钟限流** — 防止频繁调用
-- **合法性检查** — 确认核心正在运行且主窗口存在
-- **用户确认** — 通过 Tauri Dialog 插件弹出确认对话框
-- **执行方式** — Base64 编码的 PowerShell 脚本 + `CheckNetIsolation.exe LoopbackExempt -a`
-
-## 前端架构
-
-### 数据流
-
-```
-用户操作 → ui.js (事件处理)
-    ↓
-api.js (invoke 调用)
-    ↓
-Tauri IPC → Rust Command → 执行 → 返回结果
-    ↓
-ui.js (更新 DOM)
-    ↓
-Tauri Event (后端推送) → ui.js (监听处理)
-```
+| 模块 | 文件 | 行数 | 职责 |
+|------|------|------|------|
+| **main.js** | 入口 | ~147 行 | 应用初始化编排，协调各模块启动顺序 |
+| **ui.js** | UI 逻辑 | ~4600 行 | 所有界面交互逻辑、DOM 操作、事件处理 |
+| **api.js** | API 层 | ~271 行 | Mihomo REST API 封装 + Tauri invoke 调用 |
+| **i18n.js** | 国际化 | ~538 行 | 英文/中文翻译，运行时语言切换 |
+| **websocket.js** | 流量监控 | ~214 行 | HTTP Streaming 连接管理、数据解析 |
+| **rules.js** | 规则转换 | ~84 行 | Shadowrocket 规则转 Clash 规则格式转换 |
+| **traffic-chart.js** | 图表渲染 | ~225 行 | Canvas 2D 贝塞尔曲线面积图 |
 
 ### 缓存系统
 
-- **API 缓存** — `apiCache` 对象，TTL 2 秒，覆盖 config/proxies/settings/configs
-- **托盘菜单缓存** — `trayMenuCache`，TTL 2 秒
-- **缓存失效** — 操作后主动调用 `invalidate*Cache()`
+前端实现了两级缓存机制，减少不必要的 IPC 调用和 API 请求：
 
-### 初始化顺序
+- **apiCache**：API 响应缓存，TTL 2 秒，覆盖 config、proxies、settings 等端点
+- **trayMenuCache**：托盘菜单缓存，TTL 2 秒，避免频繁重建菜单数据
+
+---
+
+## 加密体系
+
+Zephyr 的加密体系用于保护敏感数据（订阅 URL、认证信息等）的存储安全，采用机器指纹派生密钥 + AES-256-GCM 加密方案。
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+flowchart TD
+    subgraph Fingerprint["机器指纹采集"]
+        FP1["hostname"]
+        FP2["CPU 信息"]
+        FP3["磁盘序列号"]
+        FP4["MAC 地址"]
+    end
+
+    FP1 --> COMBINE["指纹拼接为单一字符串"]
+    FP2 --> COMBINE
+    FP3 --> COMBINE
+    FP4 --> COMBINE
+
+    COMBINE --> SHA["SHA-256 哈希"]
+
+    SHA --> PBKDF2["PBKDF2-HMAC-SHA256 密钥派生<br/>盐值: zephyr-machine-key-salt<br/>迭代次数: 100,000 次<br/>输出: 32 字节密钥"]
+
+    PBKDF2 --> HEX["Hex 编码<br/>64 字符字符串"]
+
+    HEX --> PERSIST["持久化密钥<br/>存储到应用数据目录"]
+
+    PERSIST --> AES["AES-256-GCM 加密<br/>obfuscate_string()"]
+
+    subgraph AESDetail["AES-256-GCM 加密细节"]
+        NONCE["12 字节随机 Nonce"]
+        PLAIN["明文数据"]
+        ENC["加密运算"]
+        OUTPUT["v2 格式输出"]
+    end
+
+    NONCE --> ENC
+    PLAIN --> ENC
+    ENC --> OUTPUT
+
+    subgraph V2Format["v2 存储格式"]
+        V2PREFIX["v2:"]
+        B64DATA["Base64 编码"]
+        NONCE_BYTES["Nonce (12 bytes)"]
+        CIPHER_BYTES["Ciphertext (N bytes)"]
+        TAG_BYTES["GCM Tag (16 bytes)"]
+    end
+
+    V2PREFIX --> FORMAT["v2: + Base64(Nonce + Ciphertext + Tag)"]
+    B64DATA --> FORMAT
+    NONCE_BYTES --> FORMAT
+    CIPHER_BYTES --> FORMAT
+    TAG_BYTES --> FORMAT
+
+    style Fingerprint fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
+    style PBKDF2 fill:#fff3e0,stroke:#e65100,color:#bf360c
+    style AES fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    style V2Format fill:#fce4ec,stroke:#c62828,color:#b71c1c
+```
+
+### 加密数据格式
 
 ```
-1. 禁用右键菜单
-2. 应用翻译 (i18n)
-3. 初始化窗口控制
-4. 显示主窗口 (50ms 延迟)
-5. 启动核心 → 获取 secret + port
-6. 设置 API 基地址和密钥
-7. 初始化各模块（导航 → 图表 → 托盘 → 代理 → DNS → 模式 → TUN → 设置 → UWP → 节点滚轮）
-8. 检查加密密钥持久化
-9. 同步核心配置 + 更新托盘
-10. 启动统一周期同步 (10s 间隔)
-11. 监听配置解析错误事件
-12. 连接流量监控
+v2:<Base64 编码数据>
+
+Base64 数据结构:
++----------+--------------+----------+
+|  Nonce   |  Ciphertext  |   Tag    |
+| 12 bytes |  N bytes     | 16 bytes |
++----------+--------------+----------+
+           |
+    AES-256-GCM 自动附加 Tag
 ```
 
-### 统一周期同步
+### obfuscate_string 实现
 
-每 10 秒并行检查：
-- 系统代理状态是否与 UI 一致
-- 托盘图标模式是否与预期一致
+```rust
+pub fn obfuscate_string(plaintext: &str, key: &str) -> Result<String, String> {
+    let key_bytes = hex::decode(key).map_err(|e| e.to_string())?;
+    let nonce = rand::thread_rng().gen::<[u8; 12]>();
 
-## Tauri Commands 完整列表
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key_bytes));
+    let nonce = Nonce::from_slice(&nonce);
 
-| 命令 | 模块 | 说明 |
+    let ciphertext = cipher
+        .encrypt(nonce, plaintext.as_bytes())
+        .map_err(|e| e.to_string())?;
+
+    // v2 格式: "v2:" + base64(nonce || ciphertext_with_tag)
+    let mut output = nonce.to_vec();
+    output.extend_from_slice(&ciphertext);
+
+    Ok(format!("v2:{}", base64::encode(&output)))
+}
+```
+
+---
+
+## Tauri Commands 分类表
+
+以下列出 Zephyr 注册的所有 Tauri Commands（约 30 个），按功能分为 8 组。
+
+### 1. 核心管理 (Core Management)
+
+| 命令 | 签名 | 说明 |
 |------|------|------|
-| `get_settings` | lib | 获取应用设置 |
-| `save_settings` | lib | 保存应用设置 |
-| `show_main_window` | lib | 显示主窗口 |
-| `get_tray_status` | lib | 获取托盘状态 |
-| `start_core` | core | 启动 Mihomo 核心 |
-| `stop_core` | core | 停止核心 |
-| `restart_core` | core | 重启核心 |
-| `get_core_version` | core | 获取内核版本 |
-| `download_sub` | core | 下载订阅 |
-| `list_configs` | core | 列出配置文件 |
-| `delete_config` | core | 删除配置文件 |
-| `read_config` | core | 读取运行时配置 |
-| `read_config_file` | core | 读取配置文件内容 |
-| `write_config_file` | core | 写入配置文件内容 |
-| `update_config` | config | 更新配置并热重载 |
-| `open_config_folder` | core | 打开配置文件夹 |
-| `get_sys_proxy` | proxy | 获取系统代理状态 |
-| `enable_sysproxy` | proxy | 启用系统代理 |
-| `disable_sysproxy` | proxy | 禁用系统代理 |
-| `change_tray_icon` | tray | 更改托盘图标 |
-| `update_tray_full_menu` | tray | 更新托盘完整菜单 |
-| `update_tray_toggle_states` | tray | 更新托盘开关状态 |
-| `get_latest_version` | updater | 获取最新内核版本 |
-| `update_core` | updater | 更新内核 |
-| `update_geo_data` | updater | 更新 Geo 数据 |
-| `get_latest_client_versions` | updater | 获取客户端版本号 |
-| `exempt_uwp_apps` | uwp | UWP 环回免除 |
-| `restart_core_as_root_cmd` | core | root 权限重启（macOS TUN） |
-| `set_tun_enabled` | core | 设置 TUN 状态 |
-| `disable_tun_cmd` | core | 禁用 TUN |
-| `is_machine_key_persisted` | core | 检查密钥持久化 |
-| `fetch_text` | core | 后端代理获取文本 |
+| `start_core` | `() -> Result<CoreStartResult, String>` | 启动 Mihomo 内核 |
+| `stop_core` | `() -> Result<(), String>` | 停止 Mihomo 内核 |
+| `restart_core_as_root_cmd` | `() -> Result<(), String>` | 以 root 权限重启内核（macOS TUN） |
+| `kill_all_mihomo_as_root_cmd` | `() -> Result<(), String>` | 以 root 权限清理所有 Mihomo 进程 |
+| `get_core_version` | `() -> Result<String, String>` | 获取 Mihomo 内核版本 |
+
+### 2. 配置管理 (Configuration)
+
+| 命令 | 签名 | 说明 |
+|------|------|------|
+| `list_configs` | `() -> Result<Vec<ConfigInfo>, String>` | 列出所有订阅配置 |
+| `get_config_url` | `(name: String) -> Result<String, String>` | 获取配置 URL（解密） |
+| `download_sub` | `(name: String, url: String) -> Result<ConfigInfo, String>` | 下载订阅 |
+| `delete_config` | `(name: String) -> Result<(), String>` | 删除配置 |
+| `read_config_file` | `(name: String) -> Result<String, String>` | 读取配置文件内容 |
+| `write_config_file` | `(name: String, content: String) -> Result<(), String>` | 写入配置文件 |
+| `open_config_folder` | `() -> Result<(), String>` | 打开配置文件夹 |
+| `read_config` | `() -> Result<Value, String>` | 读取运行配置（移除 secret） |
+| `update_config` | `(patch: Value) -> Result<(), String>` | 更新配置并热重载 |
+| `fetch_text` | `(url: String) -> Result<String, String>` | 通用文本下载 |
+
+### 3. 系统代理 (System Proxy)
+
+| 命令 | 签名 | 说明 |
+|------|------|------|
+| `enable_sysproxy` | `() -> Result<(), String>` | 启用系统代理 |
+| `disable_sysproxy` | `() -> Result<(), String>` | 禁用系统代理 |
+| `get_sys_proxy` | `() -> Result<SysProxyInfo, String>` | 获取当前系统代理状态 |
+
+### 4. TUN 控制 (TUN Control)
+
+| 命令 | 签名 | 说明 |
+|------|------|------|
+| `set_tun_enabled` | `(enabled: bool) -> Result<(), String>` | 启用/禁用 TUN 模式 |
+| `disable_tun_cmd` | `() -> Result<(), String>` | 强制禁用 TUN 模式 |
+| `release_tun_toggle` | `() -> Result<(), String>` | 释放 TUN 切换锁 |
+
+### 5. 系统托盘 (System Tray)
+
+| 命令 | 签名 | 说明 |
+|------|------|------|
+| `show_main_window` | `() -> Result<(), String>` | 显示主窗口 |
+| `change_tray_icon` | `(status: String) -> Result<(), String>` | 更改托盘图标状态 |
+| `get_tray_status` | `() -> Result<String, String>` | 获取托盘状态 |
+| `update_tray_full_menu` | `() -> Result<(), String>` | 重建完整托盘菜单 |
+| `get_tray_menu_state` | `() -> Result<TrayMenuState, String>` | 获取托盘菜单状态 |
+| `set_tray_menu_state` | `(state: TrayMenuState) -> Result<(), String>` | 设置托盘菜单状态 |
+| `get_tray_proxy_status` | `() -> Result<ProxyStatus, String>` | 获取托盘代理状态 |
+| `update_tray_toggle_states` | `() -> Result<(), String>` | 更新托盘开关状态 |
+
+### 6. 更新 (Updater)
+
+| 命令 | 签名 | 说明 |
+|------|------|------|
+| `get_latest_version` | `() -> Result<VersionInfo, String>` | 获取最新内核版本 |
+| `update_core` | `() -> Result<(), String>` | 执行内核更新 |
+| `update_geo_data` | `() -> Result<(), String>` | 更新 GeoIP 数据 |
+| `get_latest_client_versions` | `() -> Result<ClientVersions, String>` | 获取各客户端最新版本 |
+
+### 7. 设置与安全 (Settings & Security)
+
+| 命令 | 签名 | 说明 |
+|------|------|------|
+| `get_settings` | `() -> Result<Settings, String>` | 获取应用设置 |
+| `save_settings` | `(settings: Settings) -> Result<(), String>` | 保存应用设置 |
+| `exempt_uwp_apps` | `() -> Result<(), String>` | UWP 环回免除（仅 Windows） |
+| `is_machine_key_persisted` | `() -> Result<bool, String>` | 检查机器密钥是否已持久化 |
+
+### 8. 命令限流矩阵
+
+| 命令 | 冷却时间 | 防护目标 |
+|------|---------|---------|
+| `start_core` | 3 秒 | 防止内核频繁启停导致端口冲突 |
+| `download_sub` | 5 秒 | 防止订阅下载过于频繁 |
+| `exempt_uwp_apps` | 5 分钟 | UWP 操作涉及系统级修改，需较长冷却 |
+
+---
 
 ## 事件系统
 
-### 后端 → 前端
+Zephyr 使用 Tauri 事件系统实现后端到前端的通知推送，支持双向状态同步。
 
-| 事件 | 触发场景 |
-|------|---------|
-| `config-parse-error` | 配置文件 YAML 解析失败 |
-| `profiles-imported` | 拖拽导入配置文件完成 |
-| `tray-sysproxy-changed` | 托盘切换系统代理 |
-| `tray-tun-changed` | 托盘切换 TUN 模式 |
-| `tray-mode-changed` | 托盘切换运行模式 |
-| `tray-subscription-changed` | 托盘切换订阅 |
-| `tray-proxy-changed` | 托盘切换代理节点 |
-| `core-download-progress` | 内核下载进度 |
-| `core-download-status` | 内核下载状态文本 |
-| `geo-download-progress` | Geo 数据下载进度 |
+### 后端到前端事件一览
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
+graph LR
+    subgraph Backend["Rust 后端"]
+        E1["config-parse-error"]
+        E2["profiles-imported"]
+        E3["tray-sysproxy-changed"]
+        E4["tray-tun-changed"]
+        E5["tray-mode-changed"]
+        E6["tray-subscription-changed"]
+        E7["tray-proxy-changed"]
+        E8["core-download-progress"]
+        E9["core-download-status"]
+        E10["geo-download-progress"]
+    end
+
+    subgraph Frontend["前端事件监听"]
+        H1["显示错误通知"]
+        H2["刷新订阅列表"]
+        H3["同步系统代理开关"]
+        H4["同步 TUN 开关"]
+        H5["同步运行模式"]
+        H6["刷新配置和代理列表"]
+        H7["更新当前节点显示"]
+        H8["更新下载进度条"]
+        H9["显示下载状态消息"]
+        H10["更新 GeoIP 进度条"]
+    end
+
+    E1 -->|"emit"| H1
+    E2 -->|"emit"| H2
+    E3 -->|"emit"| H3
+    E4 -->|"emit"| H4
+    E5 -->|"emit"| H5
+    E6 -->|"emit"| H6
+    E7 -->|"emit"| H7
+    E8 -->|"emit"| H8
+    E9 -->|"emit"| H9
+    E10 -->|"emit"| H10
+
+    style Backend fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    style Frontend fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
+```
+
+### 事件详细说明
+
+| # | 事件名 | 触发场景 | 前端响应 | Payload |
+|---|--------|---------|---------|---------|
+| 1 | `config-parse-error` | 配置文件解析失败 | 显示错误通知 | `String` (错误信息) |
+| 2 | `profiles-imported` | 拖拽导入 YAML 配置完成 | 刷新订阅列表 | `String` (配置名) |
+| 3 | `tray-sysproxy-changed` | 托盘菜单切换系统代理 | 同步 UI 开关状态 | `bool` |
+| 4 | `tray-tun-changed` | 托盘菜单切换 TUN 模式 | 同步 UI 开关状态 | `bool` |
+| 5 | `tray-mode-changed` | 托盘菜单切换运行模式 | 同步 UI 模式选择器 | `String` (mode) |
+| 6 | `tray-subscription-changed` | 托盘菜单切换订阅 | 刷新配置和代理列表 | `String` (配置名) |
+| 7 | `tray-proxy-changed` | 托盘菜单切换代理节点 | 更新当前节点显示 | `{group, name}` |
+| 8 | `core-download-progress` | 内核下载进度更新 | 更新进度条 | `{downloaded, total}` |
+| 9 | `core-download-status` | 内核下载状态变化 | 显示下载状态消息 | `String` (状态文本) |
+| 10 | `geo-download-progress` | GeoIP 数据下载进度更新 | 更新进度条 | `{downloaded, total}` |
+
+### 事件监听示例
+
+```javascript
+const { listen } = window.__TAURI__.event;
+
+// 监听托盘代理切换
+listen("tray-proxy-changed", (event) => {
+  const { group, name } = event.payload;
+  updateActiveProxy(group, name);
+});
+
+// 监听内核下载进度
+listen("core-download-progress", (event) => {
+  const { downloaded, total } = event.payload;
+  updateProgressBar(downloaded / total);
+});
+
+// 监听配置解析错误
+listen("config-parse-error", (event) => {
+  showNotification("error", `配置解析失败: ${event.payload}`);
+});
+```
+
+---
+
+## 数据结构定义
+
+以下是 Zephyr 后端的核心数据结构定义。
+
+### CoreData -- Mihomo 进程运行时状态
+
+```rust
+/// Mihomo 进程运行时状态，通过 Tauri State 注入，全局共享
+pub struct CoreData {
+    pub process: Option<Child>,       // 子进程句柄
+    pub last_secret: String,          // 上次生成的 API Secret (32字节十六进制)
+    pub last_config_path: String,     // 上次使用的配置文件路径
+    pub last_custom_args: String,     // 上次使用的自定义参数
+    pub last_port: u16,              // 上次使用的 API 端口
+}
+```
+
+### AppPaths -- 应用路径集合
+
+```rust
+/// 应用运行时所需的各类路径
+pub struct AppPaths {
+    pub app_data_dir: PathBuf,  // 应用数据目录 (配置、缓存等)
+    pub core_dir: PathBuf,      // 内核可执行文件目录
+    pub profiles_dir: PathBuf,  // 订阅配置文件目录
+}
+```
+
+### ConfigInfo -- 配置元信息
+
+```rust
+/// 订阅配置的元信息，用于列表展示和管理
+pub struct ConfigInfo {
+    pub name: String,               // 配置名称
+    pub url: String,                // 订阅 URL (AES-256-GCM 加密存储)
+    pub url_display: String,        // 脱敏后的 URL (用于 UI 展示)
+    pub sub_info: Option<SubInfo>,  // 订阅流量信息 (已用/总量/过期时间)
+}
+```
+
+### Settings -- 持久化配置
+
+```rust
+/// 应用全局设置，序列化为 JSON 持久化存储
+pub struct Settings {
+    pub close_to_tray: bool,            // 关闭时最小化到托盘
+    pub auto_update: bool,              // 自动更新内核
+    pub autostart: bool,                // 开机自启
+    pub theme: String,                  // 主题标识
+    pub last_config: String,            // 上次使用的配置名
+    pub custom_args: String,            // 自定义启动参数
+    pub dns_nameservers: Vec<String>,   // 自定义 DNS 服务器
+    pub dns_fallbacks: Vec<String>,     // DNS 回退服务器
+}
+```
+
+### TrayMenuState -- 托盘菜单状态
+
+```rust
+/// 系统托盘菜单的动态状态，用于前后端双向同步
+pub struct TrayMenuState {
+    pub sys_proxy_enabled: bool,    // 系统代理是否启用
+    pub tun_enabled: bool,          // TUN 模式是否启用
+    pub current_mode: String,       // 当前运行模式 (rule/global/direct)
+    pub active_config: String,      // 当前激活的配置名称
+    pub active_proxy: String,       // 当前选中的代理节点
+}
+```
+
+### 其他关键结构
+
+```rust
+/// 内核启动结果
+pub struct CoreStartResult {
+    pub secret: String,   // API Secret
+    pub port: u16,        // API 端口
+}
+
+/// 系统代理信息
+pub struct SysProxyInfo {
+    pub enabled: bool,    // 是否启用
+    pub host: String,     // 代理主机
+    pub port: u16,        // 代理端口
+}
+
+/// 版本信息
+pub struct VersionInfo {
+    pub version: String,           // 最新版本号
+    pub download_url: String,      // 下载地址
+    pub current_version: String,   // 当前版本号
+}
+
+/// 代理状态
+pub struct ProxyStatus {
+    pub group: String,    // 代理组名称
+    pub name: String,     // 当前选中节点
+}
+
+/// 订阅流量信息
+pub struct SubInfo {
+    pub upload: u64,      // 已上传流量
+    pub download: u64,    // 已下载流量
+    pub total: u64,       // 总流量
+    pub expire: u64,      // 过期时间戳
+}
+```
+
+### 数据结构关系图
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
+graph TD
+    subgraph TauriState["Tauri State (全局注入)"]
+        MS["MihomoState"]
+        TS["TrayState"]
+        RL["RateLimiter"]
+    end
+
+    subgraph CoreStructs["核心数据结构"]
+        CD["CoreData<br/>process / secret / port<br/>config_path / custom_args"]
+        AP["AppPaths<br/>app_data_dir / core_dir<br/>profiles_dir"]
+        CI["ConfigInfo<br/>name / url / url_display<br/>sub_info"]
+        ST["Settings<br/>close_to_tray / auto_update<br/>theme / dns..."]
+        TMS["TrayMenuState<br/>sys_proxy / tun<br/>mode / config / proxy"]
+    end
+
+    subgraph ResultStructs["返回值结构"]
+        CSR["CoreStartResult<br/>secret + port"]
+        SPI["SysProxyInfo<br/>enabled / host / port"]
+        VI["VersionInfo<br/>version / download_url"]
+        PS["ProxyStatus<br/>group + name"]
+        SI["SubInfo<br/>upload / download / total"]
+    end
+
+    MS --> CD
+    MS --> AP
+    TS --> TMS
+
+    CD --> CSR
+    CI --> SI
+    TMS --> PS
+
+    style TauriState fill:#fff3e0,stroke:#e65100,color:#bf360c
+    style CoreStructs fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
+    style ResultStructs fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+```
+
+---
+
+## 数据流设计
+
+Zephyr 中存在三种核心数据流，分别对应命令调用、配置写入和流量监控场景。
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
+graph TD
+    subgraph CommandFlow["命令通路 (请求-响应模式)"]
+        direction LR
+        CF1["用户操作<br/>UI 事件"] --> CF2["api.js<br/>Tauri invoke()"]
+        CF2 --> CF3["Tauri IPC<br/>命令分发"]
+        CF3 --> CF4["Rust Handler<br/>业务逻辑"]
+        CF4 --> CF5["Mihomo Core<br/>/ 文件系统"]
+        CF5 --> CF6["Result 返回<br/>原路回传"]
+        CF6 --> CF7["ViewModel<br/>更新状态"]
+        CF7 --> CF8["View<br/>DOM 重渲染"]
+    end
+
+    subgraph ConfigFlow["配置写入通路 (热重载模式)"]
+        direction LR
+        CG1["用户修改配置<br/>UI 表单"] --> CG2["update_config()<br/>api.js 调用"]
+        CG2 --> CG3["JSON → YAML<br/>serde_yaml 转换"]
+        CG3 --> CG4["merge_yaml()<br/>递归深度合并"]
+        CG4 --> CG5["写入文件<br/>run_config.yaml"]
+        CG5 --> CG6["PATCH /configs<br/>Mihomo 热重载 API"]
+        CG6 --> CG7["200 OK<br/>配置生效"]
+    end
+
+    subgraph TrafficFlow["流量监控通路 (推送流模式)"]
+        direction LR
+        TF1["Mihomo Core<br/>代理流量"] --> TF2["GET /traffic<br/>HTTP Streaming"]
+        TF2 --> TF3["websocket.js<br/>ReadableStream"]
+        TF3 --> TF4["滑动窗口<br/>60 数据点缓存"]
+        TF4 --> TF5["traffic-chart.js<br/>Canvas 2D 渲染"]
+        TF5 --> TF6["requestAnimationFrame<br/>节流 60fps"]
+    end
+
+    style CommandFlow fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
+    style ConfigFlow fill:#fff3e0,stroke:#e65100,color:#bf360c
+    style TrafficFlow fill:#fce4ec,stroke:#c62828,color:#b71c1c
+```
+
+---
+
+## Rust 后端模块详解
+
+Rust 后端由 7 个模块组成，各司其职，共同构成 Zephyr 的核心引擎。
+
+### 模块依赖关系
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
+graph TB
+    LIB["lib.rs<br/>应用入口<br/>命令注册<br/>状态管理"] --> CM["core_manager.rs<br/>核心进程管理<br/>订阅下载<br/>加密存储"]
+    LIB --> TR["tray.rs<br/>系统托盘<br/>菜单构建<br/>事件分发"]
+    LIB --> UP["updater.rs<br/>内核更新<br/>GeoIP 更新<br/>版本检查"]
+
+    CM --> CFG["config_manager.rs<br/>配置读写<br/>YAML 合并<br/>热重载"]
+    CM --> SP["sys_proxy.rs<br/>系统代理<br/>跨平台适配"]
+
+    TR --> SP
+
+    subgraph PlatformSpecific["平台专属模块"]
+        UWP["uwp_loopback.rs<br/>UWP 环回免除<br/>仅 Windows"]
+    end
+
+    LIB --> UWP
+
+    subgraph TauriPlugins["Tauri 系统插件"]
+        AS["autostart<br/>开机自启"]
+        DL["dialog<br/>对话框"]
+        OP["opener<br/>外部链接"]
+    end
+
+    LIB --> AS
+    LIB --> DL
+    LIB --> OP
+
+    style LIB fill:#fff3e0,stroke:#e65100,color:#bf360c
+    style CM fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
+    style CFG fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    style SP fill:#fce4ec,stroke:#c62828,color:#b71c1c
+    style TR fill:#f3e5f5,stroke:#6a1b9a,color:#4a148c
+    style UP fill:#e0f7fa,stroke:#00695c,color:#004d40
+    style UWP fill:#efebe9,stroke:#4e342e,color:#3e2723
+```
+
+### lib.rs -- 应用入口与生命周期
+
+`lib.rs` 是整个 Rust 后端的入口文件，负责应用初始化、命令注册、状态管理和生命周期控制。
+
+| 职责 | 说明 |
+|------|------|
+| 应用入口 | `run()` 函数构建 Tauri 应用并启动事件循环 |
+| 命令注册 | 注册约 30 个 `#[tauri::command]` 到 Tauri IPC |
+| 状态管理 | 初始化并注入 `MihomoState`、`TrayState`、`RateLimiter` |
+| 窗口事件 | 处理关闭到托盘、拖拽导入等窗口级事件 |
+| Panic Hook | 全局 panic 捕获，确保异常时清理 Mihomo 进程 |
+| 插件集成 | 加载 autostart、dialog、opener 等 Tauri 插件 |
+
+### Tauri 应用入口详细流程图
+
+以下流程图展示了 `lib.rs` 中 `run()` 函数的完整初始化过程。
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+flowchart TD
+    A["run() 调用"] --> B["加载 Tauri 插件<br/>autostart / dialog / opener"]
+    B --> C["设置 Panic Hook<br/>捕获全局异常<br/>异常时清理 Mihomo 进程"]
+    C --> D["初始化 MihomoState<br/>CoreData (进程状态)<br/>+ AppPaths (路径集合)"]
+    D --> E["初始化 TrayState<br/>TrayMenuState (托盘菜单状态)"]
+    E --> F["初始化 RateLimiter<br/>命令限流器"]
+    F --> G["注册 ~30 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / 更新 / 设置"]
+    G --> H["设置窗口事件<br/>CloseRequested → 隐藏到托盘<br/>DragDrop → 导入 YAML 配置"]
+    H --> I{"平台检测"}
+    I -->|"Windows / macOS"| J["创建无边框窗口<br/>自定义标题栏 + 拖拽区域"]
+    I -->|"Linux"| K["创建原生窗口<br/>系统窗口装饰"]
+    J --> L["启动事件循环<br/>窗口显示 + 前端加载"]
+    K --> L
+
+    style A fill:#fff3e0,stroke:#e65100,color:#bf360c
+    style B fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
+    style C fill:#fce4ec,stroke:#c62828,color:#b71c1c
+    style D fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    style E fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    style F fill:#f3e5f5,stroke:#6a1b9a,color:#4a148c
+    style G fill:#e0f7fa,stroke:#00695c,color:#004d40
+    style H fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
+    style J fill:#fff3e0,stroke:#e65100,color:#bf360c
+    style K fill:#efebe9,stroke:#4e342e,color:#3e2723
+    style L fill:#c8e6c9,stroke:#2e7d32,color:#1b5e20
+```
+
+### core_manager.rs -- 核心进程管理
+
+`core_manager.rs` 是整个后端中最大、最核心的模块（约 3084 行），负责 Mihomo 进程的完整生命周期管理。
+
+### config_manager.rs -- 配置管理
+
+`config_manager.rs` 负责 Mihomo 配置文件的读取、合并、更新与热重载。
+
+### sys_proxy.rs -- 系统代理
+
+`sys_proxy.rs` 负责在各平台上配置和清除系统代理设置，确保代理流量正确路由。
+
+### tray.rs -- 系统托盘
+
+`tray.rs` 管理系统托盘图标和菜单，实现后端与前端的双向状态同步。
+
+### updater.rs -- 内核更新
+
+`updater.rs` 负责检查和执行 Mihomo 内核、GeoIP 数据和客户端版本的更新。
+
+### 自动更新机制详细流程图
+
+以下流程图展示了 Mihomo 内核自动更新的完整流程，从版本检查到二进制替换的全链路。
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+flowchart TD
+    A["get_latest_version()"] --> B["请求 GitHub API<br/>获取最新 Release 信息"]
+    B --> C["解析 GitHub API 响应<br/>提取 version / download_url"]
+    C --> D{"与当前版本比较<br/>semver 对比"}
+    D -->|"已是最新"| DONE1["返回无需更新"]
+    D -->|"有新版本"| E["解析下载 URL<br/>匹配平台与架构"]
+    E --> F{"URL 域名验证<br/>可信域名白名单"}
+    F -->|"不可信域名"| ERR1["返回错误<br/>Untrusted Download URL"]
+    F -->|"验证通过"| G["download_release_asset()<br/>HTTP 流式下载"]
+    G --> H["emit 下载进度事件<br/>core-download-progress<br/>{downloaded, total}"]
+    H --> I{"下载完成?"}
+    I -->|"失败"| ERR2["返回错误<br/>Download Failed"]
+    I -->|"成功"| J["verify_sha256()<br/>校验文件完整性"]
+    J --> K{"SHA256 校验通过?"}
+    K -->|"失败"| ERR3["返回错误<br/>Checksum Mismatch"]
+    K -->|"通过"| L["extract_core_binary()<br/>解压 ZIP/TAR 包"]
+    L --> M{"路径遍历检查<br/>Zip Slip 防护"}
+    M -->|"检测到恶意路径"| ERR4["返回错误<br/>Path Traversal Detected"]
+    M -->|"安全"| N["stop_current_core()<br/>停止当前 Mihomo 进程"]
+    N --> O["替换二进制文件<br/>rename() 原子替换<br/>最多重试 5 次"]
+    O --> P{"替换成功?"}
+    P -->|"失败"| ERR5["返回错误<br/>Binary Replace Failed"]
+    P -->|"成功"| Q["restart_core()<br/>重启 Mihomo 内核"]
+    Q --> R["emit 完成事件<br/>core-download-status"]
+    R --> DONE2["更新完成"]
+
+    style ERR1 fill:#ffcdd2,stroke:#c62828,color:#b71c1c
+    style ERR2 fill:#ffcdd2,stroke:#c62828,color:#b71c1c
+    style ERR3 fill:#ffcdd2,stroke:#c62828,color:#b71c1c
+    style ERR4 fill:#ffcdd2,stroke:#c62828,color:#b71c1c
+    style ERR5 fill:#ffcdd2,stroke:#c62828,color:#b71c1c
+    style DONE1 fill:#c8e6c9,stroke:#2e7d32,color:#1b5e20
+    style DONE2 fill:#c8e6c9,stroke:#2e7d32,color:#1b5e20
+    style A fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
+    style G fill:#fff3e0,stroke:#e65100,color:#bf360c
+    style L fill:#e0f7fa,stroke:#00695c,color:#004d40
+    style Q fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+```
+
+### uwp_loopback.rs -- UWP 环回免除
+
+`uwp_loopback.rs` 是 Windows 平台专属模块，用于为 UWP 应用添加环回网络免除规则。
+
+---
+
+## 前端架构
+
+Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，由 7 个模块文件组成。
+
+### api.js -- API 调用层
+
+`api.js` 是前端与后端通信的桥梁，封装了所有 Tauri invoke 调用和 Mihomo REST API 请求。
+
+```javascript
+const { invoke } = window.__TAURI__.core;
+
+let API_BASE = "http://127.0.0.1:9090";
+let API_SECRET = "";
+
+// Tauri Command 调用
+export async function startCore() {
+  return invoke("start_core");
+}
+
+// Mihomo REST API 调用
+export async function getProxies() {
+  const res = await fetch(`${API_BASE}/proxies`, {
+    headers: { Authorization: `Bearer ${API_SECRET}` }
+  });
+  return res.json();
+}
+```
+
+### 前端模块依赖图
+
+以下展示了前端 7 个 ES Module 文件之间的导入依赖关系。
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
+graph TD
+    MAIN["main.js<br/>应用入口<br/>~147 行"] --> UI["ui.js<br/>界面交互<br/>~4600 行"]
+    MAIN --> API["api.js<br/>API 调用层<br/>~271 行"]
+    MAIN --> I18N["i18n.js<br/>国际化<br/>~538 行"]
+    MAIN --> WS["websocket.js<br/>流量监控<br/>~214 行"]
+    MAIN --> CHART["traffic-chart.js<br/>图表渲染<br/>~225 行"]
+    MAIN --> RULES["rules.js<br/>规则转换<br/>~84 行"]
+
+    UI -->|"import"| API
+
+    WS -->|"import"| CHART
+
+    style MAIN fill:#fff3e0,stroke:#e65100,color:#bf360c
+    style UI fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
+    style API fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    style I18N fill:#f3e5f5,stroke:#6a1b9a,color:#4a148c
+    style WS fill:#fce4ec,stroke:#c62828,color:#b71c1c
+    style CHART fill:#e0f7fa,stroke:#00695c,color:#004d40
+    style RULES fill:#efebe9,stroke:#4e342e,color:#3e2723
+```
+
+---
+
+## 并发安全与原子变量
+
+Zephyr 使用 Rust 的原子类型和互斥锁确保多线程安全。
+
+### 并发控制模式
+
+```rust
+static OPERATION_LOCK: AtomicBool = AtomicBool::new(false);
+
+async fn guarded_operation() -> Result<(), String> {
+    // 尝试获取锁
+    if OPERATION_LOCK
+        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        return Err("Operation already in progress".to_string());
+    }
+
+    // 设置超时自动释放（防止死锁）
+    let timeout_handle = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        OPERATION_LOCK.store(false, Ordering::Release);
+    });
+
+    let result = do_operation().await;
+
+    // 释放锁
+    OPERATION_LOCK.store(false, Ordering::Release);
+    timeout_handle.abort();
+
+    result
+}
+```
+
+---
+
+## 应用生命周期
+
+Zephyr 的完整生命周期从进程启动到退出清理，涵盖初始化、运行和退出三个阶段。
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
+graph TD
+    subgraph Startup["启动阶段"]
+        S1["Rust 初始化<br/>加载插件 + 注册 State<br/>注册 Commands + Panic Hook"]
+        S2["窗口创建<br/>无边框 / Linux 原生装饰"]
+        S3["前端初始化 (initApp)<br/>UI 设置 → 启动核心<br/>模块初始化 → 事件监听"]
+        S4["系统托盘初始化<br/>Show + Quit"]
+        S1 --> S2 --> S3 --> S4
+    end
+
+    subgraph Running["运行阶段"]
+        R1["命令处理<br/>invoke → Command → 返回"]
+        R2["事件推送<br/>emit → listen → UI 更新"]
+        R3["周期同步 (10s)<br/>syncConfig + syncTray"]
+        R4["流量监控<br/>HTTP Streaming → Canvas"]
+        R5["限流清理 (60s)<br/>RateLimiter 过期记录"]
+        R6["窗口事件<br/>CloseRequested / DragDrop"]
+    end
+
+    subgraph Shutdown["退出阶段"]
+        Q1{"close_to_tray?"}
+        Q2["window.hide()<br/>后台继续运行"]
+        Q3["kill_mihomo()<br/>终止管理进程"]
+        Q4["smart_kill_all_mihomo_as_root()<br/>清理残留进程"]
+        Q5["进程退出"]
+        Q1 -->|"是"| Q2
+        Q1 -->|"否"| Q3 --> Q4 --> Q5
+    end
+
+    Startup --> Running --> Shutdown
+
+    style Startup fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    style Running fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
+    style Shutdown fill:#fce4ec,stroke:#c62828,color:#b71c1c
+```
+
+---
+
+> 返回 Home
