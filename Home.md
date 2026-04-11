@@ -24,6 +24,7 @@ Zephyr 是一款基于 Tauri v2 框架与原生 Web 技术构建的跨平台桌�
 ## 技术栈架构
 
 ```mermaid
+%%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
 graph TB
     subgraph Frontend["前端层 (UI Layer)"]
         JS["原生 JavaScript<br/>ES Modules"]
@@ -60,6 +61,7 @@ graph TB
 ## 安全纵深防御
 
 ```mermaid
+%%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
 graph LR
     A["CSP<br/>内容安全策略<br/>script-src 'self'"] --> B["Tauri 权限<br/>最小权限原则<br/>无 fs / shell / http"]
     B --> C["SSRF 防护<br/>DNS 预解析 + IP 校验<br/>DNS Pinning + 重定向链校验"]
@@ -74,6 +76,7 @@ graph LR
 下图展示了 Zephyr 各层级的外部依赖及其之间的关系：
 
 ```mermaid
+%%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
 graph TB
     subgraph 前端依赖["前端依赖"]
         TW["Tailwind CSS v4<br/>原子化样式"]
