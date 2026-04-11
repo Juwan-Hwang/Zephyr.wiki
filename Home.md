@@ -33,7 +33,7 @@ graph TB
     end
 
     subgraph IPC["Tauri IPC 桥接层"]
-        CMD["Command Registry<br/>~30 个 Tauri Commands"]
+        CMD["Command Registry<br/>35 个 Tauri Commands"]
         EVT["Event System<br/>后端 → 前端推送"]
         STATE["State Management<br/>MihomoState / TrayState / RateLimiter"]
     end
@@ -66,9 +66,9 @@ graph LR
     A["CSP<br/>内容安全策略<br/>script-src 'self'"] --> B["Tauri 权限<br/>最小权限原则<br/>无 fs / shell / http"]
     B --> C["SSRF 防护<br/>DNS 预解析 + IP 校验<br/>DNS Pinning + 重定向链校验"]
     C --> D["加密存储<br/>AES-256-GCM<br/>PBKDF2 100K 迭代"]
-    D --> E["路径遍历防护<br/>5 轮 URL 解码<br/>7 步文件名净化"]
+    D --> E["路径遍历防护<br/>5 轮 URL 解码<br/>9 步文件名净化"]
     E --> F["供应链安全<br/>SHA256 校验<br/>可信域名白名单"]
-    F --> G["CI/CD 扫描<br/>10 个安全 Job<br/>Semgrep + TruffleHog"]
+    F --> G["CI/CD 扫描<br/>10 个安全 Job<br/>Semgrep + 自定义密钥检测脚本"]
 ```
 
 ### 外部依赖关系
@@ -131,7 +131,7 @@ graph TB
 | 层级 | 技术选型 | 说明 |
 |------|---------|------|
 | 应用框架 | Tauri v2 | Rust 驱动的跨平台桌面框架 |
-| 后端语言 | Rust 2021 (Edition 2021, MSRV 1.80) | 内存安全，零 GC，高性能 |
+| 后端语言 | Rust 2021 (Edition 2021, MSRV 1.70+) | 内存安全，零 GC，高性能 |
 | 前端语言 | 原生 JavaScript (ES Modules) | 无框架依赖，直接 DOM 操作 |
 | 样式系统 | Tailwind CSS v4.2 | 原子化 CSS，`@import "tailwindcss"` |
 | 流量图表 | 原生 Canvas 2D API | 贝塞尔曲线面积图，`requestAnimationFrame` 节流 |
