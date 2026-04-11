@@ -122,7 +122,7 @@ ctx.scale(dpr, dpr);
 以下决策树展示了速度值从原始字节到格式化显示的完整转换逻辑：
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
     A[输入：速度值<br/>bytes/s] --> B{值 < 1024?}
     B -->|是| C[显示为 B/s<br/>格式：XXX B/s]
@@ -156,7 +156,7 @@ flowchart TD
 以下流程图展示了 HTTP Streaming 连接建立、数据接收循环及断线重连的完整处理逻辑：
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
     A[构造 Streaming URL<br/>http://127.0.0.1:9090/traffic] --> B[调用 fetch 发起请求]
     B --> C[获取 Response.body<br/>ReadableStream]
@@ -207,7 +207,7 @@ Zephyr 提供了直观、高效的节点选择体验，结合响应式布局、�
 从加载节点列表到最终切换代理，整个交互流程涉及前端 UI 渲染、Mihomo API 调用和界面状态同步。以下流程图展示了完整的节点选择链路：
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
     A[加载节点列表] --> B[GET /proxies API]
     B --> C[解析代理组与节点数据]
@@ -355,7 +355,7 @@ Zephyr 提供功能完善的订阅管理系统，支持多种订阅格式、客�
 从 URL 验证到最终写入文件，订阅下载涵盖 SSRF 防护、多策略回退、内容解析、安全清理和加密存储等多个环节。以下流程图展示了完整的处理链路：
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
     A[用户输入订阅 URL] --> B[SSRF 防护验证]
     B --> C{URL 合法?}
@@ -456,7 +456,7 @@ Zephyr 支持通过 TUN 虚拟网卡实现系统级透明代理，接管所有�
 以下流程图展示了 macOS 平台上 TUN 模式从检查状态到最终激活的完整提权与启动过程：
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
     A[用户请求启用 TUN] --> B[检查 TUN_TOGGLING 原子锁]
     B --> C{锁可用?}
@@ -552,7 +552,7 @@ Zephyr 实现了一套多层纵深防御体系，覆盖网络请求安全、供�
 针对 SSRF 攻击，Zephyr 实现了从 URL 解析到重定向跟踪的完整防护链。每次网络请求（包括重定向跳转）都经过严格的校验，最多跟踪 5 次重定向。以下流程图展示了完整的 SSRF 防护决策链：
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
     A[解析目标 URL] --> B{协议为<br/>HTTP/HTTPS?}
     B -->|否| ERR1[拒绝：<br/>仅允许 HTTP 和 HTTPS]
@@ -808,7 +808,7 @@ GET /proxies/{proxy_name}/delay?url=http://www.gstatic.com/generate_204&timeout=
 以下流程图展示了并发延迟测试的完整调度过程，从用户触发到结果展示的全链路：
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
     A[用户触发延迟测试] --> B[UI 进入乐观加载状态]
     B --> C[显示加载动画<br/>所有节点标签置灰]
@@ -906,7 +906,7 @@ Zephyr 基于 Tauri v2 的跨平台能力，在 Windows、macOS 和 Linux 上提
 以下流程图展示了 UWP 环回豁免的完整操作流程，从用户触发到规则生效的全链路：
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
     A[用户点击 UWP 环回豁免] --> B{限流检查<br/>距上次操作 > 5 分钟?}
     B -->|否| C[提示操作过于频繁<br/>请稍后再试]
@@ -1020,7 +1020,7 @@ Content-Type: application/json
 Zephyr 内置了完整的 Mihomo 内核自动更新机制，在应用启动时自动检查并更新内核版本。以下流程图展示了 `ensure_core_ready` 的完整更新链路：
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
     A[应用启动] --> B[读取当前内核版本]
     B --> C[调用 get_latest_version API]
