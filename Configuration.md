@@ -166,7 +166,8 @@ AppData/Zephyr/
 ├── profiles/              # 配置文件目录
 │   ├── *.yaml             # 订阅配置文件
 │   └── metadata.json      # 加密的订阅元数据
-├── run_config.yaml        # 运行时配置（注入控制器设置后的最终配置）
+├── core/                  # 内核运行时目录
+│   └── run_config.yaml    # 运行时配置（注入控制器设置后的最终配置）
 ├── mihomo/                # Mihomo 内核目录
 │   └── mihomo(.exe)       # Mihomo 内核可执行文件
 ├── cache.db               # Mihomo 缓存数据库
@@ -180,7 +181,7 @@ AppData/Zephyr/
 | `settings.json` | 应用全局设置，包含主题、启动参数、DNS 配置等 | JSON |
 | `profiles/*.yaml` | 从订阅下载或手动导入的 Mihomo 配置文件 | YAML |
 | `profiles/metadata.json` | 订阅元数据（订阅链接、更新时间等），AES-256-GCM 加密 | 加密 JSON |
-| `run_config.yaml` | 运行时实际使用的配置，由原始 profile 注入控制器设置后生成 | YAML |
+| `core/run_config.yaml` | 运行时实际使用的配置，由原始 profile 注入控制器设置后生成 | YAML |
 | `mihomo/mihomo(.exe)` | Mihomo 内核可执行文件 | 二进制 |
 | `cache.db` | Mihomo 运行时缓存（DNS 缓存、Fake-IP 映射等） | SQLite |
 | `logs/` | Mihomo 内核输出的日志文件 | 文本 |
@@ -424,11 +425,11 @@ Geo 数据库用于基于地理位置的分流规则（如 `GEOIP`、`GEOSITE` �
 
 ### UWP 环回免除（Windows 专属）
 
-Windows 的 UWP（通用 Windows 平台）应用默认被禁止访问本地回环地址（127.0.0.1），导致 UWP 应用无法使用系统代理。此功能通过修改 Windows 注册表为 UWP 应用添加环回免除规则。
+Windows 的 UWP（通用 Windows 平台）应用默认被禁止访问本地回环地址（127.0.0.1），导致 UWP 应用无法使用系统代理。此功能通过 PowerShell 调用 `CheckNetIsolation.exe LoopbackExempt` 命令为 UWP 应用添加环回免除规则。
 
 | 属性 | 说明 |
 |------|------|
-| 操作方式 | 修改注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Scope` |
+| 操作方式 | 通过 PowerShell 调用 `CheckNetIsolation.exe LoopbackExempt -a -n="<PackageFamilyName>"`，自动豁免所有非框架 UWP 应用（`IsFramework -eq $false`） |
 | 限流间隔 | 5 分钟（防止频繁操作） |
 | 用户确认 | 操作前弹出确认对话框 |
 
