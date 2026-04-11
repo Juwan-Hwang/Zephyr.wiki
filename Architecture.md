@@ -189,7 +189,7 @@ flowchart TD
     M -->|"失败"| ERR4["返回错误<br/>Config Test Failed"]
     M -->|"通过"| N["生成 API Secret<br/>32 字节随机十六进制"]
     N --> O["注入运行时配置<br/>external-controller<br/>secret + unified-delay"]
-    O --> P["写入 run_config.yaml"]
+    O --> P["写入 run_config.yaml<br/>{app_data_dir}/core/run_config.yaml"]
     P --> Q["spawn Mihomo 进程<br/>Command::new(mihomo_path)"]
     Q --> R["cache.db 锁重试<br/>等待内核释放数据库"]
     R --> S["TCP 健康检查<br/>127.0.0.1:port<br/>最多 20 次 x 500ms"]
@@ -232,8 +232,8 @@ sequenceDiagram
     participant ENC as 加密存储
     participant FS as 文件系统
 
-    FE->>TI: invoke("download_sub", {name, url})
-    TI->>CM: download_sub(name, url)
+    FE->>TI: invoke("download_sub", {url, name, user_agent})
+    TI->>CM: download_sub(url, name, user_agent)
 
     Note over CM: 命令限流检查 (5 秒冷却)
 
@@ -261,14 +261,14 @@ sequenceDiagram
     CM->>SEC: 清除危险键<br/>- script / script-path<br/>- provider.path
     SEC-->>CM: 安全的 YAML Value
 
-    CM->>ENC: get_machine_key()<br/>obfuscate_string(url, key)
+    CM->>ENC: get_machine_key()<br/>obfuscate_string(url)
     ENC-->>CM: 加密后的 URL (v2 格式)
 
     CM->>FS: 原子写入配置文件<br/>写入 ConfigInfo 元数据
     FS-->>CM: 写入完成
 
-    CM-->>TI: ConfigInfo {name, url_display, sub_info}
-    TI-->>FE: resolve(configInfo)
+    CM-->>TI: Ok(config_name)
+    TI-->>FE: resolve(config_name)
 ```
 
 ### 三重下载策略
@@ -396,8 +396,8 @@ flowchart TD
     subgraph Lin["Linux -- 多桌面环境适配"]
         G1{"检测桌面环境"}
         G2["GNOME (gsettings)<br/>mode = manual<br/>http/https/socks host + port"]
-        G3["KDE Plasma<br/>kwriteconfig6 + DBus<br/>reparseConfiguration"]
-        G4["XFCE (xfconf-query)<br/>mode = manual<br/>http/host + port"]
+        G3["KDE Plasma<br/>org.kde.KIODaemon.update + org.kde.KWin.reconfigure"]
+        G4["XFCE (xfce4-session channel)<br/>mode = manual<br/>http/host + port"]
         G1 -->|"GNOME"| G2
         G1 -->|"KDE"| G3
         G1 -->|"XFCE"| G4
@@ -424,20 +424,37 @@ flowchart TD
 ### 安全验证逻辑
 
 ```rust
-fn validate_proxy_server(host: &str, port: u16) -> Result<(), String> {
-    // 仅允许 loopback 地址，防止代理欺骗攻击
-    let allowed_hosts = ["127.0.0.1", "localhost", "::1", "[::1]"];
-    if !allowed_hosts.contains(&host) {
-        return Err(format!("Proxy server must be on loopback, got: {}", host));
+fn validate_proxy_server(server: &str) -> Result<(), String> {
+    // 1. 检查空地址
+    if server.is_empty() {
+        return Err("Proxy server address cannot be empty".to_string());
     }
-    // 拒绝欺骗性主机名
-    let deceptive_patterns = ["0.0.0.0", "169.254", "metadata"];
-    for pattern in deceptive_patterns {
-        if host.contains(pattern) {
-            return Err(format!("Suspicious proxy host: {}", host));
+    // 2. 检查长度上限
+    if server.len() > 512 {
+        return Err("Proxy server address too long".to_string());
+    }
+    // 3. 检查非法字符
+    if server.contains('\n') || server.contains('\r') || server.contains('\0') {
+        return Err("Proxy server address contains invalid characters".to_string());
+    }
+
+    // 4. 解析 host 和 port
+    let (host, _port) = parse_host_port(server)?;
+
+    // 5. 如果 host 可解析为 IP 地址：检查是否为 loopback
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if !ip.is_loopback() {
+            return Err("Only loopback addresses (127.0.0.1, ::1) are allowed".to_string());
         }
+        return Ok(());
     }
-    Ok(())
+
+    // 6. 如果 host 为 "localhost"：允许
+    if host.to_lowercase() == "localhost" {
+        return Ok(());
+    }
+
+    Err(format!("Only loopback addresses are allowed, got: {}", host))
 }
 ```
 
@@ -462,7 +479,7 @@ flowchart TD
     I --> J["Step 8: 检查密钥持久化<br/>invoke('is_machine_key_persisted')<br/>未持久化则提示用户"]
     J --> K["Step 9: 同步配置与托盘<br/>syncConfig() → 同步配置到 UI<br/>syncTray() → 同步托盘菜单状态"]
     K --> L["Step 10: 启动周期同步<br/>setInterval 10 秒<br/>syncConfig() + syncTray()"]
-    L --> M["Step 11: 监听后端事件<br/>config-parse-error<br/>profiles-imported<br/>tray-sysproxy-changed<br/>tray-tun-changed<br/>tray-mode-changed<br/>tray-proxy-changed<br/>core-download-progress<br/>geo-download-progress"]
+    L --> M["Step 11: 监听后端事件<br/>config-parse-error<br/>profiles-imported<br/>tray-sysproxy-changed<br/>tray-tun-changed<br/>tray-mode-changed<br/>tray-proxy-changed<br/>core-download-status"]
     M --> N["Step 12: 连接流量监控<br/>connectTrafficStream()<br/>HTTP Streaming → 滑动窗口<br/>→ Canvas 2D 渲染"]
 
     style ERR fill:#ffcdd2,stroke:#c62828,color:#b71c1c
@@ -498,10 +515,9 @@ Zephyr 的加密体系用于保护敏感数据（订阅 URL、认证信息等）
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
     subgraph Fingerprint["机器指纹采集"]
-        FP1["hostname"]
-        FP2["CPU 信息"]
-        FP3["磁盘序列号"]
-        FP4["MAC 地址"]
+        FP1["Windows: MachineGuid + C 盘卷序列号"]
+        FP2["macOS: IOPlatformUUID + IOPlatformSerialNumber"]
+        FP3["Linux: /etc/machine-id + board_serial"]
     end
 
     FP1 --> COMBINE["指纹拼接为单一字符串"]
@@ -511,7 +527,7 @@ flowchart TD
 
     COMBINE --> SHA["SHA-256 哈希"]
 
-    SHA --> PBKDF2["PBKDF2-HMAC-SHA256 密钥派生<br/>盐值: zephyr-machine-key-salt<br/>迭代次数: 100,000 次<br/>输出: 32 字节密钥"]
+    SHA --> PBKDF2["PBKDF2-HMAC-SHA256 密钥派生<br/>盐值: Zephyr_AES256_Key_Derivation<br/>迭代次数: 100,000 次<br/>输出: 32 字节密钥"]
 
     PBKDF2 --> HEX["Hex 编码<br/>64 字符字符串"]
 
@@ -567,8 +583,9 @@ Base64 数据结构:
 ### obfuscate_string 实现
 
 ```rust
-pub fn obfuscate_string(plaintext: &str, key: &str) -> Result<String, String> {
-    let key_bytes = hex::decode(key).map_err(|e| e.to_string())?;
+fn obfuscate_string(plaintext: &str) -> String {
+    let key = get_machine_key();
+    let key_bytes = hex::decode(key).expect("Invalid hex key");
     let nonce = rand::thread_rng().gen::<[u8; 12]>();
 
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key_bytes));
@@ -576,13 +593,13 @@ pub fn obfuscate_string(plaintext: &str, key: &str) -> Result<String, String> {
 
     let ciphertext = cipher
         .encrypt(nonce, plaintext.as_bytes())
-        .map_err(|e| e.to_string())?;
+        .expect("Encryption failed");
 
     // v2 格式: "v2:" + base64(nonce || ciphertext_with_tag)
     let mut output = nonce.to_vec();
     output.extend_from_slice(&ciphertext);
 
-    Ok(format!("v2:{}", base64::encode(&output)))
+    format!("v2:{}", base64::encode(&output))
 }
 ```
 
@@ -590,79 +607,79 @@ pub fn obfuscate_string(plaintext: &str, key: &str) -> Result<String, String> {
 
 ## Tauri Commands 分类表
 
-以下列出 Zephyr 注册的所有 Tauri Commands（约 30 个），按功能分为 8 组。
+以下列出 Zephyr 注册的所有 Tauri Commands（35 个），按功能分为 8 组。
 
 ### 1. 核心管理 (Core Management)
 
-| 命令 | 签名 | 说明 |
-|------|------|------|
-| `start_core` | `() -> Result<CoreStartResult, String>` | 启动 Mihomo 内核 |
-| `stop_core` | `() -> Result<(), String>` | 停止 Mihomo 内核 |
-| `restart_core_as_root_cmd` | `() -> Result<(), String>` | 以 root 权限重启内核（macOS TUN） |
-| `kill_all_mihomo_as_root_cmd` | `() -> Result<(), String>` | 以 root 权限清理所有 Mihomo 进程 |
-| `get_core_version` | `() -> Result<String, String>` | 获取 Mihomo 内核版本 |
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `start_core` | `config_path, test, custom_args, secret` | `Result<CoreStartResult, String>` | 启动 Mihomo 内核 |
+| `stop_core` | -- | `Result<String, String>` | 停止 Mihomo 内核 |
+| `restart_core_as_root_cmd` | -- | `Result<(), String>` | 以 root 权限重启内核（macOS TUN） |
+| `kill_all_mihomo_as_root_cmd` | -- | `Result<(), String>` | 以 root 权限清理所有 Mihomo 进程 |
+| `get_core_version` | -- | `Result<String, String>` | 获取 Mihomo 内核版本 |
 
 ### 2. 配置管理 (Configuration)
 
-| 命令 | 签名 | 说明 |
-|------|------|------|
-| `list_configs` | `() -> Result<Vec<ConfigInfo>, String>` | 列出所有订阅配置 |
-| `get_config_url` | `(name: String) -> Result<String, String>` | 获取配置 URL（解密） |
-| `download_sub` | `(name: String, url: String) -> Result<ConfigInfo, String>` | 下载订阅 |
-| `delete_config` | `(name: String) -> Result<(), String>` | 删除配置 |
-| `read_config_file` | `(name: String) -> Result<String, String>` | 读取配置文件内容 |
-| `write_config_file` | `(name: String, content: String) -> Result<(), String>` | 写入配置文件 |
-| `open_config_folder` | `() -> Result<(), String>` | 打开配置文件夹 |
-| `read_config` | `() -> Result<Value, String>` | 读取运行配置（移除 secret） |
-| `update_config` | `(patch: Value) -> Result<(), String>` | 更新配置并热重载 |
-| `fetch_text` | `(url: String) -> Result<String, String>` | 通用文本下载 |
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `list_configs` | -- | `Result<Vec<ConfigInfo>, String>` | 列出所有订阅配置 |
+| `get_config_url` | `name` | `Result<String, String>` | 获取配置 URL（解密） |
+| `download_sub` | `url, name, user_agent` | `Result<String, String>` | 下载订阅 |
+| `delete_config` | `name` | `Result<String, String>` | 删除配置 |
+| `read_config_file` | `name` | `Result<String, String>` | 读取配置文件内容 |
+| `write_config_file` | `name, content` | `Result<String, String>` | 写入配置文件 |
+| `open_config_folder` | -- | `Result<(), String>` | 打开配置文件夹 |
+| `read_config` | -- | `Result<Value, String>` | 读取运行配置（移除 secret） |
+| `update_config` | `patch` | `Result<ConfigUpdateResult, String>` | 更新配置并热重载（ConfigUpdateResult = { files_saved, hot_reload_success, message }） |
+| `fetch_text` | `url` | `Result<String, String>` | 通用文本下载 |
 
 ### 3. 系统代理 (System Proxy)
 
-| 命令 | 签名 | 说明 |
-|------|------|------|
-| `enable_sysproxy` | `() -> Result<(), String>` | 启用系统代理 |
-| `disable_sysproxy` | `() -> Result<(), String>` | 禁用系统代理 |
-| `get_sys_proxy` | `() -> Result<SysProxyInfo, String>` | 获取当前系统代理状态 |
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `enable_sysproxy` | `server, bypass` | `Result<String, String>` | 启用系统代理 |
+| `disable_sysproxy` | -- | `Result<(), String>` | 禁用系统代理 |
+| `get_sys_proxy` | -- | `Result<bool, String>` | 获取当前系统代理状态 |
 
 ### 4. TUN 控制 (TUN Control)
 
-| 命令 | 签名 | 说明 |
-|------|------|------|
-| `set_tun_enabled` | `(enabled: bool) -> Result<(), String>` | 启用/禁用 TUN 模式 |
-| `disable_tun_cmd` | `() -> Result<(), String>` | 强制禁用 TUN 模式 |
-| `release_tun_toggle` | `() -> Result<(), String>` | 释放 TUN 切换锁 |
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `set_tun_enabled` | `enabled` | `Result<(), String>` | 启用/禁用 TUN 模式 |
+| `disable_tun_cmd` | -- | `Result<(), String>` | 强制禁用 TUN 模式 |
+| `release_tun_toggle` | -- | `()` | 释放 TUN 切换锁 |
 
 ### 5. 系统托盘 (System Tray)
 
-| 命令 | 签名 | 说明 |
-|------|------|------|
-| `show_main_window` | `() -> Result<(), String>` | 显示主窗口 |
-| `change_tray_icon` | `(status: String) -> Result<(), String>` | 更改托盘图标状态 |
-| `get_tray_status` | `() -> Result<String, String>` | 获取托盘状态 |
-| `update_tray_full_menu` | `() -> Result<(), String>` | 重建完整托盘菜单 |
-| `get_tray_menu_state` | `() -> Result<TrayMenuState, String>` | 获取托盘菜单状态 |
-| `set_tray_menu_state` | `(state: TrayMenuState) -> Result<(), String>` | 设置托盘菜单状态 |
-| `get_tray_proxy_status` | `() -> Result<ProxyStatus, String>` | 获取托盘代理状态 |
-| `update_tray_toggle_states` | `() -> Result<(), String>` | 更新托盘开关状态 |
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `show_main_window` | -- | `()` | 显示主窗口 |
+| `change_tray_icon` | `status` | `Result<String, String>` | 更改托盘图标状态 |
+| `get_tray_status` | -- | `Result<String, String>` | 获取托盘状态 |
+| `update_tray_full_menu` | -- | `Result<(), String>` | 重建完整托盘菜单 |
+| `get_tray_menu_state` | -- | `Result<TrayMenuState, String>` | 获取托盘菜单状态 |
+| `set_tray_menu_state` | `state` | `Result<(), String>` | 设置托盘菜单状态 |
+| `get_tray_proxy_status` | -- | `Result<String, String>` | 获取托盘代理状态 |
+| `update_tray_toggle_states` | -- | `Result<(), String>` | 更新托盘开关状态 |
 
 ### 6. 更新 (Updater)
 
-| 命令 | 签名 | 说明 |
-|------|------|------|
-| `get_latest_version` | `() -> Result<VersionInfo, String>` | 获取最新内核版本 |
-| `update_core` | `() -> Result<(), String>` | 执行内核更新 |
-| `update_geo_data` | `() -> Result<(), String>` | 更新 GeoIP 数据 |
-| `get_latest_client_versions` | `() -> Result<ClientVersions, String>` | 获取各客户端最新版本 |
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `get_latest_version` | -- | `Result<UpdateInfo, String>` | 获取最新内核版本 |
+| `update_core` | `url` | `Result<CoreStartResult, String>` | 执行内核更新 |
+| `update_geo_data` | -- | `Result<(), String>` | 更新 GeoIP 数据 |
+| `get_latest_client_versions` | -- | `Result<ClientVersions, String>` | 获取各客户端最新版本 |
 
 ### 7. 设置与安全 (Settings & Security)
 
-| 命令 | 签名 | 说明 |
-|------|------|------|
-| `get_settings` | `() -> Result<Settings, String>` | 获取应用设置 |
-| `save_settings` | `(settings: Settings) -> Result<(), String>` | 保存应用设置 |
-| `exempt_uwp_apps` | `() -> Result<(), String>` | UWP 环回免除（仅 Windows） |
-| `is_machine_key_persisted` | `() -> Result<bool, String>` | 检查机器密钥是否已持久化 |
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `get_settings` | -- | `Settings` | 获取应用设置 |
+| `save_settings` | `settings` | `Result<(), String>` | 保存应用设置 |
+| `exempt_uwp_apps` | -- | `Result<(), String>` | UWP 环回免除（仅 Windows） |
+| `is_machine_key_persisted` | -- | `bool` | 检查机器密钥是否已持久化 |
 
 ### 8. 命令限流矩阵
 
@@ -691,9 +708,7 @@ graph LR
         E5["tray-mode-changed"]
         E6["tray-subscription-changed"]
         E7["tray-proxy-changed"]
-        E8["core-download-progress"]
-        E9["core-download-status"]
-        E10["geo-download-progress"]
+        E8["core-download-status"]
     end
 
     subgraph Frontend["前端事件监听"]
@@ -704,9 +719,7 @@ graph LR
         H5["同步运行模式"]
         H6["刷新配置和代理列表"]
         H7["更新当前节点显示"]
-        H8["更新下载进度条"]
-        H9["显示下载状态消息"]
-        H10["更新 GeoIP 进度条"]
+        H8["显示下载状态消息"]
     end
 
     E1 -->|"emit"| H1
@@ -717,8 +730,6 @@ graph LR
     E6 -->|"emit"| H6
     E7 -->|"emit"| H7
     E8 -->|"emit"| H8
-    E9 -->|"emit"| H9
-    E10 -->|"emit"| H10
 
     style Backend fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     style Frontend fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
@@ -734,10 +745,8 @@ graph LR
 | 4 | `tray-tun-changed` | 托盘菜单切换 TUN 模式 | 同步 UI 开关状态 | `bool` |
 | 5 | `tray-mode-changed` | 托盘菜单切换运行模式 | 同步 UI 模式选择器 | `String` (mode) |
 | 6 | `tray-subscription-changed` | 托盘菜单切换订阅 | 刷新配置和代理列表 | `String` (配置名) |
-| 7 | `tray-proxy-changed` | 托盘菜单切换代理节点 | 更新当前节点显示 | `{group, name}` |
-| 8 | `core-download-progress` | 内核下载进度更新 | 更新进度条 | `{downloaded, total}` |
-| 9 | `core-download-status` | 内核下载状态变化 | 显示下载状态消息 | `String` (状态文本) |
-| 10 | `geo-download-progress` | GeoIP 数据下载进度更新 | 更新进度条 | `{downloaded, total}` |
+| 7 | `tray-proxy-changed` | 托盘菜单切换代理节点 | 更新当前节点显示 | `{group, proxy}` |
+| 8 | `core-download-status` | 内核/GeoIP 下载状态变化 | 显示下载状态消息 | `String` (状态文本) |
 
 ### 事件监听示例
 
@@ -746,14 +755,13 @@ const { listen } = window.__TAURI__.event;
 
 // 监听托盘代理切换
 listen("tray-proxy-changed", (event) => {
-  const { group, name } = event.payload;
-  updateActiveProxy(group, name);
+  const { group, proxy } = event.payload;
+  updateActiveProxy(group, proxy);
 });
 
-// 监听内核下载进度
-listen("core-download-progress", (event) => {
-  const { downloaded, total } = event.payload;
-  updateProgressBar(downloaded / total);
+// 监听内核下载状态（统一事件，覆盖内核和 GeoIP 下载）
+listen("core-download-status", (event) => {
+  showDownloadStatus(event.payload);
 });
 
 // 监听配置解析错误
@@ -773,11 +781,11 @@ listen("config-parse-error", (event) => {
 ```rust
 /// Mihomo 进程运行时状态，通过 Tauri State 注入，全局共享
 pub struct CoreData {
-    pub process: Option<Child>,       // 子进程句柄
-    pub last_secret: String,          // 上次生成的 API Secret (32字节十六进制)
-    pub last_config_path: String,     // 上次使用的配置文件路径
-    pub last_custom_args: String,     // 上次使用的自定义参数
-    pub last_port: u16,              // 上次使用的 API 端口
+    pub process: Option<Child>,               // 子进程句柄
+    pub last_secret: String,                  // 上次生成的 API Secret (32字节十六进制)
+    pub last_config_path: Option<String>,     // 上次使用的配置文件路径
+    pub last_custom_args: Option<Vec<String>>, // 上次使用的自定义参数
+    pub last_port: Option<u16>,              // 上次使用的 API 端口
 }
 ```
 
@@ -797,10 +805,11 @@ pub struct AppPaths {
 ```rust
 /// 订阅配置的元信息，用于列表展示和管理
 pub struct ConfigInfo {
-    pub name: String,               // 配置名称
-    pub url: String,                // 订阅 URL (AES-256-GCM 加密存储)
-    pub url_display: String,        // 脱敏后的 URL (用于 UI 展示)
-    pub sub_info: Option<SubInfo>,  // 订阅流量信息 (已用/总量/过期时间)
+    pub name: String,                       // 配置名称
+    #[serde(skip_serializing)]
+    pub url: Option<String>,                // 订阅 URL (AES-256-GCM 加密存储)
+    pub url_display: Option<String>,        // 脱敏后的 URL (用于 UI 展示)
+    pub sub_info: Option<String>,           // 订阅流量信息 (原始字符串)
 }
 ```
 
@@ -809,14 +818,17 @@ pub struct ConfigInfo {
 ```rust
 /// 应用全局设置，序列化为 JSON 持久化存储
 pub struct Settings {
-    pub close_to_tray: bool,            // 关闭时最小化到托盘
-    pub auto_update: bool,              // 自动更新内核
-    pub autostart: bool,                // 开机自启
-    pub theme: String,                  // 主题标识
-    pub last_config: String,            // 上次使用的配置名
-    pub custom_args: String,            // 自定义启动参数
-    pub dns_nameservers: Vec<String>,   // 自定义 DNS 服务器
-    pub dns_fallbacks: Vec<String>,     // DNS 回退服务器
+    pub close_to_tray: bool,                    // 关闭时最小化到托盘
+    pub auto_update: bool,                      // 自动更新内核
+    pub autostart: bool,                        // 开机自启
+    pub theme: Option<String>,                  // 主题标识
+    pub last_config: Option<String>,            // 上次使用的配置名
+    #[serde(default)]
+    pub custom_args: Vec<String>,               // 自定义启动参数
+    #[serde(default)]
+    pub dns_nameservers: Option<Vec<String>>,   // 自定义 DNS 服务器
+    #[serde(default)]
+    pub dns_fallbacks: Option<Vec<String>>,     // DNS 回退服务器
 }
 ```
 
@@ -828,8 +840,8 @@ pub struct TrayMenuState {
     pub sys_proxy_enabled: bool,    // 系统代理是否启用
     pub tun_enabled: bool,          // TUN 模式是否启用
     pub current_mode: String,       // 当前运行模式 (rule/global/direct)
-    pub active_config: String,      // 当前激活的配置名称
-    pub active_proxy: String,       // 当前选中的代理节点
+    pub active_config: Option<String>,  // 当前激活的配置名称
+    pub active_proxy: Option<String>,   // 当前选中的代理节点
 }
 ```
 
@@ -842,32 +854,10 @@ pub struct CoreStartResult {
     pub port: u16,        // API 端口
 }
 
-/// 系统代理信息
-pub struct SysProxyInfo {
-    pub enabled: bool,    // 是否启用
-    pub host: String,     // 代理主机
-    pub port: u16,        // 代理端口
-}
-
-/// 版本信息
-pub struct VersionInfo {
+/// 版本更新信息
+pub struct UpdateInfo {
     pub version: String,           // 最新版本号
     pub download_url: String,      // 下载地址
-    pub current_version: String,   // 当前版本号
-}
-
-/// 代理状态
-pub struct ProxyStatus {
-    pub group: String,    // 代理组名称
-    pub name: String,     // 当前选中节点
-}
-
-/// 订阅流量信息
-pub struct SubInfo {
-    pub upload: u64,      // 已上传流量
-    pub download: u64,    // 已下载流量
-    pub total: u64,       // 总流量
-    pub expire: u64,      // 过期时间戳
 }
 ```
 
@@ -892,10 +882,7 @@ graph TD
 
     subgraph ResultStructs["返回值结构"]
         CSR["CoreStartResult<br/>secret + port"]
-        SPI["SysProxyInfo<br/>enabled / host / port"]
-        VI["VersionInfo<br/>version / download_url"]
-        PS["ProxyStatus<br/>group + name"]
-        SI["SubInfo<br/>upload / download / total"]
+        UI["UpdateInfo<br/>version + download_url"]
     end
 
     MS --> CD
@@ -903,8 +890,7 @@ graph TD
     TS --> TMS
 
     CD --> CSR
-    CI --> SI
-    TMS --> PS
+    CI --> UI
 
     style TauriState fill:#fff3e0,stroke:#e65100,color:#bf360c
     style CoreStructs fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
@@ -1007,7 +993,7 @@ graph TB
 | 职责 | 说明 |
 |------|------|
 | 应用入口 | `run()` 函数构建 Tauri 应用并启动事件循环 |
-| 命令注册 | 注册约 30 个 `#[tauri::command]` 到 Tauri IPC |
+| 命令注册 | 注册 35 个 `#[tauri::command]` 到 Tauri IPC |
 | 状态管理 | 初始化并注入 `MihomoState`、`TrayState`、`RateLimiter` |
 | 窗口事件 | 处理关闭到托盘、拖拽导入等窗口级事件 |
 | Panic Hook | 全局 panic 捕获，确保异常时清理 Mihomo 进程 |
@@ -1025,7 +1011,7 @@ flowchart TD
     C --> D["初始化 MihomoState<br/>CoreData (进程状态)<br/>+ AppPaths (路径集合)"]
     D --> E["初始化 TrayState<br/>TrayMenuState (托盘菜单状态)"]
     E --> F["初始化 RateLimiter<br/>命令限流器"]
-    F --> G["注册 ~30 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / 更新 / 设置"]
+    F --> G["注册 35 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / 更新 / 设置"]
     G --> H["设置窗口事件<br/>CloseRequested → 隐藏到托盘<br/>DragDrop → 导入 YAML 配置"]
     H --> I{"平台检测"}
     I -->|"Windows / macOS"| J["创建无边框窗口<br/>自定义标题栏 + 拖拽区域"]
@@ -1081,7 +1067,7 @@ flowchart TD
     E --> F{"URL 域名验证<br/>可信域名白名单"}
     F -->|"不可信域名"| ERR1["返回错误<br/>Untrusted Download URL"]
     F -->|"验证通过"| G["download_release_asset()<br/>HTTP 流式下载"]
-    G --> H["emit 下载进度事件<br/>core-download-progress<br/>{downloaded, total}"]
+    G --> H["emit 下载状态事件<br/>core-download-status"]
     H --> I{"下载完成?"}
     I -->|"失败"| ERR2["返回错误<br/>Download Failed"]
     I -->|"成功"| J["verify_sha256()<br/>校验文件完整性"]
@@ -1157,11 +1143,9 @@ graph TD
     MAIN --> I18N["i18n.js<br/>国际化<br/>~538 行"]
     MAIN --> WS["websocket.js<br/>流量监控<br/>~214 行"]
     MAIN --> CHART["traffic-chart.js<br/>图表渲染<br/>~225 行"]
-    MAIN --> RULES["rules.js<br/>规则转换<br/>~84 行"]
 
     UI -->|"import"| API
-
-    WS -->|"import"| CHART
+    UI -->|"import"| RULES["rules.js<br/>规则转换<br/>~84 行"]
 
     style MAIN fill:#fff3e0,stroke:#e65100,color:#bf360c
     style UI fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
