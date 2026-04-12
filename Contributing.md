@@ -324,7 +324,7 @@ graph LR
 | `tauri-security` | 前端与安全 | Tauri 安全检查 | ~1min |
 | `build-verification` | 构建验证 | 全平台编译验证 | ~5min |
 
-> **注意**：`codeql-analysis` 是独立的工作流（不在 `security.yml` 中），`check-license` 和 `vitest-coverage` 也不属于 `security.yml` 安全扫描流水线。
+> **注意**：`codeql-analysis` 是独立的工作流（不在 `security.yml` 中），不属于 `security.yml` 安全扫描流水线。
 
 ---
 
@@ -371,7 +371,7 @@ Source: `.github/workflows/security.yml:87-99`
 
 ### 前端代码规范 (ESLint)
 
-项目使用 ESLint 进行前端代码质量检查，配置文件为 `eslint.config.js`。配置非常简洁，仅包含 2 条规则，并定义了 26 个浏览器全局变量：
+项目使用 ESLint 进行前端代码质量检查，配置文件为 `eslint.config.js`。配置非常简洁，仅包含 2 条规则，并定义了 25 个浏览器全局变量：
 
 ```javascript
 // eslint.config.js — 实际配置
@@ -412,7 +412,7 @@ export default [
 | `no-unused-vars` | `"off"` | 关闭未使用变量检查 |
 | `no-undef` | `"error"` | 禁止使用未定义的变量（配合 globals 声明） |
 
-此外，配置还通过 `ignores` 忽略了 `node_modules`、`src-tauri`、`dist` 和 `src/js-yaml.min.js`，通过 `languageOptions.globals` 声明了 26 个浏览器/运行时全局变量为 `readonly`，确保 `no-undef` 规则不会误报。
+此外，配置还通过 `ignores` 忽略了 `node_modules`、`src-tauri`、`dist` 和 `src/js-yaml.min.js`，通过 `languageOptions.globals` 声明了 25 个浏览器/运行时全局变量为 `readonly`，确保 `no-undef` 规则不会误报。
 
 ### 前端安全审计 (npm audit)
 
@@ -540,7 +540,6 @@ Zephyr 使用 `cargo-deny` 管理依赖许可证合规性。项目根目录下�
 
 ```toml
 [advisories]
-vulnerability = "deny"
 unmaintained = "workspace"
 
 [licenses]
@@ -566,13 +565,10 @@ multiple-versions = "warn"
 
 [sources]
 unknown-registry = "deny"
-git = "deny"
+unknown-git = "deny"
 
-[targets]
-x86_64-unknown-linux-gnu = []
-x86_64-apple-darwin = []
-aarch64-apple-darwin = []
-x86_64-pc-windows-msvc = []
+[graph]
+targets = ["x86_64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
 ```
 
 Source: `deny.toml:1-37`
@@ -613,13 +609,13 @@ deny.toml 的 `[licenses]` 部分仅配置了 `allow` 白名单，未设置 `unl
 | 策略 | 配置值 | 说明 |
 |------|--------|------|
 | `unknown-registry` | `deny` | 仅允许 crates.io，拒绝未知注册源 |
-| `git` | `deny` | 拒绝所有 Git 依赖源 |
+| `unknown-git` | `deny` | 拒绝所有 Git 依赖源 |
 
 #### 安全公告策略 ([advisories])
 
 | 策略 | 配置值 | 说明 |
 |------|--------|------|
-| `vulnerability` | `deny` | 发现安全漏洞时阻止构建 |
+| `vulnerability` | `deny` | 发现安全漏洞时阻止构建（默认值） |
 | `unmaintained` | `workspace` | 依赖不再维护时遵循工作区配置处理 |
 
 ---
@@ -673,7 +669,7 @@ updates:
       interval: "weekly"
       day: "monday"
       timezone: "UTC"
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 5
     groups:
       minor-and-patch:
         update-types:
@@ -690,7 +686,7 @@ updates:
       interval: "weekly"
       day: "monday"
       timezone: "UTC"
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 3
     labels:
       - "dependencies"
       - "security"
