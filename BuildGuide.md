@@ -25,7 +25,7 @@ Zephyr 采用前后端分离的架构，前端与 Rust 后端通过 Tauri IPC �
 graph TB
     subgraph 根目录
         A["package.json<br/>项目配置"]
-        B["vite.config.js<br/>Vite 构建配置"]
+        B[".semgrep.yml<br/>Semgrep 规则配置"]
         C["tailwind.config.js<br/>Tailwind CSS 配置"]
         D["eslint.config.js<br/>ESLint 配置"]
     end
@@ -34,8 +34,8 @@ graph TB
         E["src/main.js<br/>应用入口"]
         F["src/ui.js<br/>UI 界面逻辑"]
         G["src/api.js<br/>API 调用模块"]
-        H["src/websocket.js<br/>WebSocket 通信"]
-        I["src/traffic-chart.js<br/>流量图表"]
+        H["src/websocket.js<br/>HTTP Streaming 数据推送"]
+        I["src/modules/traffic-chart.js<br/>流量图表"]
         J["src/i18n.js<br/>国际化"]
         K["src/rules.js<br/>规则管理"]
         L["src/index.html<br/>HTML 入口"]
@@ -46,10 +46,12 @@ graph TB
         N["src-tauri/Cargo.toml<br/>Rust 依赖配置"]
         O["src-tauri/src/main.rs<br/>Rust 入口"]
         P["src-tauri/src/lib.rs<br/>库入口"]
-        Q["src-tauri/src/cmds/<br/>Tauri 命令"]
-        R["src-tauri/src/core/<br/>核心逻辑"]
-        S["src-tauri/src/config/<br/>配置管理"]
-        T["src-tauri/src/sys/<br/>系统交互"]
+        Q["src-tauri/src/core_manager.rs<br/>内核管理"]
+        R["src-tauri/src/config_manager.rs<br/>配置管理"]
+        S["src-tauri/src/sys_proxy.rs<br/>系统代理"]
+        T["src-tauri/src/tray.rs<br/>系统托盘"]
+        T2["src-tauri/src/updater.rs<br/>自动更新"]
+        T3["src-tauri/src/uwp_loopback.rs<br/>UWP 回环"]
         U["src-tauri/tauri.conf.json<br/>Tauri 配置"]
         V["src-tauri/capabilities/<br/>权限配置"]
     end
@@ -91,20 +93,23 @@ graph TB
 | `src/main.js` | 应用入口，初始化 Tauri 事件监听 |
 | `src/ui.js` | UI 界面逻辑，DOM 操作与交互 |
 | `src/api.js` | Tauri IPC API 调用模块 |
-| `src/websocket.js` | WebSocket 通信，实时数据推送 |
-| `src/traffic-chart.js` | 流量图表绘制 |
+| `src/websocket.js` | HTTP Streaming 数据推送（fetch + ReadableStream） |
+| `src/modules/traffic-chart.js` | 流量图表绘制 |
 | `src/i18n.js` | 国际化（i18n）支持 |
 | `src/rules.js` | 规则管理与匹配 |
 | `src/index.html` | HTML 入口页面 |
 | `src/styles.css` | Tailwind CSS 样式源文件 |
 | `src-tauri/` | Tauri v2 后端（Rust） |
-| `src-tauri/src/cmds/` | 暴露给前端的 Tauri 命令 |
-| `src-tauri/src/core/` | Mihomo 内核管理、代理控制 |
-| `src-tauri/src/config/` | 配置文件读写与管理 |
-| `src-tauri/src/sys/` | 系统代理、TUN、防火墙等系统交互 |
+| `src-tauri/src/lib.rs` | Rust 库入口，Tauri 命令注册 |
+| `src-tauri/src/core_manager.rs` | Mihomo 内核管理、代理控制 |
+| `src-tauri/src/config_manager.rs` | 配置文件读写与管理 |
+| `src-tauri/src/sys_proxy.rs` | 系统代理、TUN、防火墙等系统交互 |
+| `src-tauri/src/tray.rs` | 系统托盘菜单与交互 |
+| `src-tauri/src/updater.rs` | 应用自动更新 |
+| `src-tauri/src/uwp_loopback.rs` | Windows UWP 回环代理解除 |
 | `src-tauri/capabilities/` | Tauri v2 权限声明文件 |
 | `.github/workflows/` | GitHub Actions CI/CD 工作流 |
-| `.semgrep/` | Semgrep 静态分析规则 |
+| `.semgrep.yml` | Semgrep 静态分析规则配置 |
 
 ---
 
@@ -121,7 +126,7 @@ flowchart TD
     D --> E[开发模式运行<br/>npm run tauri dev]
     E --> F{开发阶段}
 
-    F -->|编写前端代码| G[热更新预览<br/>Vite HMR]
+    F -->|编写前端代码| G[热更新预览<br/>Tauri 热重载]
     F -->|编写后端代码| H[重新编译 Rust<br/>自动重启]
 
     G --> I[代码检查]
@@ -466,7 +471,7 @@ graph TB
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
-    A["npm run tauri build"] --> B["Vite 构建前端资源<br/>(HTML / CSS / JS)"]
+    A["npm run tauri build"] --> B["Tailwind CSS 编译<br/>(styles.css → tailwind.css)"]
     B --> C["Cargo 编译 Rust 后端<br/>(release mode)"]
     C --> D{"平台?"}
 
@@ -535,11 +540,10 @@ flowchart LR
 | 命令 | 说明 | 用途 |
 |------|------|------|
 | `npm run build:css` | 使用 Tailwind CSS CLI 编译样式 | 将 `src/styles.css` 编译为 `src/tailwind.css` |
+| `npm run dev:css` | Tailwind CSS watch 模式 | 开发时实时编译样式 |
 | `npm run lint` | 运行 ESLint 检查 | 前端代码质量检查 |
 | `npm run test` | 运行 Vitest 单元测试 | 前端测试 |
-| `npm run tauri` | 运行 Tauri CLI 命令 | Tauri 通用命令入口 |
-| `npm run tauri dev` | 启动 Tauri 开发模式 | 完整应用开发调试 |
-| `npm run tauri build` | 构建 Tauri 生产版本 | 生成安装包 |
+| `npm run tauri` | 运行 Tauri CLI 命令 | Tauri 通用命令入口（`dev`、`build` 等作为参数传入） |
 
 ### Tauri CLI 常用命令
 
@@ -592,7 +596,7 @@ npm run lint
 
 #### Vitest
 
-单元测试框架，兼容 Vite 生态：
+单元测试框架：
 
 ```bash
 # 运行所有测试
@@ -659,7 +663,7 @@ cargo audit
 
 ```bash
 # 运行自定义规则
-semgrep --config .semgrep/rules.yaml src/ src-tauri/
+semgrep --config .semgrep.yml src/ src-tauri/
 
 # 运行默认规则集
 semgrep --config auto src/
