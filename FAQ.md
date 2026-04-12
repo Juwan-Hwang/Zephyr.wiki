@@ -64,7 +64,7 @@ flowchart TD
 | 操作系统 | 最低版本 | 架构 |
 |----------|---------|------|
 | Windows | Windows 10 1809+ | x64 |
-| macOS | macOS 12 Monterey+ | x64, ARM64 (Apple Silicon) |
+| macOS | macOS 10.13 High Sierra | x64, ARM64 (Apple Silicon) |
 | Linux | Ubuntu 20.04+ / Fedora 36+ | x64 |
 
 不支持 Windows 7/8/8.1、macOS 11 及以下、32 位系统。
