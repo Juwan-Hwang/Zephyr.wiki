@@ -207,7 +207,7 @@ flowchart TD
     D -->|"否"| F["拒绝<br/>(路径遍历攻击)"]
 
     B -->|"否"| G["拼接profiles_dir + 文件名"]
-    G --> H["sanitize_config_file_name<br/>(5轮URL解码 + 7步净化)"]
+    G --> H["sanitize_config_file_name<br/>(5轮URL解码 + 9步净化)"]
     H --> I{"通过?"}
     I -->|"是"| E
     I -->|"否"| J["拒绝<br/>(非法文件名)"]
@@ -442,6 +442,7 @@ Windows 的 UWP（通用 Windows 平台）应用默认被禁止访问本地回�
 | Clash Verge | 模拟 Clash Verge 客户端的 User-Agent |
 | Mihomo Party | 模拟 Mihomo Party 客户端的 User-Agent |
 | FlClash | 模拟 FlClash 客户端的 User-Agent |
+| Shadowrocket | 模拟 Shadowrocket 客户端的 User-Agent |
 | Custom | 用户可输入任意自定义 User-Agent 字符串 |
 
 > **使用场景**：部分订阅服务会根据客户端类型返回不同格式的配置。选择与你的订阅服务兼容的客户端伪装，可确保正确获取配置。
@@ -645,7 +646,7 @@ flowchart TD
         G1{"检测桌面环境<br/>XDG_CURRENT_DESKTOP"}
         G2["GNOME<br/>gsettings<br/>先设值后切模式<br/>mode = manual"]
         G3["KDE Plasma<br/>kwriteconfig6 + DBus<br/>reparseConfiguration 信号"]
-        G4["XFCE<br/>xfconf-query<br/>mode = manual<br/>逐项设置 host + port"]
+        G4["XFCE<br/>xfconf-query<br/>xfce4-session channel<br/>完整代理地址字符串"]
         G1 -->|"GNOME / gnome"| G2
         G1 -->|"KDE / plasma"| G3
         G1 -->|"XFCE / xfce"| G4
@@ -695,7 +696,7 @@ flowchart TD
 2. 原子写入新的代理配置：
    - `ProxyEnable` = `1`（启用）/ `0`（禁用）
    - `ProxyServer` = `127.0.0.1:{port}`
-   - `ProxyOverride` = `localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*`
+   - `ProxyOverride` = `<local>;localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*`
 3. 调用 `InternetSetOptionW` 刷新系统代理设置
 4. 写入失败时自动回滚到备份值
 
@@ -752,32 +753,26 @@ kwriteconfig6 --file kioslaverc --group "Proxy Settings" --key "httpsProxy" "htt
 kwriteconfig6 --file kioslaverc --group "Proxy Settings" --key "socksProxy" "socks://127.0.0.1:7890"
 
 # 通过 DBus 通知 KIODaemon 刷新配置
-dbus-send --type=signal /KIO/Scheduler org.kde.KIO.Scheduler.reparseConfiguration
+dbus-send --type=method_call --dest=org.kde.KIODaemon /KIODaemon org.kde.KIODaemon.update
 
 # 通知 KWin 刷新环境变量
-dbus-send --type=signal /KWin org.kde.KWin.reloadConfig
+dbus-send --type=method_call --dest=org.kde.KWin /KWin org.kde.KWin.reconfigure
 ```
 
 | DBus 目标 | 说明 |
 |-----------|------|
-| `KIO/Scheduler` | KDE I/O 守护进程，负责网络请求代理配置 |
-| `KWin` | KDE 窗口管理器，需刷新环境变量中的代理设置 |
+| `org.kde.KIODaemon` / `/KIODaemon` | KDE I/O 守护进程，通过 `org.kde.KIODaemon.update` 方法调用刷新代理配置 |
+| `org.kde.KWin` / `/KWin` | KDE 窗口管理器，通过 `org.kde.KWin.reconfigure` 方法调用刷新环境变量 |
 
 ### Linux XFCE 实现
 
-通过 `xfconf-query` 配置 XFCE 代理设置：
+通过 `xfconf-query` 配置 XFCE 代理设置，使用 `xfce4-session` channel 直接设置完整代理地址：
 
 ```bash
-# 切换到手动模式
-xfconf-query -c xfce4-proxy -p /mode -s manual
-
-# 设置代理地址
-xfconf-query -c xfce4-proxy -p /http/host -s 127.0.0.1
-xfconf-query -c xfce4-proxy -p /http/port -s 7890
-xfconf-query -c xfce4-proxy -p /https/host -s 127.0.0.1
-xfconf-query -c xfce4-proxy -p /https/port -s 7890
-xfconf-query -c xfce4-proxy -p /socks/host -s 127.0.0.1
-xfconf-query -c xfce4-proxy -p /socks/port -s 7890
+# 设置代理地址（完整 URL 形式）
+xfconf-query -c xfce4-session -p /proxies/HTTP -s "127.0.0.1:7890" -n -t string
+xfconf-query -c xfce4-session -p /proxies/HTTPS -s "127.0.0.1:7890" -n -t string
+xfconf-query -c xfce4-session -p /proxies/SOCKS -s "127.0.0.1:7890" -n -t string
 ```
 
 ### 各平台实现对比
@@ -788,7 +783,7 @@ xfconf-query -c xfce4-proxy -p /socks/port -s 7890
 | macOS | `networksetup` 命令 | 逐服务顺序执行 | 系统自动生效 |
 | Linux GNOME | `gsettings` | 先设值后切模式 | 系统自动生效 |
 | Linux KDE | `kwriteconfig6` + DBus | 配置文件写入 | DBus 信号通知 |
-| Linux XFCE | `xfconf-query` | 逐项设置 | 系统自动生效 |
+| Linux XFCE | `xfconf-query`（xfce4-session channel） | 直接设置完整代理地址 | 系统自动生效 |
 
 ---
 
@@ -962,7 +957,7 @@ sequenceDiagram
     Note over FE: UI 刷新配置显示
 ```
 
-以下时序图展示了配置写入与备份的完整安全流程：
+以下时序图展示了配置写入的完整流程：
 
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '10px', 'actorTextColor': '#ccc', 'signalColor': '#666', 'labelTextColor': '#999', 'labelBoxBkgColor': '#333', 'labelBoxBorderColor': '#555', 'lineColor': '#666', 'actorBkg': '#333', 'actorBorder': '#555', 'actorTextColor': '#ccc', 'signalTextColor': '#ccc', 'noteBkgColor': '#333', 'noteTextColor': '#ccc', 'noteBorderColor': '#555'}}}%%
@@ -976,22 +971,10 @@ sequenceDiagram
     FE->>IPC: invoke("write_config_file", {name, content})
     IPC->>CM: write_config_file 调用
 
-    Note over CM: Step 1: 读取现有文件内容(作为备份)
-    CM->>FS: 检查文件是否存在
-    FS-->>CM: 文件状态
-
-    alt 文件存在
-        CM->>FS: 创建 .backup 临时文件
-        CM->>FS: 写入新内容
-        alt 写入成功
-            CM->>FS: 删除备份文件
-        else 写入失败
-            CM->>FS: 从备份恢复
-        end
-    else 文件不存在
-        CM->>FS: 直接写入新内容
-        Note over CM: write_file_secure<br/>(设置 0o600 权限)
-    end
+    Note over CM: Step 1: 写入文件
+    CM->>FS: write_file_secure<br/>直接写入目标文件
+    FS-->>CM: 写入成功
+    Note over CM: 设置安全权限<br/>Unix 0o600 / Windows DACL
 
     Note over CM: Step 2: 同步到运行时配置
     CM->>FS: 同步到 run_config.yaml
@@ -1000,7 +983,7 @@ sequenceDiagram
     CM->>API: PATCH /configs
     API-->>CM: 200 OK
 
-    CM-->>IPC: Ok(ConfigWriteResult)
+    CM-->>IPC: Ok(String)
     IPC-->>FE: resolve
 ```
 
