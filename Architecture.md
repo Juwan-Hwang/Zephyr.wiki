@@ -37,7 +37,7 @@ graph TB
         ui_js["ui.js<br/>界面交互"]
         api_js["api.js<br/>API 封装"]
         ws_js["websocket.js<br/>流量监控"]
-        chart_js["traffic-chart.js<br/>图表渲染"]
+        chart_js["modules/traffic-chart.js<br/>图表渲染"]
         rules_js["rules.js<br/>规则转换"]
         i18n_js["i18n.js<br/>国际化"]
     end
@@ -153,7 +153,7 @@ graph LR
         H["Mihomo Core"] --> I["GET /traffic<br/>HTTP Streaming"]
         I --> J["websocket.js<br/>ReadableStream"]
         J --> K["滑动窗口<br/>60 数据点"]
-        K --> L["traffic-chart.js<br/>Canvas 2D"]
+        K --> L["modules/traffic-chart.js<br/>Canvas 2D"]
         L --> M["requestAnimationFrame<br/>节流渲染"]
     end
 
@@ -180,19 +180,19 @@ flowchart TD
     E -->|"TUN 未激活"| F["终止现有进程<br/>kill_mihomo()"]
     F --> G["确保目录存在<br/>ensure_dirs()"]
     G --> H{"平台判断"}
-    H -->|"macOS"| I["端口等待<br/>最多 3 秒"]
+    H -->|"macOS"| I["端口等待<br/>最多 5 秒"]
     H -->|"Windows / Linux"| J["解析路径<br/>配置文件 + 内核路径"]
     I --> J
     J --> K["验证参数<br/>文件存在性 + 合法性"]
     K --> L["测试模式验证<br/>mihomo -t -f config.yaml"]
     L --> M{"配置语法<br/>是否正确?"}
     M -->|"失败"| ERR4["返回错误<br/>Config Test Failed"]
-    M -->|"通过"| N["生成 API Secret<br/>32 字节随机十六进制"]
+    M -->|"通过"| N["生成 API Secret<br/>32 个随机字母数字字符（Alphanumeric）"]
     N --> O["注入运行时配置<br/>external-controller<br/>secret + unified-delay"]
     O --> P["写入 run_config.yaml<br/>{app_data_dir}/core/run_config.yaml"]
     P --> Q["spawn Mihomo 进程<br/>Command::new(mihomo_path)"]
     Q --> R["cache.db 锁重试<br/>等待内核释放数据库"]
-    R --> S["TCP 健康检查<br/>127.0.0.1:port<br/>最多 20 次 x 500ms"]
+    R --> S["HTTP 健康检查<br/>127.0.0.1:port<br/>最多 20 次 x 1000ms"]
     S --> T{"健康检查<br/>是否通过?"}
     T -->|"失败"| U["kill_mihomo()<br/>返回错误"]
     T -->|"成功"| V["更新 CoreData 状态<br/>返回 secret + port"]
@@ -210,7 +210,6 @@ flowchart TD
 |------|------|------|
 | `TUN_MODE_ACTIVE` | `AtomicBool` | 标记 TUN 模式是否激活 |
 | `CORE_STARTING` | `AtomicBool` | 防止内核并发启动的互斥锁（10s 超时） |
-| `TUN_TOGGLING` | `AtomicBool` | 防止 TUN 并发切换的互斥锁 |
 
 ---
 
@@ -322,27 +321,27 @@ sequenceDiagram
     CFG->>API: PATCH /configs?force=true
     API-->>CFG: 200 OK
 
-    CFG-->>TI: Ok(())
+    CFG-->>TI: Ok(ConfigUpdateResult)
     TI-->>FE: resolve()
 ```
 
 ### merge_yaml 递归合并算法
 
 ```rust
-fn merge_yaml(base: &mut Value, overlay: &Value, depth: u32) {
+fn merge_yaml(base: &mut YamlValue, overlay: &YamlValue, depth: usize) -> Result<(), String> {
     // 深度限制：防止栈溢出攻击
-    if depth >= 50 {
-        return;
+    if depth > 50 {
+        return Err("Maximum merge depth exceeded".to_string());
     }
 
-    if let (Value::Mapping(base_map), Value::Mapping(overlay_map)) = (base, overlay) {
+    if let (YamlValue::Mapping(base_map), YamlValue::Mapping(overlay_map)) = (base, overlay) {
         for (key, value) in overlay_map {
             if value.is_null() {
                 // null 值表示删除该键
                 base_map.remove(key);
             } else if let Some(existing) = base_map.get_mut(key) {
                 // 递归合并嵌套结构
-                merge_yaml(existing, value, depth + 1);
+                merge_yaml(existing, value, depth + 1)?;
             } else {
                 // 新增键值对
                 base_map.insert(key.clone(), value.clone());
@@ -352,6 +351,8 @@ fn merge_yaml(base: &mut Value, overlay: &Value, depth: u32) {
         // 非映射类型：直接覆盖
         *base = overlay.clone();
     }
+
+    Ok(())
 }
 ```
 
@@ -475,12 +476,12 @@ flowchart TD
     F --> G{"核心启动<br/>成功?"}
     G -->|"失败"| ERR["显示错误提示<br/>应用进入降级模式"]
     G -->|"成功"| H["Step 6: 设置 API 基地址<br/>API_BASE = http://127.0.0.1:port<br/>API_SECRET = secret"]
-    H --> I["Step 7: 初始化各模块<br/>initProxies() 代理节点面板<br/>initConfigs() 订阅管理面板<br/>initSettings() 设置面板<br/>initTrafficChart() 流量图表<br/>initRules() 规则编辑器"]
+    H --> I["Step 7: 初始化各模块<br/>initProxyToggle() + initProxyControls() 代理节点面板<br/>initNavigation() 订阅管理面板<br/>initSettings() 设置面板<br/>initChart() 流量图表<br/>initRulesPage() 规则编辑器"]
     I --> J["Step 8: 检查密钥持久化<br/>invoke('is_machine_key_persisted')<br/>未持久化则提示用户"]
-    J --> K["Step 9: 同步配置与托盘<br/>syncConfig() → 同步配置到 UI<br/>syncTray() → 同步托盘菜单状态"]
-    K --> L["Step 10: 启动周期同步<br/>setInterval 10 秒<br/>syncConfig() + syncTray()"]
+    J --> K["Step 9: 同步配置与托盘<br/>syncCoreConfig() → 同步配置到 UI<br/>updateTrayStatus() + updateTrayMenu() → 同步托盘菜单状态"]
+    K --> L["Step 10: 启动周期同步<br/>startUnifiedSync()<br/>syncCoreConfig() + updateTrayStatus() + updateTrayMenu()"]
     L --> M["Step 11: 监听后端事件<br/>config-parse-error<br/>profiles-imported<br/>tray-sysproxy-changed<br/>tray-tun-changed<br/>tray-mode-changed<br/>tray-proxy-changed<br/>core-download-status"]
-    M --> N["Step 12: 连接流量监控<br/>connectTrafficStream()<br/>HTTP Streaming → 滑动窗口<br/>→ Canvas 2D 渲染"]
+    M --> N["Step 12: 连接流量监控<br/>connectTraffic()<br/>HTTP Streaming → 滑动窗口<br/>→ Canvas 2D 渲染"]
 
     style ERR fill:#ffcdd2,stroke:#c62828,color:#b71c1c
     style N fill:#c8e6c9,stroke:#2e7d32,color:#1b5e20
@@ -496,7 +497,7 @@ flowchart TD
 | **i18n.js** | 国际化 | ~538 行 | 英文/中文翻译，运行时语言切换 |
 | **websocket.js** | 流量监控 | ~214 行 | HTTP Streaming 连接管理、数据解析 |
 | **rules.js** | 规则转换 | ~84 行 | Shadowrocket 规则转 Clash 规则格式转换 |
-| **traffic-chart.js** | 图表渲染 | ~225 行 | Canvas 2D 贝塞尔曲线面积图 |
+| **modules/traffic-chart.js** | 图表渲染 | ~225 行 | Canvas 2D 贝塞尔曲线面积图 |
 
 ### 缓存系统
 
@@ -624,7 +625,6 @@ fn obfuscate_string(plaintext: &str) -> String {
 | 命令 | 用户参数 | 返回类型 | 说明 |
 |------|---------|---------|------|
 | `list_configs` | -- | `Result<Vec<ConfigInfo>, String>` | 列出所有订阅配置 |
-| `get_config_url` | `name` | `Result<String, String>` | 获取配置 URL（解密） |
 | `download_sub` | `url, name, user_agent` | `Result<String, String>` | 下载订阅 |
 | `delete_config` | `name` | `Result<String, String>` | 删除配置 |
 | `read_config_file` | `name` | `Result<String, String>` | 读取配置文件内容 |
@@ -639,7 +639,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 | 命令 | 用户参数 | 返回类型 | 说明 |
 |------|---------|---------|------|
 | `enable_sysproxy` | `server, bypass` | `Result<String, String>` | 启用系统代理 |
-| `disable_sysproxy` | -- | `Result<(), String>` | 禁用系统代理 |
+| `disable_sysproxy` | -- | `Result<String, String>` | 禁用系统代理 |
 | `get_sys_proxy` | -- | `Result<bool, String>` | 获取当前系统代理状态 |
 
 ### 4. TUN 控制 (TUN Control)
@@ -648,14 +648,13 @@ fn obfuscate_string(plaintext: &str) -> String {
 |------|---------|---------|------|
 | `set_tun_enabled` | `enabled` | `Result<(), String>` | 启用/禁用 TUN 模式 |
 | `disable_tun_cmd` | -- | `Result<(), String>` | 强制禁用 TUN 模式 |
-| `release_tun_toggle` | -- | `()` | 释放 TUN 切换锁 |
 
 ### 5. 系统托盘 (System Tray)
 
 | 命令 | 用户参数 | 返回类型 | 说明 |
 |------|---------|---------|------|
 | `show_main_window` | -- | `()` | 显示主窗口 |
-| `change_tray_icon` | `status` | `Result<String, String>` | 更改托盘图标状态 |
+| `change_tray_icon` | `status` | `Result<(), String>` | 更改托盘图标状态 |
 | `get_tray_status` | -- | `Result<String, String>` | 获取托盘状态 |
 | `update_tray_full_menu` | -- | `Result<(), String>` | 重建完整托盘菜单 |
 | `get_tray_menu_state` | -- | `Result<TrayMenuState, String>` | 获取托盘菜单状态 |
@@ -740,7 +739,7 @@ graph LR
 | # | 事件名 | 触发场景 | 前端响应 | Payload |
 |---|--------|---------|---------|---------|
 | 1 | `config-parse-error` | 配置文件解析失败 | 显示错误通知 | `String` (错误信息) |
-| 2 | `profiles-imported` | 拖拽导入 YAML 配置完成 | 刷新订阅列表 | `String` (配置名) |
+| 2 | `profiles-imported` | 拖拽导入 YAML 配置完成 | 刷新订阅列表 | `number` (导入数量) |
 | 3 | `tray-sysproxy-changed` | 托盘菜单切换系统代理 | 同步 UI 开关状态 | `bool` |
 | 4 | `tray-tun-changed` | 托盘菜单切换 TUN 模式 | 同步 UI 开关状态 | `bool` |
 | 5 | `tray-mode-changed` | 托盘菜单切换运行模式 | 同步 UI 模式选择器 | `String` (mode) |
@@ -782,7 +781,7 @@ listen("config-parse-error", (event) => {
 /// Mihomo 进程运行时状态，通过 Tauri State 注入，全局共享
 pub struct CoreData {
     pub process: Option<Child>,               // 子进程句柄
-    pub last_secret: String,                  // 上次生成的 API Secret (32字节十六进制)
+    pub last_secret: String,                  // 上次生成的 API Secret (32字符字母数字)
     pub last_config_path: Option<String>,     // 上次使用的配置文件路径
     pub last_custom_args: Option<Vec<String>>, // 上次使用的自定义参数
     pub last_port: Option<u16>,              // 上次使用的 API 端口
@@ -808,7 +807,6 @@ pub struct ConfigInfo {
     pub name: String,                       // 配置名称
     #[serde(skip_serializing)]
     pub url: Option<String>,                // 订阅 URL (AES-256-GCM 加密存储)
-    pub url_display: Option<String>,        // 脱敏后的 URL (用于 UI 展示)
     pub sub_info: Option<String>,           // 订阅流量信息 (原始字符串)
 }
 ```
@@ -875,7 +873,7 @@ graph TD
     subgraph CoreStructs["核心数据结构"]
         CD["CoreData<br/>process / secret / port<br/>config_path / custom_args"]
         AP["AppPaths<br/>app_data_dir / core_dir<br/>profiles_dir"]
-        CI["ConfigInfo<br/>name / url / url_display<br/>sub_info"]
+        CI["ConfigInfo<br/>name / url<br/>sub_info"]
         ST["Settings<br/>close_to_tray / auto_update<br/>theme / dns..."]
         TMS["TrayMenuState<br/>sys_proxy / tun<br/>mode / config / proxy"]
     end
@@ -932,7 +930,7 @@ graph TD
         TF1["Mihomo Core<br/>代理流量"] --> TF2["GET /traffic<br/>HTTP Streaming"]
         TF2 --> TF3["websocket.js<br/>ReadableStream"]
         TF3 --> TF4["滑动窗口<br/>60 数据点缓存"]
-        TF4 --> TF5["traffic-chart.js<br/>Canvas 2D 渲染"]
+        TF4 --> TF5["modules/traffic-chart.js<br/>Canvas 2D 渲染"]
         TF5 --> TF6["requestAnimationFrame<br/>节流 60fps"]
     end
 
@@ -1076,7 +1074,7 @@ flowchart TD
     K -->|"通过"| L["extract_core_binary()<br/>解压 ZIP/TAR 包"]
     L --> M{"路径遍历检查<br/>Zip Slip 防护"}
     M -->|"检测到恶意路径"| ERR4["返回错误<br/>Path Traversal Detected"]
-    M -->|"安全"| N["stop_current_core()<br/>停止当前 Mihomo 进程"]
+    M -->|"安全"| N["stop_core()<br/>停止当前 Mihomo 进程"]
     N --> O["替换二进制文件<br/>rename() 原子替换<br/>最多重试 5 次"]
     O --> P{"替换成功?"}
     P -->|"失败"| ERR5["返回错误<br/>Binary Replace Failed"]
@@ -1142,7 +1140,7 @@ graph TD
     MAIN --> API["api.js<br/>API 调用层<br/>~271 行"]
     MAIN --> I18N["i18n.js<br/>国际化<br/>~538 行"]
     MAIN --> WS["websocket.js<br/>流量监控<br/>~214 行"]
-    MAIN --> CHART["traffic-chart.js<br/>图表渲染<br/>~225 行"]
+    MAIN --> CHART["modules/traffic-chart.js<br/>图表渲染<br/>~225 行"]
 
     UI -->|"import"| API
     UI -->|"import"| RULES["rules.js<br/>规则转换<br/>~84 行"]
@@ -1212,7 +1210,7 @@ graph TD
     subgraph Running["运行阶段"]
         R1["命令处理<br/>invoke → Command → 返回"]
         R2["事件推送<br/>emit → listen → UI 更新"]
-        R3["周期同步 (10s)<br/>syncConfig + syncTray"]
+        R3["周期同步 (10s)<br/>syncCoreConfig + updateTrayStatus + updateTrayMenu"]
         R4["流量监控<br/>HTTP Streaming → Canvas"]
         R5["限流清理 (60s)<br/>RateLimiter 过期记录"]
         R6["窗口事件<br/>CloseRequested / DragDrop"]
