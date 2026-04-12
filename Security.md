@@ -267,17 +267,19 @@ fn validate_subscription_url_with_ip(
 
     // 3. DNS 预解析 + IP 校验
     let default_port = if scheme == "https" { 443 } else { 80 };
-    let addrs = std::net::ToSocketAddrs::to_socket_addrs(
+    let addrs: Vec<std::net::SocketAddr> = std::net::ToSocketAddrs::to_socket_addrs(
         &format!("{}:{}", host, default_port)
-    )?;
+    )?.collect();
 
-    for addr in addrs {
+    let mut resolved_addr: Option<std::net::SocketAddr> = None;
+    for addr in &addrs {
         if is_private_ip(addr.ip()) {
             return Err(
                 "Access to private/local resolved addresses is not allowed".to_string()
             );
         }
     }
+    resolved_addr = addrs.into_iter().next();
 
     // 返回解析结果，调用方使用 resolve_pin 防止 DNS Rebinding
     Ok((host.to_string(), resolved_addr))
@@ -529,12 +531,24 @@ fn obfuscate_string(s: &str) -> String {
         return String::new();
     }
 
-    let cipher = Aes256Gcm::new_from_slice(&key_bytes)?;
+    let cipher = match Aes256Gcm::new_from_slice(&key_bytes) {
+        Ok(c) => c,
+        Err(_) => {
+            eprintln!("[Security] CRITICAL: Failed to create AES cipher");
+            return String::new();
+        }
+    };
     let nonce_bytes: [u8; 12] = rand::thread_rng().gen();
     let nonce = Nonce::from_slice(&nonce_bytes);
 
     // AES-256-GCM 加密（自动附加 16 字节认证标签）
-    let ciphertext = cipher.encrypt(nonce, s.as_bytes())?;
+    let ciphertext = match cipher.encrypt(nonce, s.as_bytes()) {
+        Ok(ct) => ct,
+        Err(_) => {
+            eprintln!("[Security] CRITICAL: AES encryption failed");
+            return String::new();
+        }
+    };
 
     // 拼接：版本前缀 + Nonce + 密文（含认证标签）
     let mut result = b"v2:".to_vec();
@@ -551,7 +565,13 @@ fn obfuscate_string(s: &str) -> String {
 fn deobfuscate_string(s: &str) -> String {
     use aes_gcm::{aead::{Aead, KeyInit}, Aes256Gcm, Nonce};
 
-    let decoded = base64::engine::general_purpose::STANDARD.decode(s)?;
+    let decoded = match base64::engine::general_purpose::STANDARD.decode(s) {
+        Ok(d) => d,
+        Err(_) => {
+            eprintln!("[Security] CRITICAL: Base64 decode failed");
+            return String::new();
+        }
+    };
 
     // 版本校验
     if !decoded.starts_with(b"v2:") {
@@ -564,10 +584,16 @@ fn deobfuscate_string(s: &str) -> String {
     }
 
     // 提取 Nonce 和密文
-    let nonce_bytes = &decoded[3..15];
-    let ciphertext = &decoded[15..];
+    let nonce_bytes = decoded.get(3..15).unwrap_or(&[]);
+    let ciphertext = decoded.get(15..).unwrap_or(&[]);
 
-    let cipher = Aes256Gcm::new_from_slice(&get_machine_key())?;
+    let cipher = match Aes256Gcm::new_from_slice(&get_machine_key()) {
+        Ok(c) => c,
+        Err(_) => {
+            eprintln!("[Security] CRITICAL: Failed to create AES cipher for decryption");
+            return String::new();
+        }
+    };
     let nonce = Nonce::from_slice(nonce_bytes);
 
     // 解密并验证认证标签（GCM 模式自动完成）
@@ -731,11 +757,17 @@ fn sanitize_config_file_name(config_path: &str) -> Result<String, String> {
     }
 
     // Step 7b: Windows 保留名检测（跨平台一致性）
+    let base_name = config_file_name
+        .strip_suffix(".yaml")
+        .or_else(|| config_file_name.strip_suffix(".yml"))
+        .unwrap_or(&config_file_name);
+    let upper_base = base_name.to_uppercase();
     let reserved_names = [
         "CON", "PRN", "AUX", "NUL",
-        "COM1".."COM9", "LPT1".."LPT9",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     ];
-    if reserved_names.contains(&base_name) {
+    if reserved_names.contains(&upper_base.as_str()) {
         return Err(format!("Reserved filename: '{}' is not allowed", config_file_name));
     }
 
@@ -1427,7 +1459,7 @@ mapping.insert(
 每次启动内核时自动生成随机 secret 并注入配置，防止未授权 API 访问：
 
 ```rust
-// 生成 32 字节随机 secret
+// 生成 32 字符随机 secret（Alphanumeric）
 let secret: String = thread_rng()
     .sample_iter(&Alphanumeric)
     .take(32)
@@ -1670,12 +1702,19 @@ dependency-review:
 
 **Rust 文件密钥模式**：
 ```bash
+grep -rnE '(passwd|pwd)\S{0,5}\s*[:=]\s*["\x27].{8,}' src-tauri/src/
+grep -rnE '(passwd|pwd)\S{0,5}\s*[:=]\s*["\x27].{20,}' src-tauri/src/
+grep -rnE '(auth|bearer)\S{0,10}\s*[:=]\s*["\x27]' src-tauri/src/
+grep -rnE 'env::var\(\s*["\x27](PASSWORD|SECRET|TOKEN|API_KEY|PRIVATE_KEY)' src-tauri/src/
 grep -rnE '(password|secret|token|api_key|private_key)\s*[:=]\s*["\x27]' src-tauri/src/
 ```
 
 **JavaScript 文件密钥模式**：
 ```bash
-grep -rnE '(password|secret|token|api_key)\s*[:=]\s*["\x27]' src/
+grep -rnE '(passwd|pwd)\S{0,5}\s*[:=]\s*["\x27].{8,}' src/
+grep -rnE '(passwd|pwd)\S{0,5}\s*[:=]\s*["\x27].{20,}' src/
+grep -rnE '(auth|bearer)\S{0,10}\s*[:=]\s*["\x27]' src/
+grep -rnE '(password|secret|token|api_key|private_key)\s*[:=]\s*["\x27]' src/
 ```
 
 **.gitignore 完整性检查**：
@@ -1687,12 +1726,15 @@ done
 
 ### 密钥检测策略
 
-密钥检测使用自定义 shell 脚本（grep 模式匹配），扫描源代码中的硬编码敏感信息模式。Source: `.github/workflows/security.yml:179-206`
+密钥检测使用自定义 shell 脚本（grep 模式匹配），扫描源代码中的硬编码敏感信息模式。Source: `.github/workflows/security.yml:199-228`
 
 #### 检测模式
 
-- **Rust 硬编码凭证**：`(password|secret|token|api_key|private_key)\s*[:=]\s*["']` — 匹配密码、密钥、Token、API Key 和私钥赋值
-- **JS 硬编码凭证**：`(password|secret|token|api_key)\s*[:=]\s*["']` — 匹配密码、密钥、Token 和 API Key 赋值
+- **passwd/pwd 关键词（最小长度 8）**：`(passwd|pwd)\S{0,5}\s*[:=]\s*["'].{8,}` — 匹配 passwd/pwd 相关赋值，要求值长度至少 8 字符
+- **passwd/pwd 关键词（最小长度 20）**：`(passwd|pwd)\S{0,5}\s*[:=]\s*["'].{20,}` — 匹配 passwd/pwd 相关赋值，要求值长度至少 20 字符
+- **auth/bearer 关键词**：`(auth|bearer)\S{0,10}\s*[:=]\s*["']` — 匹配 auth/bearer 相关赋值
+- **Rust env::var 环境变量检测**：`env::var\(\s*["'](PASSWORD|SECRET|TOKEN|API_KEY|PRIVATE_KEY)` — 匹配通过 env::var 读取敏感环境变量的调用（仅 Rust）
+- **通用敏感关键词**：`(password|secret|token|api_key|private_key)\s*[:=]\s*["']` — 匹配密码、密钥、Token、API Key 和私钥赋值
 - **.gitignore 完整性检查**：确保敏感文件模式（`*.env`、`*.pem`、`*.key` 等）已被忽略
 
 #### 检测流程
@@ -1701,9 +1743,9 @@ done
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
 graph TD
     A["源代码"] --> B["自定义密钥检测脚本<br/>grep 模式匹配"]
-    B --> C{"Rust 文件匹配?<br/>(password|secret|token|api_key|private_key)"}
+    B --> C{"Rust 文件匹配?<br/>(passwd|pwd|auth|bearer|password|secret|token|api_key|private_key|env::var)"}
     C -->|是| D["阻断构建"]
-    C -->|否| E{"JS 文件匹配?<br/>(password|secret|token|api_key)"}
+    C -->|否| E{"JS 文件匹配?<br/>(passwd|pwd|auth|bearer|password|secret|token|api_key|private_key)"}
     E -->|是| D
     E -->|否| F["通过"]
 
