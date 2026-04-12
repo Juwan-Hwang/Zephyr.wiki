@@ -35,7 +35,7 @@ sequenceDiagram
     participant HS as HTTP Stream<br/>(/traffic)
     participant WS as websocket.js<br/>(ReadableStream)
     participant SW as 滑动窗口<br/>(60 数据点)
-    participant TC as traffic-chart.js<br/>(渲染引擎)
+    participant TC as modules/traffic-chart.js<br/>(渲染引擎)
     participant CV as Canvas 2D<br/>(贝塞尔面积图)
 
     MC->>HS: GET /traffic (chunked JSON)
@@ -341,7 +341,6 @@ sequenceDiagram
 
 ### 渲染优化
 
-- **`content-visibility: auto`**：对可视区域外的节点卡片跳过渲染，大幅降低 DOM 计算开销
 - **滚动动画节流**：所有滚动相关动画均通过 `requestAnimationFrame` 节流
 
 ---
@@ -412,7 +411,7 @@ flowchart TD
 | Clash YAML | 直接解析 | 标准 Mihomo / Clash 配置格式 |
 | Base64 编码 | 自动检测并解码 | 兼容 V2Ray / Shadowrocket 等分享链接格式 |
 
-自动检测逻辑：当响应内容不包含 YAML 特征字符（`-`、`:`、`#`）时，尝试 Base64 解码。
+自动检测逻辑：当响应内容不包含 YAML 关键标识（`proxies:` 和 `port:`）时，尝试 Base64 解码。解码后还会验证结果是否为包含 `proxies:` 的有效 YAML。
 
 ### 客户端伪装
 
@@ -459,37 +458,32 @@ Zephyr 支持通过 TUN 虚拟网卡实现系统级透明代理，接管所有�
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
-    A[用户请求启用 TUN] --> B[检查 TUN_TOGGLING 原子锁]
-    B --> C{锁可用?}
-    C -->|否| ERR1[返回：TUN 切换操作进行中]
-    C -->|是| D[获取原子锁<br/>设置 10s 超时自动释放]
+    A[用户请求启用 TUN] --> B[检查 CORE_STARTING 状态]
+    B --> C{内核正在启动?}
+    C -->|是| ERR1[返回：内核启动中，请稍后]
+    C -->|否| D[检查 TUN_MODE_ACTIVE 状态]
 
-    D --> E[检查 TUN_MODE_ACTIVE 状态]
-    E --> F{TUN 已激活?}
-    F -->|是| G[执行关闭 TUN 流程]
-    F -->|否| H[检查 CORE_STARTING 状态]
+    D --> E{TUN 已激活?}
+    E -->|是| F[执行关闭 TUN 流程]
+    E -->|否| G[停止当前 Mihomo 进程]
 
-    H --> I{内核正在启动?}
-    I -->|是| ERR2[返回：内核启动中]
-    I -->|否| J[停止当前 Mihomo 进程]
-
-    J --> K[构造 osascript 提权命令]
+    G --> K[构造 osascript 提权命令]
     K --> L[弹出系统授权对话框]
     L --> M{用户确认授权?}
-    M -->|取消| N[释放原子锁]
+    M -->|取消| N[返回：用户取消]
     M -->|确认| O[以 root 权限启动 Mihomo]
 
     O --> P[轮询等待 root 进程启动]
     P --> Q{检测到 root 进程?}
     Q -->|否 - 超过 30s| R[返回：提权超时]
-    Q -->|是| S[TCP 健康检查 API 端口]
+    Q -->|是| S[HTTP 健康检查 API 端口]
 
     S --> T{端口可达?}
-    T -->|否 - 重试 10 次| U[等待 500ms 后重试]
+    T -->|否 - 重试 10 次| U[等待 300ms 后重试]
     U --> S
     T -->|是| V[设置 TUN_MODE_ACTIVE = true]
     V --> W[更新托盘图标为红色]
-    W --> X[释放 TUN_TOGGLING 原子锁]
+    W --> X[通知前端 TUN 状态已更新]
     X --> Y[TUN 模式激活完成]
 
     style A fill:#8B5CF6,stroke:#7C3AED,color:#fff
@@ -508,29 +502,6 @@ flowchart TD
 | macOS | `osascript` 提权 | 通过 AppleScript 弹出授权对话框，用户确认后以 root 身份启动 |
 | Windows | 标准权限 | 直接调用系统 API 创建 TUN 接口 |
 | Linux | 标准权限 | 通过 `CAP_NET_ADMIN` 或 root 权限创建 TUN 接口 |
-
-### 并发安全
-
-TUN 模式切换使用 `AtomicBool` 锁（`TUN_TOGGLING`）防止并发操作：
-
-```rust
-// 伪代码：TUN 切换并发控制
-static TUN_TOGGLING: AtomicBool = AtomicBool::new(false);
-
-async fn toggle_tun(enable: bool) -> Result<()> {
-    if TUN_TOGGLING.compare_exchange(
-        false, true,
-        Ordering::Acquire,
-        Ordering::Relaxed
-    ).is_err() {
-        return Err(Error::TunToggleInProgress);
-    }
-
-    let result = do_toggle_tun(enable).await;
-    TUN_TOGGLING.store(false, Ordering::Release);
-    result
-}
-```
 
 ### 托盘图标状态同步
 
@@ -570,7 +541,7 @@ flowchart TD
     G --> H[发起 HTTP 请求]
     H --> I{收到重定向?}
     I -->|否| J[返回响应内容]
-    I -->|是| K{重定向次数<br/>< 5?}
+    I -->|是| K{重定向次数<br/>≤ 5?}
 
     K -->|否| ERR4[拒绝：<br/>重定向次数超过上限]
     K -->|是| L[验证重定向目标 URL]
@@ -1015,54 +986,63 @@ Content-Type: application/json
 
 基于 Tauri `autostart` 插件实现开机自动启动，支持 Windows、macOS 和 Linux 三平台。
 
-### 自动更新 (ensure_core_ready)
+### 内核更新机制
 
-Zephyr 内置了完整的 Mihomo 内核自动更新机制，在应用启动时自动检查并更新内核版本。以下流程图展示了 `ensure_core_ready` 的完整更新链路：
+Zephyr 内置了 Mihomo 内核版本检测与更新功能。当用户开启 `auto_update` 设置时，应用启动 5 秒后自动检查新版本；用户也可随时通过"检查更新"按钮手动触发。检测到新版本后，**会弹出确认对话框，经用户确认后才执行下载与安装**。
+
+> **注意**：不存在自动下载行为，所有更新均需用户手动确认。
+
+以下流程图展示了完整的更新链路（`ui.js:performCoreUpdate` + `updater.rs:update_core`）：
 
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
-    A[应用启动] --> B[读取当前内核版本]
-    B --> C[调用 get_latest_version API]
-    C --> D{网络请求成功?}
-    D -->|否| E[使用本地现有内核继续启动]
-    D -->|是| F[获取最新版本号]
+    A[触发更新检查<br/>自动 5s 后 / 手动点击] --> B[调用 get_latest_version]
+    B --> C{网络请求成功?}
+    C -->|否| D[提示检查失败]
+    C -->|是| E[获取最新版本号]
 
-    F --> G{版本一致?}
-    G -->|是| H[跳过更新<br/>直接启动内核]
-    G -->|否| I[下载新版本二进制文件]
+    E --> F{版本一致?}
+    F -->|是| G[提示已是最新版本]
+    F -->|否| H[弹出确认对话框<br/>showConfirmModal]
 
-    I --> J{下载成功?}
-    J -->|否| K[使用本地现有内核继续启动]
-    J -->|是| L[计算 SHA256 校验值]
+    H --> I{用户确认?}
+    I -->|否| J[取消更新]
+    I -->|是| K[下载新版本二进制文件]
 
-    L --> M{校验通过?}
-    M -->|否| N[删除损坏文件<br/>使用本地现有内核继续启动]
-    M -->|是| O[解压二进制文件]
+    K --> L{下载成功?}
+    L -->|否| M[提示下载失败]
+    L -->|是| N[计算 SHA256 校验值]
 
-    O --> P[停止当前 Mihomo 进程]
-    P --> Q[替换旧版二进制文件]
-    Q --> R{替换成功?}
-    R -->|否| S[重试替换<br/>最多 5 次] --> T{重试成功?}
-    T -->|否| U[回退到旧版本启动]
-    T -->|是| V
-    R -->|是| V[启动新版 Mihomo 内核]
+    N --> O{校验通过?}
+    O -->|否| P[删除损坏文件<br/>提示校验失败]
+    O -->|是| Q[解压二进制文件]
 
-    V --> W{内核健康检查通过?}
-    W -->|是| X[更新 UI 显示新版本号]
-    W -->|否| U
-    X --> Y[更新完成]
+    Q --> R[停止当前 Mihomo 进程]
+    R --> S[替换旧版二进制文件]
+    S --> T{替换成功?}
+    T -->|否| U[重试替换<br/>最多 5 次] --> V{重试成功?}
+    V -->|否| W[提示更新失败]
+    V -->|是| X
+    T -->|是| X[启动新版 Mihomo 内核]
+
+    X --> Y{内核健康检查通过?}
+    Y -->|是| Z[更新 UI 显示新版本号<br/>提示更新成功]
+    Y -->|否| W
 
     style A fill:#8B5CF6,stroke:#7C3AED,color:#fff
-    style I fill:#3B82F6,stroke:#2563EB,color:#fff
-    style L fill:#F59E0B,stroke:#D97706,color:#fff
-    style P fill:#EF4444,stroke:#DC2626,color:#fff
-    style V fill:#10B981,stroke:#059669,color:#fff
-    style Y fill:#10B981,stroke:#059669,color:#fff
-    style E fill:#6B7280,stroke:#4B5563,color:#fff
-    style K fill:#6B7280,stroke:#4B5563,color:#fff
-    style N fill:#6B7280,stroke:#4B5563,color:#fff
-    style U fill:#6B7280,stroke:#4B5563,color:#fff
+    style H fill:#F59E0B,stroke:#D97706,color:#fff
+    style K fill:#3B82F6,stroke:#2563EB,color:#fff
+    style N fill:#F59E0B,stroke:#D97706,color:#fff
+    style R fill:#EF4444,stroke:#DC2626,color:#fff
+    style X fill:#10B981,stroke:#059669,color:#fff
+    style Z fill:#10B981,stroke:#059669,color:#fff
+    style D fill:#6B7280,stroke:#4B5563,color:#fff
+    style G fill:#6B7280,stroke:#4B5563,color:#fff
+    style J fill:#6B7280,stroke:#4B5563,color:#fff
+    style M fill:#6B7280,stroke:#4B5563,color:#fff
+    style P fill:#6B7280,stroke:#4B5563,color:#fff
+    style W fill:#6B7280,stroke:#4B5563,color:#fff
 ```
 
 ---
@@ -1077,12 +1057,13 @@ Zephyr 的前端界面完全基于原生 JavaScript 与 Tailwind CSS 构建，�
 
 ```css
 /* 玻璃拟态核心样式 */
-.glass-panel {
-  background: rgba(255, 255, 255, 0.08);  /* 半透明背景 */
+.glass-card {
+  background: rgba(255, 255, 255, 0.02);  /* 半透明背景 */
   backdrop-filter: blur(16px);               /* 背景模糊 */
   -webkit-backdrop-filter: blur(16px);
-  border-radius: 24px;                       /* 大圆角 */
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-lg);           /* 大圆角 */
+  border: 1px solid var(--border-primary);
+  box-shadow: 0 4px 24px -8px rgba(0, 0, 0, 0.2);
 }
 ```
 
@@ -1103,10 +1084,10 @@ Zephyr 的前端界面完全基于原生 JavaScript 与 Tailwind CSS 构建，�
 | 预设色 | 色值 | 视觉感受 |
 |--------|------|---------|
 | 薰衣草紫 | `#8B5CF6` | 优雅、科技感 |
-| 海洋蓝 | `#3B82F6` | 沉稳、专业 |
-| 翡翠绿 | `#10B981` | 自然、清新 |
-| 玫瑰红 | `#F43F5E` | 活力、热情 |
-| 琥珀橙 | `#F59E0B` | 温暖、活力 |
+| 海洋蓝 | `#0A84FF` | 沉稳、专业 |
+| 翡翠绿 | `#34C759` | 自然、清新 |
+| 玫瑰红 | `#FF2D55` | 活力、热情 |
+| 琥珀橙 | `#FF9500` | 温暖、活力 |
 
 主题色通过 CSS 变量 `--color-accent` 全局生效，所有强调色元素（按钮、链接、选中态等）自动跟随切换。
 
@@ -1132,16 +1113,17 @@ Zephyr 的前端界面完全基于原生 JavaScript 与 Tailwind CSS 构建，�
 /* 节点名称滚动动画 */
 @keyframes text-scroll {
   0% { transform: translateX(0); }
-  100% { transform: translateX(-50%); }
+  15% { transform: translateX(0); }
+  85% { transform: translateX(calc(-100% + 120px)); }
+  100% { transform: translateX(calc(-100% + 120px)); }
 }
 
-.node-name-scrolling {
+.group:hover .scrolling-text {
   animation: text-scroll 4s linear infinite alternate;
-  mask-image: linear-gradient(
-    to right,
-    black 80%,
-    transparent 100%
-  );
+}
+
+.scrolling-text-container {
+  mask-image: linear-gradient(to right, black 80%, transparent 100%);
 }
 ```
 
