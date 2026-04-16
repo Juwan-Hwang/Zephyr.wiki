@@ -1459,12 +1459,38 @@ mapping.insert(
 每次启动内核时自动生成随机 secret 并注入配置，防止未授权 API 访问：
 
 ```rust
-// 生成 32 字符随机 secret（Alphanumeric）
-let secret: String = thread_rng()
-    .sample_iter(&Alphanumeric)
+// 生成 32 字符随机 secret（Alphanumeric，拒绝采样，零偏差）
+let secret: String = rand::rng()
+    .sample_iter(rand::distr::Alphanumeric)
     .take(32)
+    .map(char::from)
     .collect();
 ```
+
+### XSS 防护：escapeHtml + LRU 缓存
+
+前端 `escapeHtml()` 函数采用 `textContent → innerHTML` 模式转义 HTML 特殊字符，所有 `innerHTML` 赋值场景均通过此函数处理。为优化连接监控页面高频轮询（2 秒间隔）下的重复转义开销，内置了简易 LRU 缓存：
+
+```javascript
+const _escapeCache = new Map();
+export function escapeHtml(str) {
+    if (!str) return '';
+    if (_escapeCache.has(str)) return _escapeCache.get(str);
+    const div = document.createElement('div');
+    div.textContent = String(str);
+    const escaped = div.innerHTML;
+    if (_escapeCache.size > 500) {
+        const keys = [..._escapeCache.keys()];
+        for (let i = 0; i < 100; i++) _escapeCache.delete(keys[i]);
+    }
+    _escapeCache.set(str, escaped);
+    return escaped;
+}
+```
+
+- **缓存容量**：上限 500 条，超限时淘汰最旧 100 条（FIFO 近似）
+- **跨模块共享**：通过 `window.escapeHtml` 挂载到全局，供 `connections.js` 等模块使用
+- **内存安全**：缓存 key 为原始字符串，value 为转义后字符串，无循环引用风险
 
 ### Secret 泄露防护
 
@@ -1852,7 +1878,11 @@ targets = [
 ]
 
 [advisories]
-ignore = []
+ignore = [
+  "RUSTSEC-2026-0097",  # rand 0.8 间接依赖（tauri 生态），已升级到 rand 0.10.1
+  "RUSTSEC-2026-0098",  # rustls-webpki 间接依赖，等待上游发布修复
+  "RUSTSEC-2026-0099",  # rustls-webpki 间接依赖，等待上游发布修复
+]
 unmaintained = "workspace"
 
 [licenses]
@@ -1934,7 +1964,7 @@ unknown-git = "deny"
 |--------|---|------|--------|
 | `advisories.vulnerability` | `deny`（默认） | 安全漏洞直接阻断构建 | deny.toml:9 |
 | `advisories.unmaintained` | `workspace` | 未维护的 crate 阻断当前工作区 | deny.toml:10 |
-| `advisories.ignore` | `[]` | 不忽略任何已知漏洞 | deny.toml |
+| `advisories.ignore` | `["RUSTSEC-2026-0097", "RUSTSEC-2026-0098", "RUSTSEC-2026-0099"]` | 忽略 3 个已评估的间接依赖 advisory（详见 deny.toml 注释） | deny.toml |
 
 ---
 
