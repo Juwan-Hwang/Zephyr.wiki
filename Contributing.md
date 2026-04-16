@@ -540,6 +540,11 @@ Zephyr 使用 `cargo-deny` 管理依赖许可证合规性。项目根目录下�
 
 ```toml
 [advisories]
+ignore = [
+  "RUSTSEC-2026-0097",  # rand 0.8 间接依赖（tauri 生态），已升级到 rand 0.10.1
+  "RUSTSEC-2026-0098",  # rustls-webpki 间接依赖，等待上游发布修复
+  "RUSTSEC-2026-0099",  # rustls-webpki 间接依赖，等待上游发布修复
+]
 unmaintained = "workspace"
 
 [licenses]
@@ -617,6 +622,7 @@ deny.toml 的 `[licenses]` 部分仅配置了 `allow` 白名单，未设置 `unl
 |------|--------|------|
 | `vulnerability` | `deny` | 发现安全漏洞时阻止构建（默认值） |
 | `unmaintained` | `workspace` | 依赖不再维护时遵循工作区配置处理 |
+| `ignore` | 3 个 RUSTSEC | 忽略已评估的间接依赖 advisory（RUSTSEC-2026-0097/0098/0099，详见 deny.toml 注释） |
 
 ---
 
