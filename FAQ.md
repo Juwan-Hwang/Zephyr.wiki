@@ -503,6 +503,14 @@ sudo dnf install webkit2gtk4.1 gtk3 libappindicator-gtk3 librsvg2
 sudo pacman -S webkit2gtk-4.1 gtk3 libappindicator-gtk3 librsvg
 ```
 
+### Q26: Connections 页面中的流量数据是如何计算的？
+
+**A:** Connections 页面通过轮询 Mihomo API 的 `/connections` 端点获取连接列表。由于 Mihomo 返回的 `download` / `upload` 是连接建立以来的**累计字节数**，Zephyr 采用 **delta 累积追踪算法**：每次轮询时计算与上次的差值（`dlDelta = max(0, curDl - prevDl)`），除以时间间隔得到瞬时速率，同时累加得到总流量。`Math.max(0, ...)` 防御计数器重置异常。关闭的连接会保留在历史记录中（最多 200 条）。
+
+### Q27: Connections 页面的轮询会影响性能吗？
+
+**A:** 轮询间隔为 2 秒，且仅在 Connections 页面可见时触发——切换到其他页面时自动暂停。页面离开时会通过 `destroyConnectionsPage()` 清理定时器和状态，不会产生后台开销。此外，`escapeHtml()` 内置 LRU 缓存（上限 500 条）优化了高频轮询下的重复转义性能。
+
 ---
 
 > 如果以上内容未能解决你的问题，请在 GitHub Issues 中提交，并提供详细的环境信息和复现步骤。
