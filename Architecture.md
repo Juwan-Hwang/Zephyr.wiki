@@ -491,13 +491,14 @@ flowchart TD
 
 | 模块 | 文件 | 行数 | 职责 |
 |------|------|------|------|
-| **main.js** | 入口 | ~147 行 | 应用初始化编排，协调各模块启动顺序 |
-| **ui.js** | UI 逻辑 | ~4600 行 | 所有界面交互逻辑、DOM 操作、事件处理 |
-| **api.js** | API 层 | ~271 行 | Mihomo REST API 封装 + Tauri invoke 调用 |
-| **i18n.js** | 国际化 | ~538 行 | 英文/中文翻译，运行时语言切换 |
+| **main.js** | 入口 | ~152 行 | 应用初始化编排，协调各模块启动顺序 |
+| **ui.js** | UI 逻辑 | ~4620 行 | 所有界面交互逻辑、DOM 操作、事件处理 |
+| **api.js** | API 层 | ~299 行 | Mihomo REST API 封装 + Tauri invoke 调用 |
+| **i18n.js** | 国际化 | ~632 行 | 英文/中文翻译，运行时语言切换 |
 | **websocket.js** | 流量监控 | ~214 行 | HTTP Streaming 连接管理、数据解析 |
 | **rules.js** | 规则转换 | ~84 行 | Shadowrocket 规则转 Clash 规则格式转换 |
 | **modules/traffic-chart.js** | 图表渲染 | ~225 行 | Canvas 2D 贝塞尔曲线面积图 |
+| **modules/connections.js** | 连接监控 | ~1087 行 | 实时连接列表、排序、搜索、关闭连接、流量累积追踪 |
 
 ### 缓存系统
 
@@ -608,7 +609,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 
 ## Tauri Commands 分类表
 
-以下列出 Zephyr 注册的所有 Tauri Commands（35 个），按功能分为 8 组。
+以下列出 Zephyr 注册的所有 Tauri Commands（32 个），按功能分为 8 组。
 
 ### 1. 核心管理 (Core Management)
 
@@ -991,7 +992,7 @@ graph TB
 | 职责 | 说明 |
 |------|------|
 | 应用入口 | `run()` 函数构建 Tauri 应用并启动事件循环 |
-| 命令注册 | 注册 35 个 `#[tauri::command]` 到 Tauri IPC |
+| 命令注册 | 注册 32 个 `#[tauri::command]` 到 Tauri IPC |
 | 状态管理 | 初始化并注入 `MihomoState`、`TrayState`、`RateLimiter` |
 | 窗口事件 | 处理关闭到托盘、拖拽导入等窗口级事件 |
 | Panic Hook | 全局 panic 捕获，确保异常时清理 Mihomo 进程 |
@@ -1009,7 +1010,7 @@ flowchart TD
     C --> D["初始化 MihomoState<br/>CoreData (进程状态)<br/>+ AppPaths (路径集合)"]
     D --> E["初始化 TrayState<br/>TrayMenuState (托盘菜单状态)"]
     E --> F["初始化 RateLimiter<br/>命令限流器"]
-    F --> G["注册 35 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / 更新 / 设置"]
+    F --> G["注册 32 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / 更新 / 设置"]
     G --> H["设置窗口事件<br/>CloseRequested → 隐藏到托盘<br/>DragDrop → 导入 YAML 配置"]
     H --> I{"平台检测"}
     I -->|"Windows / macOS"| J["创建无边框窗口<br/>自定义标题栏 + 拖拽区域"]
@@ -1103,7 +1104,7 @@ flowchart TD
 
 ## 前端架构
 
-Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，由 7 个模块文件组成。
+Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，由 8 个模块文件组成。
 
 ### api.js -- API 调用层
 
@@ -1131,19 +1132,21 @@ export async function getProxies() {
 
 ### 前端模块依赖图
 
-以下展示了前端 7 个 ES Module 文件之间的导入依赖关系。
+以下展示了前端 8 个 ES Module 文件之间的导入依赖关系。`connections.js` 采用**懒加载策略**——不在 `initApp()` 中直接初始化，而是通过 `window.initConnectionsPage` 挂载，由导航系统在用户首次切换到连接页面时按需调用，离开时通过 `destroyConnectionsPage()` 清理定时器和状态。
 
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
 graph TD
-    MAIN["main.js<br/>应用入口<br/>~147 行"] --> UI["ui.js<br/>界面交互<br/>~4600 行"]
-    MAIN --> API["api.js<br/>API 调用层<br/>~271 行"]
-    MAIN --> I18N["i18n.js<br/>国际化<br/>~538 行"]
+    MAIN["main.js<br/>应用入口<br/>~152 行"] --> UI["ui.js<br/>界面交互<br/>~4620 行"]
+    MAIN --> API["api.js<br/>API 调用层<br/>~299 行"]
+    MAIN --> I18N["i18n.js<br/>国际化<br/>~632 行"]
     MAIN --> WS["websocket.js<br/>流量监控<br/>~214 行"]
     MAIN --> CHART["modules/traffic-chart.js<br/>图表渲染<br/>~225 行"]
+    MAIN --> CONN["modules/connections.js<br/>连接监控<br/>~1087 行"]
 
     UI -->|"import"| API
     UI -->|"import"| RULES["rules.js<br/>规则转换<br/>~84 行"]
+    CONN -->|"import"| API
 
     style MAIN fill:#fff3e0,stroke:#e65100,color:#bf360c
     style UI fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
@@ -1151,6 +1154,7 @@ graph TD
     style I18N fill:#f3e5f5,stroke:#6a1b9a,color:#4a148c
     style WS fill:#fce4ec,stroke:#c62828,color:#b71c1c
     style CHART fill:#e0f7fa,stroke:#00695c,color:#004d40
+    style CONN fill:#e0f2f1,stroke:#00695c,color:#004d40
     style RULES fill:#efebe9,stroke:#4e342e,color:#3e2723
 ```
 
