@@ -16,6 +16,7 @@
 - [多种运行模式](#多种运行模式)
 - [跨平台支持](#跨平台支持)
 - [高级功能](#高级功能)
+- [连接监控](#连接监控)
 - [界面与体验](#界面与体验)
 
 ---
@@ -1044,6 +1045,70 @@ flowchart TD
     style P fill:#6B7280,stroke:#4B5563,color:#fff
     style W fill:#6B7280,stroke:#4B5563,color:#fff
 ```
+
+---
+
+## 连接监控
+
+Zephyr 内置了实时连接监控页面，提供对 Mihomo 内核所有活跃连接的细粒度可视化管理。
+
+### 数据采集架构
+
+连接数据通过轮询 Mihomo RESTful API 的 `/connections` 端点获取，采用 **delta 累积追踪算法**精确计算每个连接的实时速率和累计流量：
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'sequence': {'messageAlign': 'center'}}}%%
+sequenceDiagram
+    participant Timer as 轮询定时器<br/>(2s 间隔)
+    participant API as api.js<br/>getConnections()
+    participant Mihomo as Mihomo Core<br/>/connections
+    participant Acc as 累积器<br/>(connAccumulators)
+    participant UI as connections.js<br/>渲染引擎
+
+    Timer->>API: 页面可见时触发
+    API->>Mihomo: GET /connections<br/>(Bearer secret)
+    Mihomo-->>API: 连接列表 JSON<br/>(download/upload 为累计值)
+    API-->>Acc: Phase 1: 检测死亡连接<br/>→ 归档到 closedConnections
+    Acc-->>Acc: Phase 2: delta 计算<br/>dlDelta = max(0, curDl - prevDl)<br/>speed = delta / deltaTime
+    Acc-->>UI: Phase 3: 更新统计栏<br/>+ 渲染连接列表
+    Note over UI: 详情面板打开时<br/>仅更新数值 span<br/>不重建 DOM
+```
+
+### Delta 累积追踪
+
+Mihomo API 返回的 `download` / `upload` 字段是连接建立以来的**累计字节数**，而非瞬时速率。Zephyr 通过以下算法精确追踪：
+
+```javascript
+// 每次轮询时更新累积器
+const dt = (now - acc.prevTs) / 1000;  // 距上次轮询的秒数
+const dlDelta = Math.max(0, curDl - acc.prevDl);  // 正向 delta 防护
+acc.dl += dlDelta;          // 累积总下载量
+acc.dlSpeed = dlDelta / dt; // 瞬时下载速率 (bytes/sec)
+acc.prevDl = curDl;         // 记录本次基线
+acc.prevTs = now;
+```
+
+- **正向 delta 防护**：`Math.max(0, ...)` 防御 Mihomo 计数器重置或 API 异常导致的负值
+- **边界保护**：`dt > 0.05` 防止轮询过快导致速率计算失真
+- **死亡连接归档**：当连接从 API 响应中消失时，自动归档到关闭历史（上限 200 条）
+
+### 功能特性
+
+| 功能 | 说明 |
+|------|------|
+| **实时轮询** | 2 秒间隔轮询，仅页面可见时触发，离开自动暂停 |
+| **Active / Closed 标签** | 活跃连接与关闭历史分页展示，一键切换 |
+| **搜索过滤** | 支持按主机名、目标 IP、端口、规则、链路、进程名搜索 |
+| **多列排序** | 7 列可排序（Host / Rule / Chains / ↓Speed / ↓Total / ↑Speed / ↑Total），三态循环（降序 → 升序 → 关闭） |
+| **连接详情面板** | 点击连接行弹出详情浮层，显示完整元数据（进程、类型、来源、网络、持续时间） |
+| **详情面板实时刷新** | 活跃连接的详情面板在每次轮询时仅更新数值 span，不重建 DOM |
+| **批量关闭** | 一键关闭所有活跃连接 |
+| **清除历史** | 一键清空关闭连接历史记录 |
+| **统计栏** | 顶部 4 格统计：总连接数 / 总下载量 / 总上传量 / 活跃连接数 |
+
+### XSS 防护
+
+连接监控页面中所有来自 Mihomo API 的动态数据均通过 `escapeHtml()` 函数转义后插入 DOM，包括连接行、详情面板、搜索过滤等场景。`escapeHtml()` 采用 `textContent → innerHTML` 模式，并内置 LRU 缓存（上限 500 条）优化高频轮询场景下的性能。
 
 ---
 
