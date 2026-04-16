@@ -36,6 +36,7 @@ graph TB
         G["src/api.js<br/>API 调用模块"]
         H["src/websocket.js<br/>HTTP Streaming 数据推送"]
         I["src/modules/traffic-chart.js<br/>流量图表"]
+        I2["src/modules/connections.js<br/>连接监控"]
         J["src/i18n.js<br/>国际化"]
         K["src/rules.js<br/>规则管理"]
         L["src/index.html<br/>HTML 入口"]
@@ -68,6 +69,7 @@ graph TB
     E --> G
     E --> H
     E --> I
+    E --> I2
     E --> J
     E --> K
     E --> L
@@ -95,6 +97,7 @@ graph TB
 | `src/api.js` | Tauri IPC API 调用模块 |
 | `src/websocket.js` | HTTP Streaming 数据推送（fetch + ReadableStream） |
 | `src/modules/traffic-chart.js` | 流量图表绘制 |
+| `src/modules/connections.js` | 连接监控（实时连接列表、排序、搜索、关闭连接） |
 | `src/i18n.js` | 国际化（i18n）支持 |
 | `src/rules.js` | 规则管理与匹配 |
 | `src/index.html` | HTML 入口页面 |
