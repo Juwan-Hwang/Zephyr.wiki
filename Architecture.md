@@ -124,15 +124,6 @@ sequenceDiagram
     VM->>VM: 更新状态 / 缓存
     VM->>View: 更新 DOM<br/>textContent / classList / style
     View-->>User: 界面重新渲染
-
-    style User fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
-    style View fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
-    style VM fill:#fff3e0,stroke:#e65100,color:#bf360c
-    style API fill:#fff3e0,stroke:#e65100,color:#bf360c
-    style IPC fill:#fff3e0,stroke:#e65100,color:#bf360c
-    style Rust fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
-    style BL fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
-    style Core fill:#fce4ec,stroke:#c62828,color:#b71c1c
 ```
 
 ### 整体数据流
