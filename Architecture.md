@@ -53,7 +53,7 @@ graph TB
     subgraph Backend["Rust 后端层 (Backend Layer)"]
         direction LR
         lib_rs["lib.rs<br/>应用入口"]
-        core_mgr["core_manager.rs<br/>核心进程管理"]
+        core_mgr["core_manager.rs<br/>→ core/ 模块门面"]
         config_mgr["config_manager.rs<br/>配置管理"]
         sys_proxy["sys_proxy.rs<br/>系统代理"]
         tray_rs["tray.rs<br/>系统托盘"]
@@ -527,15 +527,22 @@ Zephyr 前端采用**模块化架构**，将 UI 逻辑拆分为独立的 ES Modu
 | **debounce.js** | 防抖 | — | 函数防抖 |
 | **throttle.js** | 节流 | — | 函数节流 |
 | **cleanup-registry.js** | 资源清理 | — | 统一资源清理注册表（定时器、WebSocket 等） |
+| **focus-trap.js** | 焦点陷阱 | ~115 行 | 模态框 Tab 循环、Escape 关闭 |
+| **page-visibility.js** | 页面可见性 | ~135 行 | 不可见时暂停轮询/动画，可见时恢复 |
+| **roving-tabindex.js** | 键盘导航 | ~221 行 | 代理列表 Arrow keys + Enter 激活 |
+| **sequential.js** | 顺序执行 | ~78 行 | 同一 key 的请求串行执行，防止竞态 |
 | **color.js** | 颜色工具 | — | 颜色转换与处理 |
 | **intl-cache.js** | 国际化缓存 | — | Intl 格式化缓存 |
 | **array.js** | 数组工具 | — | 数组操作辅助函数 |
 
 ### 缓存系统
 
-前端实现了两级缓存机制，减少不必要的 IPC 调用和 API 请求：
+前端实现了 LRU 淘汰 + Stale-While-Revalidate 缓存机制，减少不必要的 IPC 调用和 API 请求：
 
-- **apiCache**：API 响应缓存，TTL 2 秒，覆盖 config、proxies、settings 等端点
+- **apiCache**：API 响应缓存，LRU 上限 50 条，TTL 2 秒 + SWR 窗口 5 秒，覆盖 config、proxies、settings 等端点
+- **Stale-While-Revalidate**：缓存过期后先返回旧数据，后台静默刷新，用户无感知
+- **In-flight 去重**：同一 key 的并发请求共享同一个 Promise，防止重复调用
+- **顺序执行器**：确保同一 key 的请求串行执行，防止竞态条件导致数据不一致
 - **trayMenuCache**：托盘菜单缓存，TTL 2 秒，避免频繁重建菜单数据
 
 ---
@@ -985,7 +992,7 @@ Rust 后端由 7 个模块组成，各司其职，共同构成 Zephyr 的核心�
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
 graph TB
-    LIB["lib.rs<br/>应用入口<br/>命令注册<br/>状态管理"] --> CM["core_manager.rs<br/>核心进程管理<br/>订阅下载<br/>加密存储"]
+    LIB["lib.rs<br/>应用入口<br/>命令注册<br/>状态管理"] --> CM["core_manager.rs<br/>→ core/ 模块<br/>（9 个子模块）"]
     LIB --> TR["tray.rs<br/>系统托盘<br/>菜单构建<br/>事件分发"]
     LIB --> UP["updater.rs<br/>内核更新<br/>GeoIP 更新<br/>版本检查"]
 
@@ -1065,9 +1072,27 @@ flowchart TD
     style L fill:#c8e6c9,stroke:#2e7d32,color:#1b5e20
 ```
 
-### core_manager.rs -- 核心进程管理
+### core_manager.rs → core/ 模块
 
-`core_manager.rs` 是整个后端中最大、最核心的模块（约 3084 行），负责 Mihomo 进程的完整生命周期管理。
+`core_manager.rs` 原为 3090 行的单体文件，已拆分为 `core/` 模块（9 个子模块），自身缩减为 67 行的纯 re-export 门面：
+
+| 子模块 | 行数 | 职责 |
+|--------|------|------|
+| `core_process.rs` | ~1020 | 进程管理（启动/停止/版本检测/二进制替换） |
+| `crypto.rs` | ~515 | AES-256-GCM 加密、PBKDF2 密钥派生、机器指纹 |
+| `subscription.rs` | ~472 | 订阅下载、SSRF 防护、DNS pinning |
+| `tun_manager.rs` | ~461 | TUN 模式管理、权限提升、进程清理 |
+| `config_manager.rs` | ~262 | 配置文件 CRUD、列表、URL 获取 |
+| `config_sanitizer.rs` | ~191 | 文件名清理、危险 YAML 键移除 |
+| `secure_io.rs` | ~178 | 安全文件写入（Unix 0o600 + Windows DACL） |
+| `core_log.rs` | ~64 | Mihomo 内核日志增量读取 |
+| `mod.rs` | ~96 | 模块门面、类型定义、全局原子变量、re-export |
+
+```rust
+// core_manager.rs — 67 行门面
+pub mod core;
+pub use core::*;
+```
 
 ### config_manager.rs -- 配置管理
 
@@ -1138,7 +1163,7 @@ flowchart TD
 
 ## 前端架构
 
-Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，采用**模块化架构**，由 40 个 ES Module 文件组成（5 个核心模块 + 24 个 UI 模块 + 2 个功能模块 + 9 个工具模块）。
+Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，采用**模块化架构**，由 50 个 ES Module 文件组成（5 个核心模块 + 24 个 UI 模块 + 2 个功能模块 + 13 个工具模块 + 6 个类型/测试文件）。
 
 ### api.js -- API 调用层
 
@@ -1183,7 +1208,7 @@ graph TD
 
     UI -->|"import"| API
     UI -->|"import"| RULES["rules.js<br/>规则转换<br/>~98 行"]
-    UI -->|"import"| UTILS["src/utils/<br/>9 个工具模块"]
+    UI -->|"import"| UTILS["src/utils/<br/>13 个工具模块"]
     CONN -->|"import"| API
     LOGS -->|"import"| API
 
