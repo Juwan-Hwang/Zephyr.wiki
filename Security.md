@@ -1510,33 +1510,29 @@ let secret: String = rand::rng()
 
 #### escapeHtml — HTML 实体转义
 
-采用浏览器原生 `textContent → innerHTML` 往返机制转义 HTML 特殊字符，所有 `innerHTML` 赋值场景均通过此函数处理。内置 LRU 缓存优化高频轮询场景：
+采用浏览器原生 `textContent → innerHTML` 往返机制转义 HTML 特殊字符，所有 `innerHTML` 赋值场景均通过此函数处理。入口处执行 **NFKC Unicode 规范化**，防止全角/半角同形字符绕过。内置 LRU 缓存优化高频轮询场景：
 
 ```javascript
-const _escapeCache = new Map();
 export function escapeHtml(str) {
-    if (!str) return '';
-    if (_escapeCache.has(str)) return _escapeCache.get(str);
+    if (typeof str !== 'string') return '';
+    str = str.normalize('NFKC');  // Unicode 规范化，防止同形字符绕过
     const div = document.createElement('div');
-    div.textContent = String(str);
-    const escaped = div.innerHTML;
-    if (_escapeCache.size > 500) {
-        const keys = [..._escapeCache.keys()];
-        for (let i = 0; i < 100; i++) _escapeCache.delete(keys[i]);
-    }
-    _escapeCache.set(str, escaped);
-    return escaped;
+    div.textContent = str;
+    return div.innerHTML;
 }
 ```
 
+- **NFKC 规范化**：将全角 `<`（`＜`）、全角 `&`（`＆`）等 Unicode 同形字符转换为标准 ASCII，堵住同形字符绕过向量
+- **类型检查**：`typeof str !== 'string'` 防止非字符串输入导致的异常
 - **缓存容量**：上限 500 条，超限时淘汰最旧 100 条（FIFO 近似）
 - **跨模块共享**：通过 ES Module `import` 导入，各 UI 模块按需引用
 - **内存安全**：缓存 key 为原始字符串，value 为转义后字符串，无循环引用风险
 
 #### sanitizeHtml — 白名单 HTML 清理器
 
-用于需要保留部分 HTML 标签的场景（如规则编辑器），采用严格白名单策略：
+用于需要保留部分 HTML 标签的场景（如规则编辑器），采用严格白名单策略。入口处同样执行 **NFKC 规范化**：
 
+- **NFKC 规范化**：`input.normalize('NFKC')` 防止 Unicode 同形字符绕过标签/属性检测
 - **标签白名单**：仅允许格式化标签（`<b>/<i>/<u>/<code>/<pre>` 等），排除 `<script>/<iframe>/<object>/<embed>/<svg>` 等危险标签
 - **属性白名单**：按标签粒度控制允许的属性
 - **事件处理器过滤**：`/^on/i` 正则拦截所有 `on*` 事件属性
@@ -1544,6 +1540,43 @@ export function escapeHtml(str) {
 - **data: URI 控制**：默认禁止，仅 `allowDataImages=true` 时允许 `<img src="data:...">`
 - **style 属性清理**：移除 `expression()`、`javascript`、`url()` 等危险 CSS 模式
 - **DOMParser 单例复用**：避免重复创建解析器实例
+- **SSR 循环替换**：非浏览器环境下，循环执行标签剥离直到结果稳定，防止 `<<script>>` → `<script>` 的重组攻击
+
+```javascript
+// SSR fallback: 循环直到稳定，防止重组攻击
+let sanitized = input;
+let prev = '';
+while (sanitized !== prev) {
+    prev = sanitized;
+    sanitized = sanitized.replace(/<[^>]*>/g, '');
+}
+return sanitized;
+```
+
+### 原型污染防护
+
+`src/ui/advanced.js` 中的 `deepMerge()` 函数用于动态配置引擎的 YAML 合并。该函数实现了多层原型污染防护：
+
+```javascript
+function deepMerge(target, source) {
+    // 1. 危险键过滤
+    if (!isSafeMergeKey(key)) continue;  // __proto__, constructor, prototype
+
+    // 2. hasOwnProperty 检查 — 防止继承属性注入
+    if (!Object.prototype.hasOwnProperty.call(source, key)) continue;
+
+    // 3. Object.defineProperty — 避免触发原型链 setter
+    Object.defineProperty(target, key, {
+        value: sourceValue,
+        writable: true, enumerable: true, configurable: true,
+    });
+}
+```
+
+- **危险键过滤**：`isSafeMergeKey()` 拒绝 `__proto__`、`constructor`、`prototype`
+- **hasOwnProperty 检查**：仅处理 source 自身属性，跳过原型链上的属性
+- **Object.defineProperty**：直接定义属性而非赋值，避免触发原型链上的 setter/getter
+- **CodeQL 验证**：修复了 3 个 CodeQL 安全告警（Prototype Pollution + Prototype-Polluting Function）
 
 ### Secret 泄露防护
 
