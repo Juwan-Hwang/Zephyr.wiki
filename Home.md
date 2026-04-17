@@ -120,7 +120,7 @@ graph TB
 ## 设计理念
 
 - **安全优先** -- 多层纵深防御体系，从 CSP 策略到 CI/CD 自动化扫描，覆盖全攻击面。Fail-closed 设计：所有安全检查失败时拒绝操作，而非降级放行
-- **极简依赖** -- 零前端框架（无 React/Vue/Svelte），零图表库（原生 Canvas 2D），极致轻量。前端采用模块化架构，40 个 ES Module 文件
+- **极简依赖** -- 零前端框架（无 React/Vue/Svelte），零图表库（原生 Canvas 2D），极致轻量。前端采用模块化架构，50 个 ES Module 文件
 - **跨平台一致** -- Windows / macOS / Linux 三平台统一代码库，差异化能力精准适配（Windows 注册表代理、macOS osascript 提权、Linux 多桌面环境检测）
 - **配置即代码** -- 所有安全策略通过 CI/CD 流水线强制执行，10 层自动化安全扫描确保策略不会被意外绕过
 
