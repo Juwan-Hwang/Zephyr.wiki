@@ -18,6 +18,7 @@
 - [高级功能](#高级功能)
 - [连接监控](#连接监控)
 - [日志查看](#日志查看)
+- [无障碍访问](#无障碍访问)
 - [界面与体验](#界面与体验)
 
 ---
@@ -1156,6 +1157,38 @@ sequenceDiagram
 - **无路径遍历风险**：日志路径由后端 `MihomoState.last_log_path` 自动生成（系统临时目录 + 固定前缀），不接受任何用户路径输入
 - **XSS 防护**：日志文本通过独立的轻量级 `escapeHtml` 函数转义（字符串映射表，零 DOM 分配），搜索高亮的 `<mark>` 标签基于已转义文本插入
 - **信息隔离**：日志仅在本地 Tauri 窗口中显示，不写入外部存储、不发送到远程服务器
+
+---
+
+## 无障碍访问
+
+Zephyr 实现了完整的键盘导航和屏幕阅读器支持，确保所有核心功能无需鼠标即可操作。
+
+### 功能特性
+
+| 功能 | 说明 |
+|------|------|
+| **Focus Trap** | 模态框内 Tab 循环，焦点不会泄漏到背景内容；Escape 键关闭模态框 |
+| **Roving Tabindex** | 代理列表支持 Arrow keys 导航 + Enter/Space 激活，模拟原生 listbox 行为 |
+| **ARIA 属性** | `role="listbox"` / `role="option"` / `role="dialog"` / `role="status"` / `aria-live="polite"` / `aria-modal` / `aria-selected` |
+| **页面可见性守卫** | 页面不可见时自动暂停轮询（连接监控、日志）和动画（3D 效果），可见时恢复 |
+| **排序标签同步** | 切换语言后排序标签自动更新为对应语言的文本 |
+
+### 实现模块
+
+| 模块 | 文件 | 行数 | 职责 |
+|------|------|------|------|
+| **focus-trap.js** | `src/utils/` | ~115 行 | 模态框焦点陷阱，Tab 循环 + Escape 关闭 |
+| **roving-tabindex.js** | `src/utils/` | ~221 行 | 代理列表键盘导航，Arrow keys + Enter 激活 |
+| **page-visibility.js** | `src/utils/` | ~135 行 | 页面可见性检测，不可见时暂停轮询/动画 |
+
+### 安全关联
+
+无障碍功能与安全设计紧密关联：
+
+- **NFKC 规范化**：`escapeHtml()` 和 `sanitizeHtml()` 入口处执行 `str.normalize('NFKC')`，防止 Unicode 同形字符绕过 XSS 防护
+- **原型污染防护**：`deepMerge()` 使用 `hasOwnProperty` + `Object.defineProperty` 多层防护，修复了 CodeQL 安全告警
+- **循环替换防重组**：`sanitizeHtml()` 的 SSR fallback 循环执行标签剥离直到稳定，防止 `<<script>>` → `<script>` 重组攻击
 
 ---
 
