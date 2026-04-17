@@ -1438,9 +1438,46 @@ Windows 使用 DACL（Discretionary Access Control List）实现等效的权限�
 | `run_config.yaml` | 运行时配置（含 API secret） | 高 |
 | 所有配置文件 | 用户导入的代理配置 | 中 |
 
+### 受保护目录
+
+除文件级别的权限控制外，以下目录也设置了严格的访问权限：
+
+```rust
+// profiles 目录 — 0o700（仅所有者可读写执行）
+#[cfg(unix)]
+{
+    use std::os::unix::fs::PermissionsExt;
+    let _ = fs::set_permissions(&paths.profiles_dir, fs::Permissions::from_mode(0o700));
+}
+```
+
+| 目录 | 权限 | 内容 | 说明 |
+|------|------|------|------|
+| `profiles/` | `0o700` | 订阅配置文件 | 防止其他用户读取代理配置 |
+| 加密密钥父目录 | `0o700` | `.machine_key` | 防止其他用户访问密钥文件 |
+
 ---
 
 ## 第十层：运行时安全加固
+
+### withGlobalTauri 已禁用
+
+`tauri.conf.json` 中 `withGlobalTauri` 设为 `false`，`window.__TAURI__` 不会暴露到全局作用域。前端通过 `window.__TAURI_INTERNALS__`（Tauri v2 始终注入的内部对象）访问 IPC，所有桥接逻辑集中在 `api.js` 顶部：
+
+```javascript
+// api.js — Tauri IPC 桥接层
+const _t = window.__TAURI_INTERNALS;
+export const invoke = (cmd, args) => _t?.invoke(cmd, args);
+export const listen = (event, handler) => {
+    const callbackId = _t?.transformCallback(handler);
+    return _t?.invoke('plugin:event|listen', { event, callbackId })
+        .then(id => () => { /* unlisten cleanup */ });
+};
+```
+
+- **攻击面最小化**：`__TAURI_INTERNALS__` 是 Tauri v2 始终注入的内部对象，无法通过配置禁用，但相比 `__TAURI__` 不提供高级封装 API
+- **集中管理**：所有 IPC 调用通过 `import { invoke, listen } from './api.js'` 统一入口
+- **CSP 配合**：`script-src 'self'` 阻止内联脚本执行，即使 `__TAURI_INTERNALS__` 存在也无法通过 XSS 滥用
 
 ### API 绑定隔离
 
@@ -1467,9 +1504,13 @@ let secret: String = rand::rng()
     .collect();
 ```
 
-### XSS 防护：escapeHtml + LRU 缓存
+### XSS 防护：escapeHtml + sanitizeHtml
 
-前端 `escapeHtml()` 函数采用 `textContent → innerHTML` 模式转义 HTML 特殊字符，所有 `innerHTML` 赋值场景均通过此函数处理。为优化连接监控页面高频轮询（2 秒间隔）下的重复转义开销，内置了简易 LRU 缓存：
+前端 `src/utils/sanitize.js` 模块提供了两个安全函数：
+
+#### escapeHtml — HTML 实体转义
+
+采用浏览器原生 `textContent → innerHTML` 往返机制转义 HTML 特殊字符，所有 `innerHTML` 赋值场景均通过此函数处理。内置 LRU 缓存优化高频轮询场景：
 
 ```javascript
 const _escapeCache = new Map();
@@ -1489,8 +1530,20 @@ export function escapeHtml(str) {
 ```
 
 - **缓存容量**：上限 500 条，超限时淘汰最旧 100 条（FIFO 近似）
-- **跨模块共享**：通过 `window.escapeHtml` 挂载到全局，供 `connections.js` 等模块使用
+- **跨模块共享**：通过 ES Module `import` 导入，各 UI 模块按需引用
 - **内存安全**：缓存 key 为原始字符串，value 为转义后字符串，无循环引用风险
+
+#### sanitizeHtml — 白名单 HTML 清理器
+
+用于需要保留部分 HTML 标签的场景（如规则编辑器），采用严格白名单策略：
+
+- **标签白名单**：仅允许格式化标签（`<b>/<i>/<u>/<code>/<pre>` 等），排除 `<script>/<iframe>/<object>/<embed>/<svg>` 等危险标签
+- **属性白名单**：按标签粒度控制允许的属性
+- **事件处理器过滤**：`/^on/i` 正则拦截所有 `on*` 事件属性
+- **javascript: URI 阻断**：正则 + 空白字符容错，阻止 `javascript:` 协议
+- **data: URI 控制**：默认禁止，仅 `allowDataImages=true` 时允许 `<img src="data:...">`
+- **style 属性清理**：移除 `expression()`、`javascript`、`url()` 等危险 CSS 模式
+- **DOMParser 单例复用**：避免重复创建解析器实例
 
 ### Secret 泄露防护
 
@@ -1787,7 +1840,7 @@ graph TD
 |--------|------|
 | `devtools` 是否禁用 | 生产构建不应启用开发者工具 |
 | CSP WebSocket 通配符 | 警告 `ws://127.0.0.1:*` 中的端口通配符 |
-| `withGlobalTauri` | 警告全局 Tauri API 暴露 |
+| `withGlobalTauri` | 检查已禁用（`false`），确保 `window.__TAURI__` 未暴露到全局 |
 | capabilities 权限 | 检查通配符 window 权限和 `allow-emit` |
 | `Cargo.lock` 存在性 | 确保可重现构建 |
 | `package-lock.json` 存在性 | 确保前端依赖锁定 |
