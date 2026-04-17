@@ -34,7 +34,7 @@ graph TB
     subgraph Frontend["前端层 (Frontend Layer)"]
         direction LR
         main_js["main.js<br/>应用入口"]
-        ui_js["ui.js<br/>界面交互"]
+        ui_js["src/ui/<br/>24 个 UI 模块"]
         api_js["api.js<br/>API 封装"]
         ws_js["websocket.js<br/>流量监控"]
         chart_js["modules/traffic-chart.js<br/>图表渲染"]
@@ -100,7 +100,7 @@ graph TB
 sequenceDiagram
     participant User as 用户
     participant View as View (DOM)
-    participant VM as ViewModel (ui.js)
+    participant VM as ViewModel (src/ui/)
     participant API as API Layer (api.js)
     participant IPC as Tauri IPC Bridge
     participant Rust as Rust Command Handler
@@ -132,7 +132,7 @@ sequenceDiagram
 %%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
 graph LR
     subgraph CommandPath["命令通路 (请求-响应)"]
-        A["用户操作"] --> B["ui.js<br/>事件处理"]
+        A["用户操作"] --> B["src/ui/<br/>事件处理"]
         B --> C["api.js<br/>Tauri invoke"]
         C --> D["Tauri IPC Bridge"]
         D --> E["Rust Command Handler"]
@@ -211,9 +211,9 @@ flowchart TD
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '10px', 'actorTextColor': '#ccc', 'signalColor': '#666', 'labelTextColor': '#999', 'labelBoxBkgColor': '#333', 'labelBoxBorderColor': '#555', 'lineColor': '#666', 'actorBkg': '#333', 'actorBorder': '#555', 'actorTextColor': '#ccc', 'signalTextColor': '#ccc', 'noteBkgColor': '#333', 'noteTextColor': '#ccc', 'noteBorderColor': '#555'}}}%%
 sequenceDiagram
-    participant FE as 前端 (ui.js)
+    participant FE as 前端 (src/ui/)
     participant TI as Tauri IPC
-    participant CM as core_manager
+    participant CM as config_manager
     participant DNS as DNS 验证
     participant HTTP as HTTP 下载
     participant B64 as Base64 检测
@@ -480,16 +480,56 @@ flowchart TD
 
 ### 前端模块职责
 
+Zephyr 前端采用**模块化架构**，将 UI 逻辑拆分为独立的 ES Module 文件。以下列出核心模块：
+
+#### 核心模块（src/ 根目录）
+
 | 模块 | 文件 | 行数 | 职责 |
 |------|------|------|------|
-| **main.js** | 入口 | ~152 行 | 应用初始化编排，协调各模块启动顺序 |
-| **ui.js** | UI 逻辑 | ~4620 行 | 所有界面交互逻辑、DOM 操作、事件处理 |
-| **api.js** | API 层 | ~299 行 | Mihomo REST API 封装 + Tauri invoke 调用 |
-| **i18n.js** | 国际化 | ~632 行 | 英文/中文翻译，运行时语言切换 |
-| **websocket.js** | 流量监控 | ~214 行 | HTTP Streaming 连接管理、数据解析 |
-| **rules.js** | 规则转换 | ~84 行 | Shadowrocket 规则转 Clash 规则格式转换 |
-| **modules/traffic-chart.js** | 图表渲染 | ~225 行 | Canvas 2D 贝塞尔曲线面积图 |
-| **modules/connections.js** | 连接监控 | ~1087 行 | 实时连接列表、排序、搜索、关闭连接、流量累积追踪 |
+| **main.js** | 入口 | ~225 行 | 应用初始化编排，协调各模块启动顺序，懒加载日志页面 |
+| **api.js** | API 层 | ~504 行 | Tauri IPC 桥接（`__TAURI_INTERNALS__`）+ Mihomo REST API 封装 |
+| **websocket.js** | 流量监控 | ~406 行 | HTTP Streaming 连接管理、数据解析、指数退避重连 |
+| **i18n.js** | 国际化 | ~1019 行 | 英文/中文翻译，运行时语言切换 |
+| **rules.js** | 规则转换 | ~98 行 | Shadowrocket 规则转 Clash 规则格式转换 |
+
+#### UI 模块（src/ui/）
+
+| 模块 | 文件 | 行数 | 职责 |
+|------|------|------|------|
+| **settings.js** | 设置管理 | ~1497 行 | 设置页面所有交互逻辑 |
+| **proxies.js** | 代理管理 | ~827 行 | 代理组、节点选择、延迟测试 |
+| **logs.js** | 日志查看 | ~692 行 | Mihomo 内核日志实时查看、搜索、自动滚动 |
+| **advanced.js** | 高级设置 | ~506 行 | 自定义参数、动态配置引擎 |
+| **state.js** | 状态管理 | ~352 行 | 基于 Proxy 的响应式状态管理，localStorage 持久化 |
+| **events.js** | 事件总线 | ~214 行 | EventBus 事件系统，通配符监听，内存泄漏防护 |
+| **navigation.js** | 导航控制 | — | 页面路由与 Tab 切换 |
+| **tun.js** | TUN 控制 | — | TUN 模式切换逻辑 |
+| **theme.js** | 主题管理 | — | 主题色、透明度、暗色模式 |
+| **modes.js** | 运行模式 | — | Global/Rule/Direct 模式切换 |
+| **dns.js** | DNS 管理 | — | DNS 重写规则管理 |
+| **tray.js** | 托盘交互 | — | 系统托盘事件处理 |
+| 其他 12 个模块 | — | — | dropdown, proxy-groups, notifications, collapsible, dns-shared, sysproxy, 3d-effect, icons, rules, node-wheel, window-controls, cache |
+
+#### 功能模块（src/modules/）
+
+| 模块 | 文件 | 行数 | 职责 |
+|------|------|------|------|
+| **connections.js** | 连接监控 | ~1134 行 | 实时连接列表、排序、搜索、关闭连接、delta 流量累积追踪 |
+| **traffic-chart.js** | 图表渲染 | ~411 行 | Canvas 2D 贝塞尔曲线面积图 |
+
+#### 工具模块（src/utils/）
+
+| 模块 | 文件 | 行数 | 职责 |
+|------|------|------|------|
+| **sanitize.js** | 安全防护 | ~231 行 | `escapeHtml()` + `sanitizeHtml()` 白名单 HTML 清理器 |
+| **logger.js** | 日志工具 | ~237 行 | 前端 console 日志分级输出 |
+| **format.js** | 格式化 | — | 文件大小、时间、流量数据格式化 |
+| **debounce.js** | 防抖 | — | 函数防抖 |
+| **throttle.js** | 节流 | — | 函数节流 |
+| **cleanup-registry.js** | 资源清理 | — | 统一资源清理注册表（定时器、WebSocket 等） |
+| **color.js** | 颜色工具 | — | 颜色转换与处理 |
+| **intl-cache.js** | 国际化缓存 | — | Intl 格式化缓存 |
+| **array.js** | 数组工具 | — | 数组操作辅助函数 |
 
 ### 缓存系统
 
@@ -600,7 +640,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 
 ## Tauri Commands 分类表
 
-以下列出 Zephyr 注册的所有 Tauri Commands（32 个），按功能分为 8 组。
+以下列出 Zephyr 注册的所有 Tauri Commands（38 个），按功能分为 8 组。
 
 ### 1. 核心管理 (Core Management)
 
@@ -618,6 +658,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 |------|---------|---------|------|
 | `list_configs` | -- | `Result<Vec<ConfigInfo>, String>` | 列出所有订阅配置 |
 | `download_sub` | `url, name, user_agent` | `Result<String, String>` | 下载订阅 |
+| `get_config_url` | `name` | `Result<String, String>` | 获取配置的订阅 URL |
 | `delete_config` | `name` | `Result<String, String>` | 删除配置 |
 | `read_config_file` | `name` | `Result<String, String>` | 读取配置文件内容 |
 | `write_config_file` | `name, content` | `Result<String, String>` | 写入配置文件 |
@@ -625,6 +666,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 | `read_config` | -- | `Result<Value, String>` | 读取运行配置（移除 secret） |
 | `update_config` | `patch` | `Result<ConfigUpdateResult, String>` | 更新配置并热重载（ConfigUpdateResult = { files_saved, hot_reload_success, message }） |
 | `fetch_text` | `url` | `Result<String, String>` | 通用文本下载 |
+| `read_core_log` | `offset?, limit?` | `Result<CoreLogResult, String>` | 读取 Mihomo 内核日志（增量，上限 2000 行） |
 
 ### 3. 系统代理 (System Proxy)
 
@@ -639,6 +681,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 | 命令 | 用户参数 | 返回类型 | 说明 |
 |------|---------|---------|------|
 | `set_tun_enabled` | `enabled` | `Result<(), String>` | 启用/禁用 TUN 模式 |
+| `release_tun_toggle` | -- | `Result<(), String>` | 释放 TUN 切换锁 |
 | `disable_tun_cmd` | -- | `Result<(), String>` | 强制禁用 TUN 模式 |
 
 ### 5. 系统托盘 (System Tray)
@@ -742,7 +785,7 @@ graph LR
 ### 事件监听示例
 
 ```javascript
-const { listen } = window.__TAURI__.event;
+import { listen } from './api.js';
 
 // 监听托盘代理切换
 listen("tray-proxy-changed", (event) => {
@@ -983,7 +1026,7 @@ graph TB
 | 职责 | 说明 |
 |------|------|
 | 应用入口 | `run()` 函数构建 Tauri 应用并启动事件循环 |
-| 命令注册 | 注册 32 个 `#[tauri::command]` 到 Tauri IPC |
+| 命令注册 | 注册 38 个 Tauri Commands 到 Tauri IPC |
 | 状态管理 | 初始化并注入 `MihomoState`、`TrayState`、`RateLimiter` |
 | 窗口事件 | 处理关闭到托盘、拖拽导入等窗口级事件 |
 | Panic Hook | 全局 panic 捕获，确保异常时清理 Mihomo 进程 |
@@ -1001,7 +1044,7 @@ flowchart TD
     C --> D["初始化 MihomoState<br/>CoreData (进程状态)<br/>+ AppPaths (路径集合)"]
     D --> E["初始化 TrayState<br/>TrayMenuState (托盘菜单状态)"]
     E --> F["初始化 RateLimiter<br/>命令限流器"]
-    F --> G["注册 32 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / 更新 / 设置"]
+    F --> G["注册 38 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / 更新 / 设置"]
     G --> H["设置窗口事件<br/>CloseRequested → 隐藏到托盘<br/>DragDrop → 导入 YAML 配置"]
     H --> I{"平台检测"}
     I -->|"Windows / macOS"| J["创建无边框窗口<br/>自定义标题栏 + 拖拽区域"]
@@ -1095,14 +1138,17 @@ flowchart TD
 
 ## 前端架构
 
-Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，由 8 个模块文件组成。
+Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，采用**模块化架构**，由 40 个 ES Module 文件组成（5 个核心模块 + 24 个 UI 模块 + 2 个功能模块 + 9 个工具模块）。
 
 ### api.js -- API 调用层
 
 `api.js` 是前端与后端通信的桥梁，封装了所有 Tauri invoke 调用和 Mihomo REST API 请求。
 
 ```javascript
-const { invoke } = window.__TAURI__.core;
+// api.js — Tauri IPC 桥接层（基于 __TAURI_INTERNALS__）
+const _t = window.__TAURI_INTERNALS;
+export const invoke = (cmd, args) => _t?.invoke(cmd, args);
+export const listen = (event, handler) => { /* ... */ };
 
 let API_BASE = "http://127.0.0.1:9090";
 let API_SECRET = "";
@@ -1123,30 +1169,33 @@ export async function getProxies() {
 
 ### 前端模块依赖图
 
-以下展示了前端 8 个 ES Module 文件之间的导入依赖关系。`connections.js` 采用**懒加载策略**——不在 `initApp()` 中直接初始化，而是通过 `window.initConnectionsPage` 挂载，由导航系统在用户首次切换到连接页面时按需调用，离开时通过 `destroyConnectionsPage()` 清理定时器和状态。
+以下展示了前端核心模块之间的导入依赖关系。`connections.js` 和 `logs.js` 采用**懒加载策略**——不在 `initApp()` 中直接初始化，而是通过动态 `import()` 按需加载，离开页面时通过 `destroy` 函数清理定时器和状态。
 
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
 graph TD
-    MAIN["main.js<br/>应用入口<br/>~152 行"] --> UI["ui.js<br/>界面交互<br/>~4620 行"]
-    MAIN --> API["api.js<br/>API 调用层<br/>~299 行"]
-    MAIN --> I18N["i18n.js<br/>国际化<br/>~632 行"]
-    MAIN --> WS["websocket.js<br/>流量监控<br/>~214 行"]
-    MAIN --> CHART["modules/traffic-chart.js<br/>图表渲染<br/>~225 行"]
-    MAIN --> CONN["modules/connections.js<br/>连接监控<br/>~1087 行"]
+    MAIN["main.js<br/>应用入口<br/>~225 行"] --> API["api.js<br/>IPC 桥接 + API<br/>~504 行"]
+    MAIN --> I18N["i18n.js<br/>国际化<br/>~1019 行"]
+    MAIN --> WS["websocket.js<br/>流量监控<br/>~406 行"]
+    MAIN --> UI["src/ui/<br/>24 个 UI 模块"]
+    MAIN --> CONN["modules/connections.js<br/>连接监控（懒加载）<br/>~1134 行"]
+    MAIN --> LOGS["ui/logs.js<br/>日志查看（懒加载）<br/>~692 行"]
 
     UI -->|"import"| API
-    UI -->|"import"| RULES["rules.js<br/>规则转换<br/>~84 行"]
+    UI -->|"import"| RULES["rules.js<br/>规则转换<br/>~98 行"]
+    UI -->|"import"| UTILS["src/utils/<br/>9 个工具模块"]
     CONN -->|"import"| API
+    LOGS -->|"import"| API
 
     style MAIN fill:#fff3e0,stroke:#e65100,color:#bf360c
-    style UI fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
     style API fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     style I18N fill:#f3e5f5,stroke:#6a1b9a,color:#4a148c
     style WS fill:#fce4ec,stroke:#c62828,color:#b71c1c
-    style CHART fill:#e0f7fa,stroke:#00695c,color:#004d40
+    style UI fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
     style CONN fill:#e0f2f1,stroke:#00695c,color:#004d40
+    style LOGS fill:#e0f2f1,stroke:#00695c,color:#004d40
     style RULES fill:#efebe9,stroke:#4e342e,color:#3e2723
+    style UTILS fill:#fff8e1,stroke:#f57f17,color:#e65100
 ```
 
 ---
