@@ -39,7 +39,7 @@ graph TB
         I2["src/modules/connections.js<br/>连接监控"]
         I3["src/modules/traffic-chart.js<br/>流量图表"]
         J["src/ui/<br/>24 个 UI 模块"]
-        K["src/utils/<br/>9 个工具模块"]
+        K["src/utils/<br/>13 个工具模块"]
         L["src/index.html<br/>HTML 入口"]
         M["src/styles.css<br/>样式源文件"]
     end
@@ -48,7 +48,8 @@ graph TB
         N["src-tauri/Cargo.toml<br/>Rust 依赖配置"]
         O["src-tauri/src/main.rs<br/>Rust 入口"]
         P["src-tauri/src/lib.rs<br/>库入口"]
-        Q["src-tauri/src/core_manager.rs<br/>内核管理"]
+        Q["src-tauri/src/core_manager.rs<br/>→ core/ 模块门面"]
+        Q2["src-tauri/src/core/<br/>9 个子模块"]
         R["src-tauri/src/config_manager.rs<br/>配置管理"]
         S["src-tauri/src/sys_proxy.rs<br/>系统代理"]
         T["src-tauri/src/tray.rs<br/>系统托盘"]
@@ -79,6 +80,7 @@ graph TB
     N --> O
     O --> P
     P --> Q
+    P --> Q2
     P --> R
     P --> S
     P --> T
@@ -100,14 +102,15 @@ graph TB
 | `src/i18n.js` | 国际化（i18n）支持 |
 | `src/rules.js` | Shadowrocket 规则转 Clash 规则格式转换 |
 | `src/ui/` | 24 个 UI 模块（settings, proxies, logs, advanced, state, events 等） |
-| `src/utils/` | 9 个工具模块（sanitize, logger, format, debounce, throttle 等） |
+| `src/utils/` | 13 个工具模块（sanitize, logger, format, debounce, throttle, focus-trap, page-visibility, roving-tabindex, sequential 等） |
 | `src/modules/` | 功能模块（connections 连接监控、traffic-chart 流量图表） |
 | `src/types/` | TypeScript 声明文件（tauri.d.ts, guards.d.ts） |
 | `src/index.html` | HTML 入口页面 |
 | `src/styles.css` | Tailwind CSS 样式源文件 |
 | `src-tauri/` | Tauri v2 后端（Rust） |
 | `src-tauri/src/lib.rs` | Rust 库入口，Tauri 命令注册 |
-| `src-tauri/src/core_manager.rs` | Mihomo 内核管理、代理控制 |
+| `src-tauri/src/core_manager.rs` | core/ 模块门面（re-export，67 行） |
+| `src-tauri/src/core/` | 9 个子模块（core_process, crypto, subscription, tun_manager, config_manager, config_sanitizer, secure_io, core_log, mod） |
 | `src-tauri/src/config_manager.rs` | 配置文件读写与管理 |
 | `src-tauri/src/sys_proxy.rs` | 系统代理、TUN、防火墙等系统交互 |
 | `src-tauri/src/tray.rs` | 系统托盘菜单与交互 |
