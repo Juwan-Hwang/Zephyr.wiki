@@ -371,10 +371,10 @@ Source: `.github/workflows/security.yml:87-99`
 
 ### 前端代码规范 (ESLint)
 
-项目使用 ESLint 进行前端代码质量检查，配置文件为 `eslint.config.js`。配置非常简洁，仅包含 2 条规则，并定义了 25 个浏览器全局变量：
+项目使用 ESLint 进行前端代码质量检查，配置文件为 `eslint.config.js`。配置非常简洁，仅包含 2 条规则，并定义了 60+ 个浏览器/运行时全局变量：
 
 ```javascript
-// eslint.config.js — 实际配置
+// eslint.config.js — 实际配置（节选）
 export default [
   {
     ignores: ["node_modules/**", "src-tauri/**", "dist/**", "src/js-yaml.min.js"]
@@ -387,14 +387,10 @@ export default [
       globals: {
         window: "readonly", document: "readonly", console: "readonly",
         fetch: "readonly", setTimeout: "readonly", clearTimeout: "readonly",
-        setInterval: "readonly", clearInterval: "readonly",
-        localStorage: "readonly", WebSocket: "readonly", URL: "readonly",
-        Blob: "readonly", btoa: "readonly", atob: "readonly",
-        jsyaml: "readonly", AbortController: "readonly", TextDecoder: "readonly",
-        navigator: "readonly", requestAnimationFrame: "readonly",
-        cancelAnimationFrame: "readonly", NodeList: "readonly",
-        HTMLElement: "readonly", Element: "readonly",
-        ResizeObserver: "readonly", IntersectionObserver: "readonly", CSS: "readonly"
+        // ... 60+ 个全局变量声明
+        queueMicrotask: "readonly", Intl: "readonly", Proxy: "readonly",
+        Reflect: "readonly", Symbol: "readonly", WeakMap: "readonly",
+        // ...
       }
     },
     rules: {
@@ -412,7 +408,7 @@ export default [
 | `no-unused-vars` | `"off"` | 关闭未使用变量检查 |
 | `no-undef` | `"error"` | 禁止使用未定义的变量（配合 globals 声明） |
 
-此外，配置还通过 `ignores` 忽略了 `node_modules`、`src-tauri`、`dist` 和 `src/js-yaml.min.js`，通过 `languageOptions.globals` 声明了 25 个浏览器/运行时全局变量为 `readonly`，确保 `no-undef` 规则不会误报。
+此外，配置还通过 `ignores` 忽略了 `node_modules`、`src-tauri`、`dist` 和 `src/js-yaml.min.js`，通过 `languageOptions.globals` 声明了 60+ 个浏览器/运行时全局变量为 `readonly`，确保 `no-undef` 规则不会误报。项目还配置了 `jsconfig.json` 启用 TypeScript 严格检查（`checkJs: true, strict: true`），提供类型安全辅助。
 
 ### 前端安全审计 (npm audit)
 
