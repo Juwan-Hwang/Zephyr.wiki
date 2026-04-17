@@ -513,4 +513,14 @@ sudo pacman -S webkit2gtk-4.1 gtk3 libappindicator-gtk3 librsvg
 
 ---
 
+### Q28: 日志页面显示的日志来自哪里？
+
+**A:** 日志页面读取的是 Mihomo 内核的运行日志文件。非 TUN 模式下日志存储在系统临时目录（如 `/tmp/zephyr-mihomo-*.log`），TUN 模式下存储在 `~/Library/Logs/mihomo-tun.log`（macOS）。日志路径由后端自动管理，不支持自定义。日志内容取决于 Mihomo 内核的输出，Zephyr 不对日志内容进行过滤或修改。
+
+### Q29: 日志页面会影响性能吗？
+
+**A:** 日志页面采用懒加载策略——仅在用户导航到日志页时通过动态 `import()` 加载模块，离开时通过 `destroyLogsPage()` 清理轮询定时器。轮询间隔为 1 秒，且仅在页面可见时触发。内存中使用 2000 行环形缓冲区，超限自动截断旧日志，不会无限增长。
+
+---
+
 > 如果以上内容未能解决你的问题，请在 GitHub Issues 中提交，并提供详细的环境信息和复现步骤。
