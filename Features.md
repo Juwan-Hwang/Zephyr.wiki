@@ -17,6 +17,7 @@
 - [跨平台支持](#跨平台支持)
 - [高级功能](#高级功能)
 - [连接监控](#连接监控)
+- [日志查看](#日志查看)
 - [界面与体验](#界面与体验)
 
 ---
@@ -1109,6 +1110,52 @@ acc.prevTs = now;
 ### XSS 防护
 
 连接监控页面中所有来自 Mihomo API 的动态数据均通过 `escapeHtml()` 函数转义后插入 DOM，包括连接行、详情面板、搜索过滤等场景。`escapeHtml()` 采用 `textContent → innerHTML` 模式，并内置 LRU 缓存（上限 500 条）优化高频轮询场景下的性能。
+
+---
+
+## 日志查看
+
+Zephyr 内置了 Mihomo 内核日志实时查看页面，支持日志流式读取、搜索过滤和自动滚动。
+
+### 数据流架构
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'sequence': {'messageAlign': 'center'}}}%%
+sequenceDiagram
+    participant Timer as 轮询定时器<br/>(1s 间隔)
+    participant API as api.js<br/>readCoreLog()
+    participant Rust as Rust 后端<br/>read_core_log
+    participant File as 日志文件<br/>(mihomo-*.log)
+    participant UI as logs.js<br/>渲染引擎
+
+    Timer->>API: 页面可见时触发
+    API->>Rust: invoke("read_core_log", offset, limit)
+    Rust->>File: seek(offset) + read(500行)
+    File-->>Rust: 日志文本行
+    Rust-->>API: { lines, rotated, offset }
+    API-->>UI: Phase 1: rotated? → 重置缓冲区
+    UI-->>UI: Phase 2: 追加新行到环形缓冲区<br/>(上限 2000 行)
+    UI-->>UI: Phase 3: 渲染到 DOM<br/>(仅增量更新)
+```
+
+### 功能特性
+
+| 功能 | 说明 |
+|------|------|
+| **实时轮询** | 1 秒间隔轮询，仅页面可见时触发，离开自动暂停 |
+| **增量读取** | 通过 `offset` 参数实现增量读取，避免重复传输已读日志 |
+| **日志轮转检测** | 当 `offset > file_size` 时自动检测日志轮转，重置缓冲区 |
+| **搜索过滤** | 支持实时搜索高亮，匹配文本用 `<mark>` 标签标记 |
+| **自动滚动** | 默认自动滚动到底部，用户手动上滚时暂停自动滚动 |
+| **环形缓冲区** | 内存中最多保留 2000 行，超限自动截断旧日志 |
+| **懒加载** | 通过动态 `import()` 按需加载，离开页面时 `destroyLogsPage()` 清理资源 |
+| **行数限制** | 后端硬性上限 2000 行/次请求，防止内存溢出 |
+
+### 安全设计
+
+- **无路径遍历风险**：日志路径由后端 `MihomoState.last_log_path` 自动生成（系统临时目录 + 固定前缀），不接受任何用户路径输入
+- **XSS 防护**：日志文本通过独立的轻量级 `escapeHtml` 函数转义（字符串映射表，零 DOM 分配），搜索高亮的 `<mark>` 标签基于已转义文本插入
+- **信息隔离**：日志仅在本地 Tauri 窗口中显示，不写入外部存储、不发送到远程服务器
 
 ---
 
