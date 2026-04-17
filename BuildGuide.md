@@ -32,13 +32,14 @@ graph TB
 
     subgraph src["src/ - 前端模块"]
         E["src/main.js<br/>应用入口"]
-        F["src/ui.js<br/>UI 界面逻辑"]
-        G["src/api.js<br/>API 调用模块"]
-        H["src/websocket.js<br/>HTTP Streaming 数据推送"]
-        I["src/modules/traffic-chart.js<br/>流量图表"]
+        F["src/api.js<br/>IPC 桥接 + API"]
+        G["src/websocket.js<br/>HTTP Streaming"]
+        H["src/i18n.js<br/>国际化"]
+        I["src/rules.js<br/>规则转换"]
         I2["src/modules/connections.js<br/>连接监控"]
-        J["src/i18n.js<br/>国际化"]
-        K["src/rules.js<br/>规则管理"]
+        I3["src/modules/traffic-chart.js<br/>流量图表"]
+        J["src/ui/<br/>24 个 UI 模块"]
+        K["src/utils/<br/>9 个工具模块"]
         L["src/index.html<br/>HTML 入口"]
         M["src/styles.css<br/>样式源文件"]
     end
@@ -70,6 +71,7 @@ graph TB
     E --> H
     E --> I
     E --> I2
+    E --> I3
     E --> J
     E --> K
     E --> L
@@ -92,14 +94,15 @@ graph TB
 | 目录/文件 | 说明 |
 |-----------|------|
 | `src/` | Vanilla JavaScript 前端源代码 |
-| `src/main.js` | 应用入口，初始化 Tauri 事件监听 |
-| `src/ui.js` | UI 界面逻辑，DOM 操作与交互 |
-| `src/api.js` | Tauri IPC API 调用模块 |
+| `src/main.js` | 应用入口，初始化编排，懒加载日志页面 |
+| `src/api.js` | Tauri IPC 桥接层（`__TAURI_INTERNALS__`）+ Mihomo REST API 封装 |
 | `src/websocket.js` | HTTP Streaming 数据推送（fetch + ReadableStream） |
-| `src/modules/traffic-chart.js` | 流量图表绘制 |
-| `src/modules/connections.js` | 连接监控（实时连接列表、排序、搜索、关闭连接） |
 | `src/i18n.js` | 国际化（i18n）支持 |
-| `src/rules.js` | 规则管理与匹配 |
+| `src/rules.js` | Shadowrocket 规则转 Clash 规则格式转换 |
+| `src/ui/` | 24 个 UI 模块（settings, proxies, logs, advanced, state, events 等） |
+| `src/utils/` | 9 个工具模块（sanitize, logger, format, debounce, throttle 等） |
+| `src/modules/` | 功能模块（connections 连接监控、traffic-chart 流量图表） |
+| `src/types/` | TypeScript 声明文件（tauri.d.ts, guards.d.ts） |
 | `src/index.html` | HTML 入口页面 |
 | `src/styles.css` | Tailwind CSS 样式源文件 |
 | `src-tauri/` | Tauri v2 后端（Rust） |
