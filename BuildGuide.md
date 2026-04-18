@@ -38,8 +38,8 @@ graph TB
         I["src/rules.js<br/>规则转换"]
         I2["src/modules/connections.js<br/>连接监控"]
         I3["src/modules/traffic-chart.js<br/>流量图表"]
-        J["src/ui/<br/>24 个 UI 模块"]
-        K["src/utils/<br/>13 个工具模块"]
+        J["src/ui/<br/>28 个 UI 模块"]
+        K["src/utils/<br/>14 个工具模块"]
         L["src/index.html<br/>HTML 入口"]
         M["src/styles.css<br/>样式源文件"]
     end
@@ -50,19 +50,22 @@ graph TB
         P["src-tauri/src/lib.rs<br/>库入口"]
         Q["src-tauri/src/core_manager.rs<br/>→ core/ 模块门面"]
         Q2["src-tauri/src/core/<br/>9 个子模块"]
-        R["src-tauri/src/config_manager.rs<br/>配置管理"]
-        S["src-tauri/src/sys_proxy.rs<br/>系统代理"]
-        T["src-tauri/src/tray.rs<br/>系统托盘"]
-        T2["src-tauri/src/updater.rs<br/>自动更新"]
-        T3["src-tauri/src/uwp_loopback.rs<br/>UWP 回环"]
-        U["src-tauri/tauri.conf.json<br/>Tauri 配置"]
-        V["src-tauri/capabilities/<br/>权限配置"]
+        R["src-tauri/src/deep_link.rs<br/>Deep Link"]
+        S["src-tauri/src/global_shortcut.rs<br/>全局快捷键"]
+        T["src-tauri/src/os_notification.rs<br/>系统通知"]
+        U["src-tauri/src/config_manager.rs<br/>配置管理"]
+        V["src-tauri/src/sys_proxy.rs<br/>系统代理"]
+        W["src-tauri/src/tray.rs<br/>系统托盘"]
+        X["src-tauri/src/updater.rs<br/>自动更新"]
+        Y["src-tauri/src/uwp_loopback.rs<br/>UWP 回环"]
+        Z["src-tauri/tauri.conf.json<br/>Tauri 配置"]
+        AA["src-tauri/capabilities/<br/>权限配置"]
     end
 
     subgraph github[".github/ - CI/CD"]
-        W[".github/workflows/<br/>工作流文件"]
-        X[".github/dependabot.yml<br/>Dependabot 配置"]
-        Y[".github/ISSUE_TEMPLATE/<br/>Issue 模板"]
+        BB[".github/workflows/<br/>工作流文件"]
+        CC[".github/dependabot.yml<br/>Dependabot 配置"]
+        DD[".github/ISSUE_TEMPLATE/<br/>Issue 模板"]
     end
 
     A --> E
@@ -101,8 +104,8 @@ graph TB
 | `src/websocket.js` | HTTP Streaming 数据推送（fetch + ReadableStream） |
 | `src/i18n.js` | 国际化（i18n）支持 |
 | `src/rules.js` | Shadowrocket 规则转 Clash 规则格式转换 |
-| `src/ui/` | 24 个 UI 模块（settings, proxies, logs, advanced, state, events 等） |
-| `src/utils/` | 13 个工具模块（sanitize, logger, format, debounce, throttle, focus-trap, page-visibility, roving-tabindex, sequential 等） |
+| `src/ui/` | 28 个 UI 模块（settings, proxies, logs, advanced, global-shortcut, deep-link, client-updater, os-notification 等） |
+| `src/utils/` | 14 个工具模块（sanitize, logger, format, debounce, throttle, focus-trap, page-visibility, roving-tabindex, sequential, markdown 等） |
 | `src/modules/` | 功能模块（connections 连接监控、traffic-chart 流量图表） |
 | `src/types/` | TypeScript 声明文件（tauri.d.ts, guards.d.ts） |
 | `src/index.html` | HTML 入口页面 |
