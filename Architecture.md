@@ -503,6 +503,10 @@ Zephyr 前端采用**模块化架构**，将 UI 逻辑拆分为独立的 ES Modu
 | **state.js** | 状态管理 | ~352 行 | 基于 Proxy 的响应式状态管理，localStorage 持久化 |
 | **events.js** | 事件总线 | ~214 行 | EventBus 事件系统，通配符监听，内存泄漏防护 |
 | **navigation.js** | 导航控制 | — | 页面路由与 Tab 切换 |
+| **global-shortcut.js** | 全局快捷键 | ~580 行 | 快捷键管理、平台感知显示、快捷键录制 |
+| **deep-link.js** | Deep Link | ~60 行 | `clash://` URL 协议事件处理 |
+| **client-updater.js** | 客户端更新 | ~82 行 | 自动更新检查、下载、Markdown Release Notes |
+| **os-notification.js** | 系统通知 | ~25 行 | 原生 OS 通知封装 |
 | **tun.js** | TUN 控制 | — | TUN 模式切换逻辑 |
 | **theme.js** | 主题管理 | — | 主题色、透明度、暗色模式 |
 | **modes.js** | 运行模式 | — | Global/Rule/Direct 模式切换 |
@@ -531,6 +535,7 @@ Zephyr 前端采用**模块化架构**，将 UI 逻辑拆分为独立的 ES Modu
 | **page-visibility.js** | 页面可见性 | ~135 行 | 不可见时暂停轮询/动画，可见时恢复 |
 | **roving-tabindex.js** | 键盘导航 | ~221 行 | 代理列表 Arrow keys + Enter 激活 |
 | **sequential.js** | 顺序执行 | ~78 行 | 同一 key 的请求串行执行，防止竞态 |
+| **markdown.js** | Markdown 渲染 | ~113 行 | 轻量 Markdown→HTML 转换，XSS 安全 |
 | **color.js** | 颜色工具 | — | 颜色转换与处理 |
 | **intl-cache.js** | 国际化缓存 | — | Intl 格式化缓存 |
 | **array.js** | 数组工具 | — | 数组操作辅助函数 |
@@ -647,7 +652,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 
 ## Tauri Commands 分类表
 
-以下列出 Zephyr 注册的所有 Tauri Commands（38 个），按功能分为 8 组。
+以下列出 Zephyr 注册的所有 Tauri Commands（44 个），按功能分为 10 组。
 
 ### 1. 核心管理 (Core Management)
 
@@ -722,13 +727,38 @@ fn obfuscate_string(plaintext: &str) -> String {
 | `exempt_uwp_apps` | -- | `Result<(), String>` | UWP 环回免除（仅 Windows） |
 | `is_machine_key_persisted` | -- | `bool` | 检查机器密钥是否已持久化 |
 
-### 8. 命令限流矩阵
+### 8. Deep Link
+
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `handle_deep_link` | `url` | `Result<(), String>` | 处理 `clash://` URL 协议导入订阅 |
+
+### 9. 全局快捷键
+
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `rate_limited_register_shortcut` | `action, accelerator` | `Result<(), String>` | 注册全局快捷键（500ms 冷却） |
+| `rate_limited_unregister_shortcut` | `action` | `Result<(), String>` | 注销全局快捷键（500ms 冷却） |
+
+### 10. 系统通知与客户端更新
+
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `rate_limited_send_notification` | `title, body` | `Result<(), String>` | 发送原生 OS 通知（1s 冷却） |
+| `get_latest_client_version` | -- | `Result<VersionInfo, String>` | 查询 Zephyr 最新版本 |
+| `update_client` | `version, asset_url, sha256` | `Result<(), String>` | 下载并打开安装包 |
+| `get_app_version` | -- | `String` | 返回当前版本号 |
+
+### 11. 命令限流矩阵
 
 | 命令 | 冷却时间 | 防护目标 |
 |------|---------|---------|
 | `start_core` | 3 秒 | 防止内核频繁启停导致端口冲突 |
 | `download_sub` | 5 秒 | 防止订阅下载过于频繁 |
 | `exempt_uwp_apps` | 5 分钟 | UWP 操作涉及系统级修改，需较长冷却 |
+| `rate_limited_register_shortcut` | 500ms | 防止快捷键注册过于频繁 |
+| `rate_limited_unregister_shortcut` | 500ms | 防止快捷键注销过于频繁 |
+| `rate_limited_send_notification` | 1 秒 | 防止 OS 通知轰炸 |
 
 ---
 
@@ -993,8 +1023,11 @@ Rust 后端由 7 个模块组成，各司其职，共同构成 Zephyr 的核心�
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
 graph TB
     LIB["lib.rs<br/>应用入口<br/>命令注册<br/>状态管理"] --> CM["core_manager.rs<br/>→ core/ 模块<br/>（9 个子模块）"]
+    DL["deep_link.rs<br/>Deep Link<br/>URL 协议"]
+    GS["global_shortcut.rs<br/>全局快捷键"]
+    ON["os_notification.rs<br/>系统通知"]
+    UP["updater.rs<br/>内核更新 + 客户端更新<br/>GeoIP 更新<br/>版本检查"]
     LIB --> TR["tray.rs<br/>系统托盘<br/>菜单构建<br/>事件分发"]
-    LIB --> UP["updater.rs<br/>内核更新<br/>GeoIP 更新<br/>版本检查"]
 
     CM --> CFG["config_manager.rs<br/>配置读写<br/>YAML 合并<br/>热重载"]
     CM --> SP["sys_proxy.rs<br/>系统代理<br/>跨平台适配"]
@@ -1033,7 +1066,7 @@ graph TB
 | 职责 | 说明 |
 |------|------|
 | 应用入口 | `run()` 函数构建 Tauri 应用并启动事件循环 |
-| 命令注册 | 注册 38 个 Tauri Commands 到 Tauri IPC |
+| 命令注册 | 注册 44 个 Tauri Commands 到 Tauri IPC |
 | 状态管理 | 初始化并注入 `MihomoState`、`TrayState`、`RateLimiter` |
 | 窗口事件 | 处理关闭到托盘、拖拽导入等窗口级事件 |
 | Panic Hook | 全局 panic 捕获，确保异常时清理 Mihomo 进程 |
@@ -1051,7 +1084,7 @@ flowchart TD
     C --> D["初始化 MihomoState<br/>CoreData (进程状态)<br/>+ AppPaths (路径集合)"]
     D --> E["初始化 TrayState<br/>TrayMenuState (托盘菜单状态)"]
     E --> F["初始化 RateLimiter<br/>命令限流器"]
-    F --> G["注册 38 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / 更新 / 设置"]
+    F --> G["注册 44 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / Deep Link<br/>全局快捷键 / 系统通知<br/>客户端更新 / 设置"]
     G --> H["设置窗口事件<br/>CloseRequested → 隐藏到托盘<br/>DragDrop → 导入 YAML 配置"]
     H --> I{"平台检测"}
     I -->|"Windows / macOS"| J["创建无边框窗口<br/>自定义标题栏 + 拖拽区域"]
@@ -1163,7 +1196,7 @@ flowchart TD
 
 ## 前端架构
 
-Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，采用**模块化架构**，由 50 个 ES Module 文件组成（5 个核心模块 + 24 个 UI 模块 + 2 个功能模块 + 13 个工具模块 + 6 个类型/测试文件）。
+Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，采用**模块化架构**，由 55 个 ES Module 文件组成（5 个核心模块 + 28 个 UI 模块 + 2 个功能模块 + 14 个工具模块 + 6 个类型/测试文件）。
 
 ### api.js -- API 调用层
 
@@ -1202,13 +1235,13 @@ graph TD
     MAIN["main.js<br/>应用入口<br/>~225 行"] --> API["api.js<br/>IPC 桥接 + API<br/>~504 行"]
     MAIN --> I18N["i18n.js<br/>国际化<br/>~1019 行"]
     MAIN --> WS["websocket.js<br/>流量监控<br/>~406 行"]
-    MAIN --> UI["src/ui/<br/>24 个 UI 模块"]
+    MAIN --> UI["src/ui/<br/>28 个 UI 模块"]
     MAIN --> CONN["modules/connections.js<br/>连接监控（懒加载）<br/>~1134 行"]
     MAIN --> LOGS["ui/logs.js<br/>日志查看（懒加载）<br/>~692 行"]
 
     UI -->|"import"| API
     UI -->|"import"| RULES["rules.js<br/>规则转换<br/>~98 行"]
-    UI -->|"import"| UTILS["src/utils/<br/>13 个工具模块"]
+    UI -->|"import"| UTILS["src/utils/<br/>14 个工具模块"]
     CONN -->|"import"| API
     LOGS -->|"import"| API
 
