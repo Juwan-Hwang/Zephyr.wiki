@@ -109,7 +109,7 @@ CSP 策略在 `tauri.conf.json` 中声明，Tauri v2 会在应用启动时将其
 {
   "app": {
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws://127.0.0.1:* http://127.0.0.1:* ipc://localhost http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws://127.0.0.1:* http://127.0.0.1:* ipc://localhost http://ipc.localhost; frame-ancestors 'none'; form-action 'none'; base-uri 'self'"
     }
   }
 }
@@ -124,6 +124,9 @@ CSP 策略在 `tauri.conf.json` 中声明，Tauri v2 会在应用启动时将其
 | `style-src` | `'self' 'unsafe-inline'` | 样式允许本地文件和内联样式。`unsafe-inline` 是 Tailwind CSS 运行所必需的妥协 |
 | `script-src` | `'self'` | **JavaScript 仅允许从应用包内加载**。完全禁止内联脚本（`eval`、`onclick` 等）、外部 CDN 和动态代码执行。注意：CSP `script-src 'self'` 可阻止内联脚本执行，但 `innerHTML` 仍被用于 DOM 操作（共 35 处，位于 `ui.js`）。由于 `innerHTML` 赋值不涉及用户可控数据直接插入，且已通过 Semgrep 自定义规则（`js-innerhtml-assignment`）进行静态监控，因此不构成 XSS 风险 |
 | `connect-src` | `'self' ws://127.0.0.1:* http://127.0.0.1:* ipc://localhost http://ipc.localhost` | 网络连接严格限制：仅允许与本地 Mihomo 内核通信（WebSocket/HTTP）和 Tauri IPC 通道。**禁止连接任何外部服务器** |
+| `frame-ancestors` | `'none'` | **禁止 iframe 嵌入**。防止 Zephyr 被嵌入第三方网页中遭受点击劫持（Clickjacking）攻击 |
+| `form-action` | `'none'` | **禁止表单提交**。防止攻击者通过表单将用户数据发送到外部服务器 |
+| `base-uri` | `'self'` | **限制 `<base>` 标签**。防止攻击者通过 `<base href="...">` 劫持页面中所有相对 URL |
 
 ### 安全分析
 
@@ -160,6 +163,7 @@ Tauri v2 采用 Capability-based 权限模型。Zephyr 遵循最小权限原则�
     "core:window:allow-hide",
     "core:window:allow-show",
     "core:window:allow-set-focus",
+    "core:window:allow-is-visible",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:image:default",
@@ -167,7 +171,10 @@ Tauri v2 采用 Capability-based 权限模型。Zephyr 遵循最小权限原则�
     "core:tray:default",
     "core:resources:default",
     "core:app:default",
-    "dialog:allow-message"
+    "dialog:allow-message",
+    "notification:allow-notify",
+    "global-shortcut:allow-register",
+    "global-shortcut:allow-unregister"
   ]
 }
 ```
@@ -176,13 +183,14 @@ Tauri v2 采用 Capability-based 权限模型。Zephyr 遵循最小权限原则�
 
 | 类别 | 已授予权限 | 用途 |
 |------|-----------|------|
-| **窗口管理** | close, start-dragging, minimize, maximize, hide, show, set-focus | 无边框窗口的基本交互 |
+| **窗口管理** | close, start-dragging, minimize, maximize, hide, show, set-focus, is-visible | 无边框窗口的基本交互 + 可见性查询 |
 | **系统托盘** | tray:default | 托盘图标与菜单管理 |
 | **事件系统** | listen, unlisten | 前端监听后端事件（单向接收） |
 | **开机自启** | enable, disable, is-enabled | 用户主动控制的自启管理 |
 | **对话框** | message | 显示提示对话框（仅消息类型） |
-| **资源访问** | image, menu, resources, app | 读取应用内置资源 |
-| **外部打开** | opener:default | 通过系统默认程序打开链接 |
+| **系统通知** | notify | 发送原生 OS 通知（速率限制 1s） |
+| **全局快捷键** | register, unregister | 注册/注销全局快捷键（速率限制 500ms） |
+| **资源访问** | image, menu, resources, app, opener | 读取应用内置资源 + 打开外部链接 |
 
 ### 关键未授予权限
 
@@ -1649,7 +1657,74 @@ app.run(|_handle, event| {
 
 ---
 
-## 第十一层：CI/CD 安全流水线
+## 第十一层：Deep Link 安全
+
+Zephyr 注册了 `clash://` 自定义 URL 协议，允许从浏览器或其他应用快速导入订阅。由于 Deep Link 接收外部不可信输入，实现了完整的安全防护链：
+
+### 输入验证
+
+```rust
+// deep_link.rs — 安全防护链
+const DANGEROUS_CHARS: &[char] = &['.', '/', '\\', '\0', '\n', '\r'];
+
+// 1. URL scheme 验证（url::Url::parse 而非 starts_with）
+let parsed = url::Url::parse(&raw_url)?;
+
+// 2. 协议限制 — 仅接受 clash://
+if parsed.scheme() != "clash" { return Err("invalid scheme"); }
+
+// 3. URL 协议限制 — 订阅 URL 仅允许 http/https
+let sub_url = url::Url::parse(&url)?;
+if !matches!(sub_url.scheme(), "http" | "https") { return Err(...); }
+
+// 4. 路径遍历防护 — name 参数拒绝危险字符
+if name.chars().any(|c| DANGEROUS_CHARS.contains(&c)) { return Err(...); }
+
+// 5. 输入截断 — URL 2048 字符、name 128 字符
+```
+
+### 安全设计要点
+
+| 防护层 | 实现 | 防御目标 |
+|--------|------|---------|
+| URL 解析 | `url::Url::parse()` | 防止 scheme 注入 |
+| 协议白名单 | 仅 `clash://` + `http(s)://` | 防止 `javascript:`/`file:` 等 |
+| 路径遍历 | `DANGEROUS_CHARS` 含 `.` `/` `\` `\0` | 防止目录穿越 |
+| 输入截断 | URL 2048 / name 128 | 防止缓冲区溢出 |
+| 单元测试 | 7 个测试用例 | 覆盖正常/异常/遍历/截断 |
+
+---
+
+## 第十二层：速率限制
+
+所有接受用户输入的 Tauri Commands 均通过 `rate_limit!` 宏进行速率限制，防止滥用和资源耗尽：
+
+```rust
+// 速率限制宏 — 基于时间的冷却机制
+macro_rules! rate_limit {
+    ($state:expr, $key:expr, $cooldown_ms:expr) => {
+        let now = std::time::Instant::now();
+        if let Some(last) = $state.rate_limits.get($key) {
+            if now.duration_since(*last) < std::time::Duration::from_millis($cooldown_ms) {
+                return Err("rate limited".into());
+            }
+        }
+        $state.rate_limits.insert($key.to_string(), now);
+    };
+}
+```
+
+| 命令 | 冷却时间 | 说明 |
+|------|---------|------|
+| `rate_limited_send_notification` | 1000ms | OS 通知，防止通知轰炸 |
+| `rate_limited_register_shortcut` | 500ms | 全局快捷键注册 |
+| `rate_limited_unregister_shortcut` | 500ms | 全局快捷键注销 |
+| `rate_limited_open_url` | 500ms | 打开外部链接 |
+| `rate_limited_show_message` | 500ms | 显示对话框 |
+
+---
+
+## 第十三层：CI/CD 安全流水线
 
 ### 设计意图
 
