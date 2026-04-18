@@ -19,6 +19,10 @@
 - [连接监控](#连接监控)
 - [日志查看](#日志查看)
 - [无障碍访问](#无障碍访问)
+- [Deep Link](#deep-link)
+- [全局快捷键](#全局快捷键)
+- [系统通知](#系统通知)
+- [客户端自动更新](#客户端自动更新)
 - [界面与体验](#界面与体验)
 
 ---
@@ -1189,6 +1193,100 @@ Zephyr 实现了完整的键盘导航和屏幕阅读器支持，确保所有核�
 - **NFKC 规范化**：`escapeHtml()` 和 `sanitizeHtml()` 入口处执行 `str.normalize('NFKC')`，防止 Unicode 同形字符绕过 XSS 防护
 - **原型污染防护**：`deepMerge()` 使用 `hasOwnProperty` + `Object.defineProperty` 多层防护，修复了 CodeQL 安全告警
 - **循环替换防重组**：`sanitizeHtml()` 的 SSR fallback 循环执行标签剥离直到稳定，防止 `<<script>>` → `<script>` 重组攻击
+
+---
+
+## Deep Link
+
+Zephyr 注册了 `clash://` 自定义 URL 协议，支持从浏览器或其他应用一键导入订阅配置。
+
+### 使用方式
+
+```
+clash://install-config?url=https://example.com/subscribe&name=myconfig
+```
+
+| 参数 | 说明 | 限制 |
+|------|------|------|
+| `url` | 订阅 URL | 仅 `http://` / `https://`，最大 2048 字符 |
+| `name` | 配置名称 | 拒绝 `.` `/` `\` `\0` 等危险字符，最大 128 字符 |
+
+### 安全设计
+
+- **URL 解析**：使用 `url::Url::parse()` 而非字符串匹配，防止 scheme 注入
+- **协议白名单**：仅接受 `clash://` scheme，订阅 URL 仅允许 `http(s)://`
+- **路径遍历防护**：name 参数拒绝 `.` `/` `\` `\0` `\n` `\r` 等危险字符
+- **输入截断**：URL 2048 字符、name 128 字符硬性上限
+- **单元测试**：7 个测试覆盖正常/异常路径、路径遍历、截断
+
+---
+
+## 全局快捷键
+
+Zephyr 支持自定义全局快捷键，即使应用在后台也能响应。
+
+### 功能特性
+
+| 功能 | 说明 |
+|------|------|
+| **自定义快捷键** | 用户可为不同操作绑定全局快捷键 |
+| **平台感知显示** | 根据操作系统显示对应的修饰键（macOS: ⌘ / Windows: Ctrl） |
+| **快捷键录制** | 支持录制模式——用户按下组合键自动识别并填入 |
+| **数量限制** | 最多 20 个快捷键 |
+| **输入验证** | action 最大 64 字符、accelerator 最大 128 字符 |
+| **速率限制** | 注册/注销操作 500ms 冷却，防止滥用 |
+
+---
+
+## 系统通知
+
+Zephyr 使用操作系统原生通知替代应用内弹窗，提供更自然的用户体验。
+
+### 功能特性
+
+| 功能 | 说明 |
+|------|------|
+| **原生通知** | 使用 `tauri-plugin-notification` 发送 OS 级通知 |
+| **通知队列** | 最多 5 个同时通知，优先级排序（error > warning > info > success） |
+| **输入截断** | title 128 字符、body 1024 字符 |
+| **速率限制** | 1 秒冷却，防止通知轰炸 |
+| **单例模式** | 使用 `id(1)` 确保同一时间只有一个通知 |
+
+---
+
+## 客户端自动更新
+
+Zephyr 支持客户端自动更新检查，启动时静默检查并在有新版本时通知用户。
+
+### 更新流程
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'sequence': {'messageAlign': 'center'}}}%%
+sequenceDiagram
+    participant App as Zephyr 启动
+    participant API as GitHub API
+    participant User as 用户
+
+    App->>API: GET /repos/.../releases/latest
+    API-->>App: { tag_name, assets, body }
+    App->>App: 比较版本号
+    alt 有新版本
+        App->>User: 显示更新通知（含 Markdown Release Notes）
+        User->>App: 点击"更新"
+        App->>API: 下载安装包（SHA256 校验）
+        API-->>App: 安装包文件
+        App->>User: 打开安装包（系统默认程序）
+    else 已是最新
+        App-->>App: 静默跳过
+    end
+```
+
+### 安全设计
+
+- **复用安全基础设施**：复用 `build_github_client()`（User-Agent + DNS pinning）和 `download_release_asset()`（大小限制 + SHA256 校验 + Zip Slip 防护）
+- **临时目录下载**：安装包下载到 `zephyr_update_{uuid}` 临时目录
+- **并发防护**：前端 `_updateCheckInProgress` 标志防止重复检查
+- **Markdown 安全**：Release Notes 通过内置 Markdown 渲染器转换，所有内容经过 `escapeHtml` 转义
 
 ---
 
