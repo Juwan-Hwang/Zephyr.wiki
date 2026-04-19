@@ -34,7 +34,7 @@ graph TB
     subgraph Frontend["前端层 (Frontend Layer)"]
         direction LR
         main_js["main.js<br/>应用入口"]
-        ui_js["src/ui/<br/>24 个 UI 模块"]
+        ui_js["apps/desktop/src/ui/<br/>29 个 UI 模块"]
         api_js["api.js<br/>API 封装"]
         ws_js["websocket.js<br/>流量监控"]
         chart_js["modules/traffic-chart.js<br/>图表渲染"]
@@ -482,7 +482,7 @@ flowchart TD
 
 Zephyr 前端采用**模块化架构**，将 UI 逻辑拆分为独立的 ES Module 文件。以下列出核心模块：
 
-#### 核心模块（src/ 根目录）
+#### 核心模块（apps/desktop/src/ 根目录）
 
 | 模块 | 文件 | 行数 | 职责 |
 |------|------|------|------|
@@ -492,7 +492,7 @@ Zephyr 前端采用**模块化架构**，将 UI 逻辑拆分为独立的 ES Modu
 | **i18n.js** | 国际化 | ~1019 行 | 英文/中文翻译，运行时语言切换 |
 | **rules.js** | 规则转换 | ~98 行 | Shadowrocket 规则转 Clash 规则格式转换 |
 
-#### UI 模块（src/ui/）
+#### UI 模块（apps/desktop/src/ui/）
 
 | 模块 | 文件 | 行数 | 职责 |
 |------|------|------|------|
@@ -507,6 +507,7 @@ Zephyr 前端采用**模块化架构**，将 UI 逻辑拆分为独立的 ES Modu
 | **deep-link.js** | Deep Link | ~60 行 | `clash://` URL 协议事件处理 |
 | **client-updater.js** | 客户端更新 | ~82 行 | 自动更新检查、下载、Markdown Release Notes |
 | **os-notification.js** | 系统通知 | ~25 行 | 原生 OS 通知封装 |
+| **bind.js** | 响应式绑定 | ~61 行 | `bind()` + `bindAll()` 高性能响应式 DOM 绑定（~100 bytes/binding） |
 | **tun.js** | TUN 控制 | — | TUN 模式切换逻辑 |
 | **theme.js** | 主题管理 | — | 主题色、透明度、暗色模式 |
 | **modes.js** | 运行模式 | — | Global/Rule/Direct 模式切换 |
@@ -514,14 +515,14 @@ Zephyr 前端采用**模块化架构**，将 UI 逻辑拆分为独立的 ES Modu
 | **tray.js** | 托盘交互 | — | 系统托盘事件处理 |
 | 其他 12 个模块 | — | — | dropdown, proxy-groups, notifications, collapsible, dns-shared, sysproxy, 3d-effect, icons, rules, node-wheel, window-controls, cache |
 
-#### 功能模块（src/modules/）
+#### 功能模块（apps/desktop/src/modules/）
 
 | 模块 | 文件 | 行数 | 职责 |
 |------|------|------|------|
 | **connections.js** | 连接监控 | ~1134 行 | 实时连接列表、排序、搜索、关闭连接、delta 流量累积追踪 |
 | **traffic-chart.js** | 图表渲染 | ~411 行 | Canvas 2D 贝塞尔曲线面积图 |
 
-#### 工具模块（src/utils/）
+#### 工具模块（apps/desktop/src/utils/）
 
 | 模块 | 文件 | 行数 | 职责 |
 |------|------|------|------|
@@ -539,6 +540,12 @@ Zephyr 前端采用**模块化架构**，将 UI 逻辑拆分为独立的 ES Modu
 | **color.js** | 颜色工具 | — | 颜色转换与处理 |
 | **intl-cache.js** | 国际化缓存 | — | Intl 格式化缓存 |
 | **array.js** | 数组工具 | — | 数组操作辅助函数 |
+
+#### 共享包（packages/shared/）
+
+| 模块 | 文件 | 职责 |
+|------|------|------|
+| **index.js** | 命令名常量 | `COMMANDS` 对象（12 个分类），Tauri IPC 命令名的单一来源（SSOT），为未来 tauri-specta 自动生成 IPC 类型做准备 |
 
 ### 缓存系统
 
@@ -652,7 +659,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 
 ## Tauri Commands 分类表
 
-以下列出 Zephyr 注册的所有 Tauri Commands（44 个），按功能分为 10 组。
+以下列出 Zephyr 注册的所有 Tauri Commands（49 个），按功能分为 11 组。
 
 ### 1. 核心管理 (Core Management)
 
@@ -1022,12 +1029,12 @@ Rust 后端由 7 个模块组成，各司其职，共同构成 Zephyr 的核心�
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
 graph TB
-    LIB["lib.rs<br/>应用入口<br/>命令注册<br/>状态管理"] --> CM["core_manager.rs<br/>→ core/ 模块<br/>（9 个子模块）"]
-    DL["deep_link.rs<br/>Deep Link<br/>URL 协议"]
-    GS["global_shortcut.rs<br/>全局快捷键"]
-    ON["os_notification.rs<br/>系统通知"]
-    UP["updater.rs<br/>内核更新 + 客户端更新<br/>GeoIP 更新<br/>版本检查"]
-    LIB --> TR["tray.rs<br/>系统托盘<br/>菜单构建<br/>事件分发"]
+    LIB["lib.rs<br/>应用入口<br/>命令注册<br/>状态管理"] --> CM["apps/desktop/src-tauri/src/core_manager.rs<br/>→ core/ 模块<br/>（9 个子模块）"]
+    DL["apps/desktop/src-tauri/src/deep_link.rs<br/>Deep Link<br/>URL 协议"]
+    GS["apps/desktop/src-tauri/src/global_shortcut.rs<br/>全局快捷键"]
+    ON["apps/desktop/src-tauri/src/os_notification.rs<br/>系统通知"]
+    UP["apps/desktop/src-tauri/src/updater.rs<br/>内核更新 + 客户端更新<br/>GeoIP 更新<br/>版本检查"]
+    LIB --> TR["apps/desktop/src-tauri/src/tray.rs<br/>系统托盘<br/>菜单构建<br/>事件分发"]
 
     CM --> CFG["config_manager.rs<br/>配置读写<br/>YAML 合并<br/>热重载"]
     CM --> SP["sys_proxy.rs<br/>系统代理<br/>跨平台适配"]
@@ -1066,7 +1073,7 @@ graph TB
 | 职责 | 说明 |
 |------|------|
 | 应用入口 | `run()` 函数构建 Tauri 应用并启动事件循环 |
-| 命令注册 | 注册 44 个 Tauri Commands 到 Tauri IPC |
+| 命令注册 | 注册 49 个 Tauri Commands 到 Tauri IPC |
 | 状态管理 | 初始化并注入 `MihomoState`、`TrayState`、`RateLimiter` |
 | 窗口事件 | 处理关闭到托盘、拖拽导入等窗口级事件 |
 | Panic Hook | 全局 panic 捕获，确保异常时清理 Mihomo 进程 |
@@ -1084,7 +1091,7 @@ flowchart TD
     C --> D["初始化 MihomoState<br/>CoreData (进程状态)<br/>+ AppPaths (路径集合)"]
     D --> E["初始化 TrayState<br/>TrayMenuState (托盘菜单状态)"]
     E --> F["初始化 RateLimiter<br/>命令限流器"]
-    F --> G["注册 44 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / Deep Link<br/>全局快捷键 / 系统通知<br/>客户端更新 / 设置"]
+    F --> G["注册 49 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / Deep Link<br/>全局快捷键 / 系统通知<br/>客户端更新 / 设置"]
     G --> H["设置窗口事件<br/>CloseRequested → 隐藏到托盘<br/>DragDrop → 导入 YAML 配置"]
     H --> I{"平台检测"}
     I -->|"Windows / macOS"| J["创建无边框窗口<br/>自定义标题栏 + 拖拽区域"]
@@ -1196,7 +1203,7 @@ flowchart TD
 
 ## 前端架构
 
-Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，采用**模块化架构**，由 55 个 ES Module 文件组成（5 个核心模块 + 28 个 UI 模块 + 2 个功能模块 + 14 个工具模块 + 6 个类型/测试文件）。
+Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，采用**模块化架构**，项目结构为 pnpm monorepo（`apps/desktop` + `packages/shared`），由 51 个 ES Module 文件组成（5 个核心模块 + 29 个 UI 模块 + 2 个功能模块 + 14 个工具模块 + 1 个共享包）。
 
 ### api.js -- API 调用层
 
@@ -1235,7 +1242,7 @@ graph TD
     MAIN["main.js<br/>应用入口<br/>~225 行"] --> API["api.js<br/>IPC 桥接 + API<br/>~504 行"]
     MAIN --> I18N["i18n.js<br/>国际化<br/>~1019 行"]
     MAIN --> WS["websocket.js<br/>流量监控<br/>~406 行"]
-    MAIN --> UI["src/ui/<br/>28 个 UI 模块"]
+    MAIN --> UI["apps/desktop/src/ui/<br/>29 个 UI 模块"]
     MAIN --> CONN["modules/connections.js<br/>连接监控（懒加载）<br/>~1134 行"]
     MAIN --> LOGS["ui/logs.js<br/>日志查看（懒加载）<br/>~692 行"]
 
