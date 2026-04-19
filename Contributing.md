@@ -319,7 +319,7 @@ graph LR
 | `rust-fmt` | Rust 后端 | Rust 代码格式化验证 | ~30s |
 | `frontend-audit` | 前端与安全 | 前端依赖安全审计 | ~1min |
 | `dependency-review` | 前端与安全 | GitHub 依赖审查 | ~1min |
-| `semgrep` | 前端与安全 | Semgrep 静态安全分析（标准规则 `--config auto`） | ~3min |
+| `semgrep` | 前端与安全 | Semgrep 静态安全分析（官方规则 + 8 条自定义规则） | ~3min |
 | `secret-scan` | 前端与安全 | 密钥检测（Trufflehog + 正则扫描） | ~2min |
 | `tauri-security` | 前端与安全 | Tauri 安全检查 | ~1min |
 | `build-verification` | 构建验证 | 全平台编译验证 | ~5min |
@@ -493,12 +493,9 @@ describe("工具函数", () => {
 
 ## Semgrep 自定义规则
 
-项目使用 Semgrep 进行额外的静态安全分析。需要注意的是，**CI 流水线与本地开发使用不同的规则集**：
+项目使用 Semgrep 进行静态安全分析。CI 流水线通过 `semgrep --config auto --config .semgrep.yml` 同时加载官方标准规则集和 8 条自定义规则，实现全面覆盖：
 
-- **CI 流水线**（`security.yml` 中的 `semgrep` Job）：运行 `semgrep --config auto`，使用 Semgrep 官方标准规则集进行扫描。
-- **本地开发**：项目根目录下的 `.semgrep.yml` 配置了 8 条自定义规则，供开发者在本地运行 `semgrep --config .semgrep.yml` 时使用，针对项目特定的安全风险进行补充检测。
-
-以下为 `.semgrep.yml` 中配置的 8 条自定义规则（仅用于本地开发）：
+以下为 `.semgrep.yml` 中配置的 8 条自定义规则：
 
 | # | 规则 ID | 语言 | 严重程度 | 说明 |
 |---|---------|------|---------|------|
