@@ -1738,7 +1738,7 @@ graph LR
     subgraph Jobs["CI/CD 安全流水线 — 10 层扫描"]
         J1["Job 1<br/>cargo audit<br/>Rust CVE 漏洞扫描"]
         J2["Job 2<br/>cargo-deny<br/>许可证/来源检查"]
-        J3["Job 3<br/>cargo clippy<br/>12 条安全 lint"]
+        J3["Job 3<br/>cargo clippy<br/>100+ 条 deny 规则"]
         J4["Job 4<br/>cargo fmt<br/>代码格式检查"]
         J5["Job 5<br/>npm audit<br/>前端依赖审计"]
         J6["Job 6<br/>dependency-review<br/>PR 依赖审查"]
@@ -1777,7 +1777,7 @@ graph LR
 |---|---|---|---|
 | rust-dependency-audit | cargo-audit | Rust Advisory Database 漏洞扫描 | security.yml:39-43 |
 | cargo-deny | cargo-deny + deny.toml | 许可证/禁令/来源合规检查 | security.yml:44-47 |
-| rust-clippy | clippy | 启用安全相关 Lints | security.yml:48-100 |
+| rust-clippy | clippy | 100+ 条 deny 级别规则（7 层分类） | security.yml + Cargo.toml [lints.clippy] |
 | rust-fmt | rustfmt | 代码格式检查 | security.yml |
 
 #### 前端 JS 检查
@@ -1805,7 +1805,7 @@ graph LR
 |---|---------|------|---------|
 | 1 | Rust Dependency Audit | `cargo audit` | Rust 依赖中的已知 CVE 漏洞 |
 | 2 | Cargo Deny Check | `cargo-deny` | 许可证合规、重复 crate、来源验证 |
-| 3 | Rust Clippy | `cargo clippy` | 12 条额外安全/质量 lint 规则 |
+| 3 | Rust Clippy | `cargo clippy` | 100+ 条 deny 级别规则（7 层分类） |
 | 4 | Rust Format Check | `cargo fmt` | 代码格式化一致性 |
 | 5 | Frontend Dependency Audit | `npm audit` | 前端依赖漏洞（moderate 级别阻断） |
 | 6 | Dependency Review | `dependency-review-action` | PR 依赖变更审查（拒绝 GPL/AGPL） |
@@ -1833,32 +1833,19 @@ rust-dependency-audit:
 
 使用项目根目录的 `deny.toml` 配置文件执行检查（详见[依赖许可证治理](#依赖许可证治理)）。
 
-### Job 3：Rust Clippy（12 条额外规则）
+### Job 3：Rust Clippy（100+ 条 deny 规则）
 
 ```bash
-cargo clippy --all-targets -- -D warnings \
-  -W clippy::indexing_slicing \
-  -W clippy::cast_possible_truncation \
-  -W clippy::cast_possible_wrap \
-  -W clippy::cast_sign_loss \
-  -W clippy::default_trait_access \
-  -W clippy::filetype_is_file \
-  -W clippy::large_include_file \
-  -W clippy::shadow_reuse \
-  -W clippy::implicit_clone \
-  -W clippy::unnecessary_safety_comment \
-  -W clippy::unused_async \
-  -W clippy::todo
+cargo clippy --all-targets -- -D warnings
 ```
 
-| 额外规则 | 安全价值 |
-|---------|---------|
-| `indexing_slicing` | 防止数组越界 panic |
-| `cast_possible_truncation` | 防止数值截断导致的安全问题 |
-| `cast_possible_wrap` | 防止数值溢出绕过 |
-| `cast_sign_loss` | 防止有符号/无符号转换错误 |
-| `large_include_file` | 防止意外包含大文件 |
-| `unused_async` | 减少不必要的异步开销 |
+Clippy 规则通过 `Cargo.toml` 的 `[lints.clippy]` 配置（100+ 条 deny 级别），CI 仅需 `-D warnings` 即可执行全部规则。`.clippy.toml` 额外配置 `avoid-breaking-exported-api = true` 和 `cognitive-complexity-threshold = 25`。
+
+| 规则类别 | 数量 | 安全价值 |
+|---------|------|---------|
+| **正确性 & 安全性** | 16 条 | `correctness`/`suspicious` group deny、禁止 `unwrap`/`expect`/`panic`、强制 `// SAFETY:` 注释、每个 unsafe 块仅一个操作 |
+| **并发安全** | 12 条 | 禁止 `await_holding_lock`（防死锁）、禁止非 `Send` Future、`rc_mutex`/`mutex_atomic` 引导正确并发原语选择 |
+| **性能优化** | 70+ 条 | 内存分配、CPU 算法、迭代器、数据结构等多维度优化 |
 
 ### Job 5：前端依赖审计
 
