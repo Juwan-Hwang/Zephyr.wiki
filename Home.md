@@ -8,14 +8,14 @@ Zephyr 是一款基于 Tauri v2 框架与原生 Web 技术构建的跨平台桌�
 
 ## 截图预览
 
-![主页](https://raw.githubusercontent.com/Juwan-Hwang/Zephyr/main/assets/screenshot-home.png)
+![主页](https://raw.githubusercontent.com/Juwan-Hwang/Zephyr/main/apps/desktop/assets/screenshot-home.png)
 
 <details>
 <summary>更多截图</summary>
 
 | 设置页面 | 深色模式 |
 |:---:|:---:|
-| ![设置](https://raw.githubusercontent.com/Juwan-Hwang/Zephyr/main/assets/screenshot-settings.png) | ![深色模式](https://raw.githubusercontent.com/Juwan-Hwang/Zephyr/main/assets/screenshot-dark.png) |
+| ![设置](https://raw.githubusercontent.com/Juwan-Hwang/Zephyr/main/apps/desktop/assets/screenshot-settings.png) | ![深色模式](https://raw.githubusercontent.com/Juwan-Hwang/Zephyr/main/apps/desktop/assets/screenshot-dark.png) |
 
 </details>
 
@@ -33,7 +33,7 @@ graph TB
     end
 
     subgraph IPC["Tauri IPC 桥接层"]
-        CMD["Command Registry<br/>44 个 Tauri Commands"]
+        CMD["Command Registry<br/>49 个 Tauri Commands"]
         EVT["Event System<br/>后端 → 前端推送"]
         STATE["State Management<br/>MihomoState / TrayState / RateLimiter"]
     end
@@ -120,7 +120,7 @@ graph TB
 ## 设计理念
 
 - **安全优先** -- 多层纵深防御体系，从 CSP 策略到 CI/CD 自动化扫描，覆盖全攻击面。Fail-closed 设计：所有安全检查失败时拒绝操作，而非降级放行
-- **极简依赖** -- 零前端框架（无 React/Vue/Svelte），零图表库（原生 Canvas 2D），极致轻量。前端采用模块化架构，55 个 ES Module 文件
+- **极简依赖** -- 零前端框架（无 React/Vue/Svelte），零图表库（原生 Canvas 2D），极致轻量。前端采用模块化架构，pnpm monorepo（apps/desktop + packages/shared），51 个 ES Module 文件
 - **跨平台一致** -- Windows / macOS / Linux 三平台统一代码库，差异化能力精准适配（Windows 注册表代理、macOS osascript 提权、Linux 多桌面环境检测）
 - **配置即代码** -- 所有安全策略通过 CI/CD 流水线强制执行，10 层自动化安全扫描确保策略不会被意外绕过
 
@@ -131,7 +131,7 @@ graph TB
 | 层级 | 技术选型 | 说明 |
 |------|---------|------|
 | 应用框架 | Tauri v2 | Rust 驱动的跨平台桌面框架 |
-| 后端语言 | Rust 2021 (Edition 2021, MSRV 1.70+) | 内存安全，零 GC，高性能 |
+| 后端语言 | Rust 2021 (Edition 2021, MSRV 1.92+) | 内存安全，零 GC，高性能 |
 | 前端语言 | 原生 JavaScript (ES Modules) | 无框架依赖，直接 DOM 操作 |
 | 样式系统 | Tailwind CSS v4.2 | 原子化 CSS，`@import "tailwindcss"` |
 | 流量图表 | 原生 Canvas 2D API | 贝塞尔曲线面积图，`requestAnimationFrame` 节流 |
