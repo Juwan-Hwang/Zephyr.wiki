@@ -1182,9 +1182,9 @@ Zephyr 实现了完整的键盘导航和屏幕阅读器支持，确保所有核�
 
 | 模块 | 文件 | 行数 | 职责 |
 |------|------|------|------|
-| **focus-trap.js** | `src/utils/` | ~115 行 | 模态框焦点陷阱，Tab 循环 + Escape 关闭 |
-| **roving-tabindex.js** | `src/utils/` | ~221 行 | 代理列表键盘导航，Arrow keys + Enter 激活 |
-| **page-visibility.js** | `src/utils/` | ~135 行 | 页面可见性检测，不可见时暂停轮询/动画 |
+| **focus-trap.js** | `apps/desktop/src/utils/` | ~115 行 | 模态框焦点陷阱，Tab 循环 + Escape 关闭 |
+| **roving-tabindex.js** | `apps/desktop/src/utils/` | ~221 行 | 代理列表键盘导航，Arrow keys + Enter 激活 |
+| **page-visibility.js** | `apps/desktop/src/utils/` | ~135 行 | 页面可见性检测，不可见时暂停轮询/动画 |
 
 ### 安全关联
 
