@@ -332,42 +332,82 @@ graph LR
 
 ### Rust 代码规范 (Clippy)
 
-项目在 CI 中通过 `cargo clippy --all-targets -- -D warnings -W clippy::xxx` 强制执行以下 12 条 Clippy 规则。其中 `-D warnings` 标志将所有警告提升为错误，因此任何违规都会导致构建失败：
+项目采用**分层 Clippy 严格配置**，通过 `Cargo.toml` 的 `[lints.clippy]` 和 `.clippy.toml` 强制执行 **100+ 条 deny 级别规则**。所有规则分为 7 层，从正确性/安全性到性能优化逐层递进。CI 中通过 `cargo clippy --all-targets -- -D warnings` 执行，任何违规都会导致构建失败。
 
-| # | Clippy 规则 | 级别 | 说明 |
-|---|------------|------|------|
-| 1 | `clippy::indexing_slicing` | -W (warn) | 禁止直接索引，防止越界 panic |
-| 2 | `clippy::cast_possible_truncation` | -W (warn) | 检测可能截断的整数类型转换 |
-| 3 | `clippy::cast_possible_wrap` | -W (warn) | 检测可能溢出回绕的整数转换 |
-| 4 | `clippy::cast_sign_loss` | -W (warn) | 检测有符号到无符号的符号丢失 |
-| 5 | `clippy::default_trait_access` | -W (warn) | 检测不必要的 `Default::default()` 完整路径 |
-| 6 | `clippy::filetype_is_file` | -W (warn) | 建议使用 `.is_file()` 替代文件类型检查 |
-| 7 | `clippy::large_include_file` | -W (warn) | 检测过大的 include 文件 |
-| 8 | `clippy::shadow_reuse` | -W (warn) | 检测变量遮蔽导致的重用 |
-| 9 | `clippy::implicit_clone` | -W (warn) | 检测隐式克隆 |
-| 10 | `clippy::unnecessary_safety_comment` | -W (warn) | 确保 unsafe 块有安全注释 |
-| 11 | `clippy::unused_async` | -W (warn) | 检测未使用 async 的函数 |
-| 12 | `clippy::todo` | -W (warn) | 禁止遗留 `todo!` 宏 |
+#### 配置文件
 
-> **注意**：这些规则并非在 `clippy.toml` 或 `Cargo.toml` 的 `[lints.clippy]` 中配置，而是通过 CI 命令行参数传递：`cargo clippy --all-targets -- -D warnings -W clippy::indexing_slicing -W clippy::cast_possible_truncation ...`。`-D warnings` 标志将所有 Clippy 警告提升为错误，因此这 12 条规则中任何一条触发都会导致构建失败。
+| 文件 | 作用 |
+|------|------|
+| `apps/desktop/src-tauri/Cargo.toml` `[lints.clippy]` | 100+ 条 deny 级别 Clippy 规则（主要配置） |
+| `.clippy.toml` | 全局 Clippy 配置：`avoid-breaking-exported-api = true`、`cognitive-complexity-threshold = 25` |
 
-Source: `.github/workflows/security.yml:87-99`
+#### 第一层：正确性 & 安全性（16 条）
+
+| Clippy 规则 | 说明 |
+|-------------|------|
+| `correctness` (group) | 整个 correctness lint 组，deny 级别 |
+| `suspicious` (group) | 整个 suspicious lint 组，deny 级别 |
+| `panic` | 禁止 `panic!` 宏 |
+| `unimplemented` | 禁止 `unimplemented!` 宏 |
+| `todo` | 禁止遗留 `todo!` 宏 |
+| `unwrap_used` | 禁止 `.unwrap()`，强制错误处理 |
+| `expect_used` | 禁止 `.expect()`，强制错误处理 |
+| `dbg_macro` | 禁止 `dbg!` 调试宏 |
+| `indexing_slicing` | 禁止直接索引，强制 `.get()` 安全访问 |
+| `cast_possible_truncation` | 检测可能截断的整数类型转换 |
+| `cast_possible_wrap` | 检测可能溢出回绕的整数转换 |
+| `cast_sign_loss` | 检测有符号到无符号的符号丢失 |
+| `undocumented_unsafe_blocks` | 所有 `unsafe` 块必须有 `// SAFETY:` 注释 |
+| `multiple_unsafe_ops_per_block` | 每个 `unsafe` 块只允许一个 unsafe 操作 |
+| `missing_safety_doc` | unsafe 函数必须有 `# Safety` 文档 |
+| `map_err_ignore` | 禁止 `.map_err(|_| ...)` 丢弃错误信息 |
+
+#### 第二层：并发 & 内存安全（12 条）
+
+| Clippy 规则 | 说明 |
+|-------------|------|
+| `rc_mutex` | 禁止 `Rc<Mutex<T>>`，建议使用 `Arc` |
+| `clone_on_ref_ptr` | 禁止在 `Rc`/`Arc` 上调用 `.clone()` |
+| `rc_clone_in_vec_init` | 禁止 `vec![Rc::new(x); n]` |
+| `mutex_atomic` | 建议简单类型用 `AtomicBool` 替代 `Mutex<bool>` |
+| `mutex_integer` | 建议整数类型用 `AtomicI32` 替代 `Mutex<i32>` |
+| `await_holding_lock` | 禁止 `await` 时持有锁（防死锁） |
+| `async_yields_async` | 禁止 async 函数中不必要的 `.await` |
+| `unused_async` | 禁止非 async 函数标记为 async |
+| `future_not_send` | 禁止非 `Send` 的 Future |
+| `large_futures` | 检测过大的 Future |
+| `large_stack_arrays` | 检测过大的栈上数组 |
+| `large_const_arrays` | 检测过大的常量数组 |
+
+#### 第三～七层：性能优化（70+ 条）
+
+涵盖内存分配优化（`redundant_clone`、`unnecessary_box_returns`、`vec_box` 等）、CPU & 算法优化（`float_cmp`、`manual_memcpy`、`naive_bytecount` 等）、迭代器 & 闭包优化（`redundant_closure`、`manual_filter_map`、`needless_collect` 等）、内存操作优化（`significant_drop_tightening`、`let_underscore_lock` 等）、类型系统优化（`derive_partial_eq_without_eq`、`missing_const_for_fn` 等）。
+
+Source: `apps/desktop/src-tauri/Cargo.toml:83-239`、`.clippy.toml`
 
 ### Clippy 安全 Lints
 
-上述 12 条 Clippy 规则中有部分直接关联安全性，以下按安全类别分类：
+上述 100+ 条 Clippy 规则中，以下直接关联安全性：
 
 | Clippy Lint | 安全类别 | 说明 |
 |-------------|---------|------|
-| `clippy::indexing_slicing` | 内存安全 | 防止数组/切片越界访问导致的 panic，强制使用 `.get()` 方法进行安全访问 |
-| `clippy::cast_possible_truncation` | 类型安全 | 捕获不安全的整数类型转换（如 `i64` 转 `i32` 可能导致数据截断） |
-| `clippy::cast_possible_wrap` | 类型安全 | 捕获可能溢出回绕的整数转换 |
-| `clippy::cast_sign_loss` | 类型安全 | 捕获有符号到无符号转换时的符号丢失 |
-| `clippy::unnecessary_safety_comment` | 审计可追溯性 | 确保 `unsafe` 块都有充分的安全说明注释，防止无注释的 unsafe 代码混入 |
+| `correctness` (group) | 正确性 | 整个 correctness lint 组全部 deny |
+| `suspicious` (group) | 可疑代码 | 整个 suspicious lint 组全部 deny |
+| `unwrap_used` / `expect_used` | 错误处理 | 禁止 `.unwrap()` / `.expect()`，强制显式错误处理，防止 panic |
+| `indexing_slicing` | 内存安全 | 强制 `.get()` 安全访问，防止越界 panic |
+| `undocumented_unsafe_blocks` | 审计可追溯性 | 所有 `unsafe` 块必须有 `// SAFETY:` 注释 |
+| `multiple_unsafe_ops_per_block` | 最小化 unsafe | 每个 `unsafe` 块只允许一个 unsafe 操作 |
+| `missing_safety_doc` | 文档完整性 | unsafe 函数必须有 `# Safety` 文档 |
+| `await_holding_lock` | 并发安全 | 禁止 `await` 时持有锁，防止死锁 |
+| `future_not_send` | 并发安全 | 禁止非 `Send` 的 Future |
+| `map_err_ignore` | 错误处理 | 禁止丢弃错误信息 |
+| `cast_possible_truncation` | 类型安全 | 捕获不安全的整数类型转换 |
+| `cast_possible_wrap` | 类型安全 | 捕获可能溢出回绕的整数转换 |
+| `cast_sign_loss` | 类型安全 | 捕获有符号到无符号转换时的符号丢失 |
 
-这些 Lints 在 CI 的 `rust-clippy` Job 中作为 Clippy 的警告级别检查执行，配合 `-D warnings` 标志提升为错误。
+这些 Lints 在 `Cargo.toml` 的 `[lints.clippy]` 中配置为 `deny` 级别，CI 中通过 `cargo clippy --all-targets -- -D warnings` 执行。
 
-Source: `.github/workflows/security.yml:87-99`
+Source: `apps/desktop/src-tauri/Cargo.toml:88-108`
 
 ### 前端代码规范 (ESLint)
 
