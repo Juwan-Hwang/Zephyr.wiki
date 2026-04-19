@@ -88,8 +88,8 @@ Source: `.github/workflows/release.yml` 构建矩阵配置
 %%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
 flowchart LR
     A[Git Tag<br/>v1.2.3] --> B[提取版本号<br/>1.2.3]
-    B --> C["jq 更新<br/>src-tauri/tauri.conf.json<br/>.version 字段"]
-    B --> D["sed 更新<br/>src-tauri/Cargo.toml<br/>version = \"...\""]
+    B --> C["jq 更新<br/>apps/desktop/src-tauri/tauri.conf.json<br/>.version 字段"]
+    B --> D["sed 更新<br/>apps/desktop/src-tauri/Cargo.toml<br/>version = \"...\""]
     B --> E["jq 更新<br/>package.json<br/>.version 字段"]
     C --> F[版本同步完成]
     D --> F
@@ -100,8 +100,8 @@ flowchart LR
 
 | # | 文件路径 | 更新工具 | 更新位置 |
 |---|---------|---------|---------|
-| 1 | `src-tauri/tauri.conf.json` | `jq` | `.version` 字段 |
-| 2 | `src-tauri/Cargo.toml` | `sed` | `[package]` 下的 `version` 字段 |
+| 1 | `apps/desktop/src-tauri/tauri.conf.json` | `jq` | `.version` 字段 |
+| 2 | `apps/desktop/src-tauri/Cargo.toml` | `sed` | `[package]` 下的 `version` 字段 |
 | 3 | `package.json` | `jq` | `.version` 字段 |
 
 Source: `.github/workflows/release.yml:39-71`
@@ -142,7 +142,7 @@ flowchart TD
 
 #### 3. Geo-Data 获取
 
-校验通过后，流水线会下载地理数据文件到 `src-tauri/bundled/` 目录：
+校验通过后，流水线会下载地理数据文件到 `apps/desktop/src-tauri/bundled/` 目录：
 
 | 文件 | 用途 |
 |------|------|
@@ -174,7 +174,7 @@ flowchart TD
 
 | Feature | Full Version | Lite Version |
 |---|---|---|
-| Mihomo Core | Included in `src-tauri/bundled/` | Not included |
+| Mihomo Core | Included in `apps/desktop/src-tauri/bundled/` | Not included |
 | Geo-Data | Included (`geoip.dat`, `geosite.dat`, `Country.mmdb`) | Not included |
 | Binary Path | Internal (App Bundle) | User-defined or Auto-downloaded |
 | Artifact Name | `Zephyr_Full_{version}_{target}` | `Zephyr_Lite_{version}_{target}` |
@@ -377,7 +377,7 @@ Source: `.github/workflows/security.yml:87-99`
 // eslint.config.js — 实际配置（节选）
 export default [
   {
-    ignores: ["node_modules/**", "src-tauri/**", "dist/**", "src/js-yaml.min.js"]
+    ignores: ["node_modules/**", "apps/desktop/src-tauri/**", "dist/**", "apps/desktop/src/js-yaml.min.js"]
   },
   {
     files: ["**/*.js"],
@@ -408,7 +408,7 @@ export default [
 | `no-unused-vars` | `"off"` | 关闭未使用变量检查 |
 | `no-undef` | `"error"` | 禁止使用未定义的变量（配合 globals 声明） |
 
-此外，配置还通过 `ignores` 忽略了 `node_modules`、`src-tauri`、`dist` 和 `src/js-yaml.min.js`，通过 `languageOptions.globals` 声明了 60+ 个浏览器/运行时全局变量为 `readonly`，确保 `no-undef` 规则不会误报。项目还配置了 `jsconfig.json` 启用 TypeScript 严格检查（`checkJs: true, strict: true`），提供类型安全辅助。
+此外，配置还通过 `ignores` 忽略了 `node_modules`、`apps/desktop/src-tauri`、`dist` 和 `apps/desktop/src/js-yaml.min.js`，通过 `languageOptions.globals` 声明了 60+ 个浏览器/运行时全局变量为 `readonly`，确保 `no-undef` 规则不会误报。项目还配置了 `jsconfig.json` 启用 TypeScript 严格检查（`checkJs: true, strict: true`），提供类型安全辅助。
 
 ### 前端安全审计 (npm audit)
 
