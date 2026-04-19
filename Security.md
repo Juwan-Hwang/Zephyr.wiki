@@ -1792,7 +1792,7 @@ graph LR
 
 | Job | 工具 | 说明 | Source |
 |---|---|---|---|
-| semgrep | Semgrep --config auto | 标准 SAST 规则 | security.yml |
+| semgrep | Semgrep --config auto --config .semgrep.yml | 官方标准规则 + 8 条自定义规则 | security.yml |
 | secret-scan | 自定义 grep 脚本 | 密钥模式匹配检测 | security.yml:179-206 |
 | tauri-security | Tauri security audit | Tauri 权限审计 | security.yml |
 | codeql-analysis | CodeQL | 语义代码分析 (security-extended) | **codeql.yml:58**（独立工作流，不属于 security.yml 流水线） |
@@ -1809,7 +1809,7 @@ graph LR
 | 4 | Rust Format Check | `cargo fmt` | 代码格式化一致性 |
 | 5 | Frontend Dependency Audit | `npm audit` | 前端依赖漏洞（moderate 级别阻断） |
 | 6 | Dependency Review | `dependency-review-action` | PR 依赖变更审查（拒绝 GPL/AGPL） |
-| 7 | Semgrep SAST Scan | `semgrep --config auto` | 静态应用安全测试（Semgrep 标准规则集） |
+| 7 | Semgrep SAST Scan | `semgrep --config auto --config .semgrep.yml` | 静态应用安全测试（官方标准规则 + 8 条自定义规则） |
 | 8 | Secret Detection | 自定义 grep 脚本 | 密钥和敏感信息泄露检测（grep 模式匹配） |
 | 9 | Tauri Security Audit | 自定义脚本 | Tauri 安全配置审计 |
 | 10 | Build Verification | `cargo build/test` | 构建验证 + 单元测试 |
@@ -1954,7 +1954,7 @@ graph TD
 
 ## Semgrep 自定义规则
 
-Zephyr 定义了 8 条自定义 Semgrep 规则（`.semgrep.yml`），覆盖 Rust 和 JavaScript 两种语言的安全检测。这些规则可供本地开发使用（`semgrep --config .semgrep.yml`），但 CI 流水线中的 Semgrep Job 使用 `--config auto` 运行标准规则集，并未引用此文件。
+Zephyr 定义了 8 条自定义 Semgrep 规则（`.semgrep.yml`），覆盖 Rust 和 JavaScript 两种语言的安全检测。CI 流水线通过 `semgrep --config auto --config .semgrep.yml` 同时加载官方标准规则集和自定义规则，实现全面覆盖。
 
 ### Rust 规则（5 条）
 
