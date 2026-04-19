@@ -683,11 +683,14 @@ cargo audit
 跨语言静态安全分析工具：
 
 ```bash
-# 运行自定义规则
+# CI 模式：官方规则 + 自定义规则（与 CI 流水线一致）
+semgrep --config auto --config .semgrep.yml apps/desktop/src/ apps/desktop/src-tauri/
+
+# 仅运行自定义规则
 semgrep --config .semgrep.yml apps/desktop/src/ apps/desktop/src-tauri/
 
-# 运行默认规则集
-semgrep --config auto src/
+# 仅运行官方规则
+semgrep --config auto apps/desktop/src/ apps/desktop/src-tauri/
 ```
 
 #### CodeQL
