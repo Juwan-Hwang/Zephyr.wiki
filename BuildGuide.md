@@ -30,36 +30,41 @@ graph TB
         D["eslint.config.js<br/>ESLint 配置"]
     end
 
-    subgraph src["src/ - 前端模块"]
-        E["src/main.js<br/>应用入口"]
-        F["src/api.js<br/>IPC 桥接 + API"]
-        G["src/websocket.js<br/>HTTP Streaming"]
-        H["src/i18n.js<br/>国际化"]
-        I["src/rules.js<br/>规则转换"]
-        I2["src/modules/connections.js<br/>连接监控"]
-        I3["src/modules/traffic-chart.js<br/>流量图表"]
-        J["src/ui/<br/>28 个 UI 模块"]
-        K["src/utils/<br/>14 个工具模块"]
-        L["src/index.html<br/>HTML 入口"]
-        M["src/styles.css<br/>样式源文件"]
+    subgraph src["apps/desktop/src/ - 前端模块"]
+        E["apps/desktop/src/main.js<br/>应用入口"]
+        F["apps/desktop/src/api.js<br/>IPC 桥接 + API"]
+        G["apps/desktop/src/websocket.js<br/>HTTP Streaming"]
+        H["apps/desktop/src/i18n.js<br/>国际化"]
+        I["apps/desktop/src/rules.js<br/>规则转换"]
+        I2["apps/desktop/src/modules/connections.js<br/>连接监控"]
+        I3["apps/desktop/src/modules/traffic-chart.js<br/>流量图表"]
+        J["apps/desktop/src/ui/<br/>29 个 UI 模块"]
+        K["apps/desktop/src/utils/<br/>14 个工具模块"]
+        L["apps/desktop/src/index.html<br/>HTML 入口"]
+        M["apps/desktop/src/styles.css<br/>样式源文件"]
     end
 
-    subgraph srcTauri["src-tauri/ - Rust 后端模块"]
-        N["src-tauri/Cargo.toml<br/>Rust 依赖配置"]
-        O["src-tauri/src/main.rs<br/>Rust 入口"]
-        P["src-tauri/src/lib.rs<br/>库入口"]
-        Q["src-tauri/src/core_manager.rs<br/>→ core/ 模块门面"]
-        Q2["src-tauri/src/core/<br/>9 个子模块"]
-        R["src-tauri/src/deep_link.rs<br/>Deep Link"]
-        S["src-tauri/src/global_shortcut.rs<br/>全局快捷键"]
-        T["src-tauri/src/os_notification.rs<br/>系统通知"]
-        U["src-tauri/src/config_manager.rs<br/>配置管理"]
-        V["src-tauri/src/sys_proxy.rs<br/>系统代理"]
-        W["src-tauri/src/tray.rs<br/>系统托盘"]
-        X["src-tauri/src/updater.rs<br/>自动更新"]
-        Y["src-tauri/src/uwp_loopback.rs<br/>UWP 回环"]
-        Z["src-tauri/tauri.conf.json<br/>Tauri 配置"]
-        AA["src-tauri/capabilities/<br/>权限配置"]
+    subgraph shared["packages/ - 共享包"]
+        S1["packages/shared/<br/>命令名常量 (COMMANDS)"]
+        S2["packages/scripts/<br/>i18n 检查器"]
+    end
+
+    subgraph srcTauri["apps/desktop/src-tauri/ - Rust 后端模块"]
+        N["apps/desktop/src-tauri/Cargo.toml<br/>Rust 依赖配置"]
+        O["apps/desktop/src-tauri/src/main.rs<br/>Rust 入口"]
+        P["apps/desktop/src-tauri/src/lib.rs<br/>库入口"]
+        Q["apps/desktop/src-tauri/src/core_manager.rs<br/>→ core/ 模块门面"]
+        Q2["apps/desktop/src-tauri/src/core/<br/>9 个子模块"]
+        R["apps/desktop/src-tauri/src/deep_link.rs<br/>Deep Link"]
+        S["apps/desktop/src-tauri/src/global_shortcut.rs<br/>全局快捷键"]
+        T["apps/desktop/src-tauri/src/os_notification.rs<br/>系统通知"]
+        U["apps/desktop/src-tauri/src/config_manager.rs<br/>配置管理"]
+        V["apps/desktop/src-tauri/src/sys_proxy.rs<br/>系统代理"]
+        W["apps/desktop/src-tauri/src/tray.rs<br/>系统托盘"]
+        X["apps/desktop/src-tauri/src/updater.rs<br/>自动更新"]
+        Y["apps/desktop/src-tauri/src/uwp_loopback.rs<br/>UWP 回环"]
+        Z["apps/desktop/src-tauri/tauri.conf.json<br/>Tauri 配置"]
+        AA["apps/desktop/src-tauri/capabilities/<br/>权限配置"]
     end
 
     subgraph github[".github/ - CI/CD"]
@@ -98,28 +103,32 @@ graph TB
 
 | 目录/文件 | 说明 |
 |-----------|------|
-| `src/` | Vanilla JavaScript 前端源代码 |
-| `src/main.js` | 应用入口，初始化编排，懒加载日志页面 |
-| `src/api.js` | Tauri IPC 桥接层（`__TAURI_INTERNALS__`）+ Mihomo REST API 封装 |
-| `src/websocket.js` | HTTP Streaming 数据推送（fetch + ReadableStream） |
-| `src/i18n.js` | 国际化（i18n）支持 |
-| `src/rules.js` | Shadowrocket 规则转 Clash 规则格式转换 |
-| `src/ui/` | 28 个 UI 模块（settings, proxies, logs, advanced, global-shortcut, deep-link, client-updater, os-notification 等） |
-| `src/utils/` | 14 个工具模块（sanitize, logger, format, debounce, throttle, focus-trap, page-visibility, roving-tabindex, sequential, markdown 等） |
-| `src/modules/` | 功能模块（connections 连接监控、traffic-chart 流量图表） |
-| `src/types/` | TypeScript 声明文件（tauri.d.ts, guards.d.ts） |
-| `src/index.html` | HTML 入口页面 |
-| `src/styles.css` | Tailwind CSS 样式源文件 |
-| `src-tauri/` | Tauri v2 后端（Rust） |
-| `src-tauri/src/lib.rs` | Rust 库入口，Tauri 命令注册 |
-| `src-tauri/src/core_manager.rs` | core/ 模块门面（re-export，67 行） |
-| `src-tauri/src/core/` | 9 个子模块（core_process, crypto, subscription, tun_manager, config_manager, config_sanitizer, secure_io, core_log, mod） |
-| `src-tauri/src/config_manager.rs` | 配置文件读写与管理 |
-| `src-tauri/src/sys_proxy.rs` | 系统代理、TUN、防火墙等系统交互 |
-| `src-tauri/src/tray.rs` | 系统托盘菜单与交互 |
-| `src-tauri/src/updater.rs` | 应用自动更新 |
-| `src-tauri/src/uwp_loopback.rs` | Windows UWP 回环代理解除 |
-| `src-tauri/capabilities/` | Tauri v2 权限声明文件 |
+| `apps/desktop/` | 桌面应用主包 |
+| `apps/desktop/src/` | Vanilla JavaScript 前端源代码 |
+| `apps/desktop/src/main.js` | 应用入口，初始化编排，懒加载日志页面 |
+| `apps/desktop/src/api.js` | Tauri IPC 桥接层（`__TAURI_INTERNALS__`）+ Mihomo REST API 封装 |
+| `apps/desktop/src/websocket.js` | HTTP Streaming 数据推送（fetch + ReadableStream） |
+| `apps/desktop/src/i18n.js` | 国际化（i18n）支持（en/zh/ja/ko） |
+| `apps/desktop/src/rules.js` | Shadowrocket 规则转 Clash 规则格式转换 |
+| `apps/desktop/src/ui/` | 29 个 UI 模块（settings, proxies, logs, advanced, global-shortcut, deep-link, client-updater, os-notification, bind 等） |
+| `apps/desktop/src/utils/` | 14 个工具模块（sanitize, logger, format, debounce, throttle, focus-trap, page-visibility, roving-tabindex, sequential, markdown 等） |
+| `apps/desktop/src/modules/` | 功能模块（connections 连接监控、traffic-chart 流量图表） |
+| `apps/desktop/src/types/` | TypeScript 声明文件（tauri.d.ts, guards.d.ts） |
+| `apps/desktop/src/index.html` | HTML 入口页面 |
+| `apps/desktop/src/styles.css` | Tailwind CSS 样式源文件 |
+| `apps/desktop/src-tauri/` | Tauri v2 后端（Rust） |
+| `apps/desktop/src-tauri/src/lib.rs` | Rust 库入口，Tauri 命令注册 |
+| `apps/desktop/src-tauri/src/core_manager.rs` | core/ 模块门面（re-export，67 行） |
+| `apps/desktop/src-tauri/src/core/` | 9 个子模块（core_process, crypto, subscription, tun_manager, config_manager, config_sanitizer, secure_io, core_log, mod） |
+| `apps/desktop/src-tauri/src/config_manager.rs` | 配置文件读写与管理（1011 行） |
+| `apps/desktop/src-tauri/src/sys_proxy.rs` | 系统代理、TUN、防火墙等系统交互（961 行） |
+| `apps/desktop/src-tauri/src/tray.rs` | 系统托盘菜单与交互 |
+| `apps/desktop/src-tauri/src/updater.rs` | 内核更新 + 客户端更新 |
+| `apps/desktop/src-tauri/src/uwp_loopback.rs` | Windows UWP 回环代理解除 |
+| `apps/desktop/src-tauri/capabilities/` | Tauri v2 权限声明文件 |
+| `packages/shared/` | 共享包（Tauri IPC 命令名常量 SSOT） |
+| `packages/scripts/` | 开发脚本（i18n 完整性检查器） |
+| `pnpm-workspace.yaml` | pnpm monorepo 工作区配置 |
 | `.github/workflows/` | GitHub Actions CI/CD 工作流 |
 | `.semgrep.yml` | Semgrep 静态分析规则配置 |
 
@@ -420,17 +429,17 @@ npm run tauri dev
 npm run tauri build
 ```
 
-构建产物位于 `src-tauri/target/release/bundle/` 目录下：
+构建产物位于 `apps/desktop/src-tauri/target/release/bundle/` 目录下：
 
-| 平台 | 产物路径 | 格式 |
-|------|---------|------|
-| Windows | `src-tauri/target/release/bundle/msi/` | .msi |
-| Windows | `src-tauri/target/release/bundle/nsis/` | .exe |
-| macOS | `src-tauri/target/release/bundle/dmg/` | .dmg |
-| macOS | `src-tauri/target/release/bundle/macos/` | .app |
-| Linux | `src-tauri/target/release/bundle/deb/` | .deb |
-| Linux | `src-tauri/target/release/bundle/rpm/` | .rpm |
-| Linux | `src-tauri/target/release/bundle/appimage/` | .AppImage |
+| 平台 | 路径 | 格式 |
+|------|------|------|
+| Windows | `apps/desktop/src-tauri/target/release/bundle/msi/` | .msi |
+| Windows | `apps/desktop/src-tauri/target/release/bundle/nsis/` | .exe |
+| macOS | `apps/desktop/src-tauri/target/release/bundle/dmg/` | .dmg |
+| macOS | `apps/desktop/src-tauri/target/release/bundle/macos/` | .app |
+| Linux | `apps/desktop/src-tauri/target/release/bundle/deb/` | .deb |
+| Linux | `apps/desktop/src-tauri/target/release/bundle/rpm/` | .rpm |
+| Linux | `apps/desktop/src-tauri/target/release/bundle/appimage/` | .AppImage |
 
 ### 多平台构建矩阵
 
@@ -527,7 +536,7 @@ flowchart TD
 flowchart LR
     A["CI 构建触发"] --> B["下载 geoip.dat<br/>GeoIP 数据库"]
     A --> C["下载 geosite.dat<br/>GeoSite 规则集"]
-    B --> D["放置到<br/>src-tauri/bundled/"]
+    B --> D["放置到<br/>apps/desktop/src-tauri/bundled/"]
     C --> D
     D --> E["打包进 Full 版本"]
 
@@ -538,8 +547,8 @@ flowchart LR
 
 | 文件 | 说明 | 放置路径 |
 |------|------|---------|
-| `geoip.dat` | GeoIP 数据库，用于 IP 地理位置判断 | `src-tauri/bundled/geoip.dat` |
-| `geosite.dat` | GeoSite 规则集，用于域名分类匹配 | `src-tauri/bundled/geosite.dat` |
+| `geoip.dat` | GeoIP 数据库，用于 IP 地理位置判断 | `apps/desktop/src-tauri/bundled/geoip.dat` |
+| `geosite.dat` | GeoSite 规则集，用于域名分类匹配 | `apps/desktop/src-tauri/bundled/geosite.dat` |
 
 > 注意：Geo-Data 文件仅包含在 Full 版本中，Lite 版本不包含这些数据文件。
 
@@ -551,7 +560,7 @@ flowchart LR
 
 | 命令 | 说明 | 用途 |
 |------|------|------|
-| `npm run build:css` | 使用 Tailwind CSS CLI 编译样式 | 将 `src/styles.css` 编译为 `src/tailwind.css` |
+| `npm run build:css` | 使用 Tailwind CSS CLI 编译样式 | 将 `apps/desktop/src/styles.css` 编译为 `apps/desktop/src/tailwind.css` |
 | `npm run dev:css` | Tailwind CSS watch 模式 | 开发时实时编译样式 |
 | `npm run lint` | 运行 ESLint 检查 | 前端代码质量检查 |
 | `npm run test` | 运行 Vitest 单元测试 | 前端测试 |
@@ -595,7 +604,7 @@ npm run lint
 
 **配置详情：**
 - 目标文件：`*.js`（JavaScript 文件）
-- 忽略路径：构建产物目录及 `src-tauri/`
+- 忽略路径：构建产物目录及 `apps/desktop/src-tauri/`
 - 浏览器全局变量（只读）：`window`、`document`、`fetch`、`WebSocket`、`localStorage`
 - 自定义全局变量：`jsyaml`
 
@@ -675,7 +684,7 @@ cargo audit
 
 ```bash
 # 运行自定义规则
-semgrep --config .semgrep.yml src/ src-tauri/
+semgrep --config .semgrep.yml apps/desktop/src/ apps/desktop/src-tauri/
 
 # 运行默认规则集
 semgrep --config auto src/
@@ -739,7 +748,7 @@ registry = "sparse+https://mirrors.ustc.edu.cn/crates.io-index/"
 
 ### Q: macOS 构建时签名错误
 
-**A:** 如果没有 Apple Developer 账号，可以在 `src-tauri/tauri.conf.json` 中禁用签名：
+**A:** 如果没有 Apple Developer 账号，可以在 `apps/desktop/src-tauri/tauri.conf.json` 中禁用签名：
 
 ```json
 {
