@@ -146,7 +146,7 @@ Tauri v2 采用 Capability-based 权限模型。Zephyr 遵循最小权限原则�
 
 ### 已授予权限
 
-权限配置位于 `src-tauri/capabilities/default.json`：
+权限配置位于 `apps/desktop/src-tauri/capabilities/default.json`：
 
 ```json
 {
@@ -1516,7 +1516,7 @@ let secret: String = rand::rng()
 
 ### XSS 防护：escapeHtml + sanitizeHtml
 
-前端 `src/utils/sanitize.js` 模块提供了两个安全函数：
+前端 `apps/desktop/src/utils/sanitize.js` 模块提供了两个安全函数：
 
 #### escapeHtml — HTML 实体转义
 
@@ -1565,7 +1565,7 @@ return sanitized;
 
 ### 原型污染防护
 
-`src/ui/advanced.js` 中的 `deepMerge()` 函数用于动态配置引擎的 YAML 合并。该函数实现了多层原型污染防护：
+`apps/desktop/src/ui/advanced.js` 中的 `deepMerge()` 函数用于动态配置引擎的 YAML 合并。该函数实现了多层原型污染防护：
 
 ```javascript
 function deepMerge(target, source) {
@@ -1702,16 +1702,12 @@ if name.chars().any(|c| DANGEROUS_CHARS.contains(&c)) { return Err(...); }
 所有接受用户输入的 Tauri Commands 均通过 `rate_limit!` 宏进行速率限制，防止滥用和资源耗尽：
 
 ```rust
-// 速率限制宏 — 基于时间的冷却机制
+// 速率限制宏 — 基于 RateLimiter.check_rate_limit() 方法
 macro_rules! rate_limit {
-    ($state:expr, $key:expr, $cooldown_ms:expr) => {
-        let now = std::time::Instant::now();
-        if let Some(last) = $state.rate_limits.get($key) {
-            if now.duration_since(*last) < std::time::Duration::from_millis($cooldown_ms) {
-                return Err("rate limited".into());
-            }
+    ($limiter:expr, $cmd:expr, $ms:expr) => {
+        if !$limiter.check_rate_limit($cmd, $ms) {
+            return Err(format!("{} rate limited, please wait", $cmd));
         }
-        $state.rate_limits.insert($key.to_string(), now);
     };
 }
 ```
@@ -1891,11 +1887,11 @@ dependency-review:
 
 **Rust 文件密钥模式**：
 ```bash
-grep -rnE '(passwd|pwd)\S{0,5}\s*[:=]\s*["\x27].{8,}' src-tauri/src/
-grep -rnE '(passwd|pwd)\S{0,5}\s*[:=]\s*["\x27].{20,}' src-tauri/src/
-grep -rnE '(auth|bearer)\S{0,10}\s*[:=]\s*["\x27]' src-tauri/src/
-grep -rnE 'env::var\(\s*["\x27](PASSWORD|SECRET|TOKEN|API_KEY|PRIVATE_KEY)' src-tauri/src/
-grep -rnE '(password|secret|token|api_key|private_key)\s*[:=]\s*["\x27]' src-tauri/src/
+grep -rnE '(passwd|pwd)\S{0,5}\s*[:=]\s*["\x27].{8,}' apps/desktop/src-tauri/
+grep -rnE '(passwd|pwd)\S{0,5}\s*[:=]\s*["\x27].{20,}' apps/desktop/src-tauri/
+grep -rnE '(auth|bearer)\S{0,10}\s*[:=]\s*["\x27]' apps/desktop/src-tauri/
+grep -rnE 'env::var\(\s*["\x27](PASSWORD|SECRET|TOKEN|API_KEY|PRIVATE_KEY)' apps/desktop/src-tauri/
+grep -rnE '(password|secret|token|api_key|private_key)\s*[:=]\s*["\x27]' apps/desktop/src-tauri/
 ```
 
 **JavaScript 文件密钥模式**：
