@@ -1740,12 +1740,12 @@ macro_rules! rate_limit {
 
 ### CI/CD 安全流水线概览
 
-安全扫描流水线（`security.yml`）包含 **10 个独立 Job**，在每次推送、PR 和每日定时任务中触发。下图展示了各 Job 的执行顺序与职责：
+安全扫描流水线（`security.yml`）包含 **11 个独立 Job**，在每次推送、PR 和每日定时任务中触发。下图展示了各 Job 的执行顺序与职责：
 
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
 graph LR
-    subgraph Jobs["CI/CD 安全流水线 — 10 层扫描"]
+    subgraph Jobs["CI/CD 安全流水线 — 11 层扫描"]
         J1["Job 1<br/>cargo audit<br/>Rust CVE 漏洞扫描"]
         J2["Job 2<br/>cargo-deny<br/>许可证/来源检查"]
         J3["Job 3<br/>cargo clippy<br/>165 条 deny 规则"]
@@ -1756,9 +1756,10 @@ graph LR
         J8["Job 8<br/>自定义密钥检测脚本<br/>密钥泄露检测"]
         J9["Job 9<br/>tauri audit<br/>Tauri 配置审计"]
         J10["Job 10<br/>build verification<br/>构建 + 单元测试"]
+        J11["Job 11<br/>macOS build check<br/>x86_64 + aarch64"]
     end
 
-    J1 --> J2 --> J3 --> J4 --> J5 --> J6 --> J7 --> J8 --> J9 --> J10
+    J1 --> J2 --> J3 --> J4 --> J5 --> J6 --> J7 --> J8 --> J9 --> J10 --> J11
 
     style J1 fill:#e74c3c,stroke:#c0392b,color:#fff
     style J2 fill:#e67e22,stroke:#d35400,color:#fff
@@ -1770,6 +1771,7 @@ graph LR
     style J8 fill:#9b59b6,stroke:#8e44ad,color:#fff
     style J9 fill:#e91e63,stroke:#c2185b,color:#fff
     style J10 fill:#2c3e50,stroke:#1a252f,color:#fff
+    style J11 fill:#607d8b,stroke:#455a64,color:#fff
 ```
 
 ### 触发条件
@@ -1779,7 +1781,7 @@ graph LR
 
 ### Job 分组说明
 
-流水线的 10 个 Job 按技术栈分为三组：
+流水线的 11 个 Job 按技术栈分为三组：
 
 #### Rust 后端检查
 
@@ -1823,7 +1825,8 @@ graph LR
 | 7 | Semgrep SAST Scan | `semgrep --config auto --config .semgrep.yml` | 静态应用安全测试（官方标准规则 + 8 条自定义规则） |
 | 8 | Secret Detection | 自定义 grep 脚本 | 密钥和敏感信息泄露检测（grep 模式匹配） |
 | 9 | Tauri Security Audit | 自定义脚本 | Tauri 安全配置审计 |
-| 10 | Build Verification | `cargo build/test` | 构建验证 + 单元测试 |
+| 10 | Build Verification | `cargo build/test` + ESLint | 构建验证 + 单元测试 + JS 静态分析 |
+| 11 | macOS Build Check | `cargo check` (x86_64 + aarch64) | macOS 原生编译检查（ObjC 交叉编译） |
 
 ### Job 1：Rust 依赖漏洞扫描
 
