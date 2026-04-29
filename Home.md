@@ -68,7 +68,7 @@ graph LR
     C --> D["加密存储<br/>AES-256-GCM<br/>PBKDF2 100K 迭代"]
     D --> E["路径遍历防护<br/>5 轮 URL 解码<br/>9 步文件名净化"]
     E --> F["供应链安全<br/>SHA256 校验<br/>可信域名白名单"]
-    F --> G["CI/CD 扫描<br/>10 个安全 Job<br/>Semgrep + 自定义密钥检测脚本 + ESLint"]
+    F --> G["CI/CD 扫描<br/>11 个安全 Job<br/>Semgrep + 自定义密钥检测脚本 + ESLint + macOS 编译检查"]
 ```
 
 ### 外部依赖关系
@@ -122,7 +122,7 @@ graph TB
 - **安全优先** -- 多层纵深防御体系，从 CSP 策略到 CI/CD 自动化扫描，覆盖全攻击面。Fail-closed 设计：所有安全检查失败时拒绝操作，而非降级放行
 - **极简依赖** -- 零前端框架（无 React/Vue/Svelte），零图表库（原生 Canvas 2D），极致轻量。前端采用模块化架构，pnpm monorepo（apps/desktop + packages/shared），67 个 ES Module 文件
 - **跨平台一致** -- Windows / macOS / Linux 三平台统一代码库，差异化能力精准适配（Windows 注册表代理、macOS osascript 提权、Linux 多桌面环境检测）
-- **配置即代码** -- 所有安全策略通过 CI/CD 流水线强制执行，10 层自动化安全扫描确保策略不会被意外绕过
+- **配置即代码** -- 所有安全策略通过 CI/CD 流水线强制执行，11 层自动化安全扫描确保策略不会被意外绕过
 
 ---
 
