@@ -23,6 +23,7 @@
 - [全局快捷键](#全局快捷键)
 - [系统通知](#系统通知)
 - [客户端自动更新](#客户端自动更新)
+- [Prism Engine](#prism-engine)
 - [界面与体验](#界面与体验)
 
 ---
@@ -1287,6 +1288,77 @@ sequenceDiagram
 - **临时目录下载**：安装包下载到 `zephyr_update_{uuid}` 临时目录
 - **并发防护**：前端 `_updateCheckInProgress` 标志防止重复检查
 - **Markdown 安全**：Release Notes 通过内置 Markdown 渲染器转换，所有内容经过 `escapeHtml` 转义
+
+---
+
+## Prism Engine
+
+Zephyr 集成了 **Clash Prism Engine**，一个基于 `.prism.yaml` 声明式配置的规则引擎/插件系统。通过 5 个独立的 `clash-prism-*` crate 实现模块化架构。
+
+### 核心能力
+
+| 功能 | 说明 |
+|------|------|
+| **声明式规则引擎** | 通过 `.prism.yaml` 文件声明规则，支持条件匹配、变量模板、规则分组 |
+| **规则库** | 内置规则库管理（CRUD），支持从 URL 订阅导入，自动 YAML 安全清洗 |
+| **插件系统** | JavaScript 插件加载/卸载/调用，支持插件级沙箱权限控制 |
+| **脚本沙箱** | 完整的 JavaScript 沙箱运行时，九维资源限制（执行时间/内存/输出/日志/脚本大小/字符串长度/循环/递归） |
+| **智能路由** | 基于节点测试历史的自动选择，支持延迟/速度/稳定性多维评估 |
+| **自动故障转移** | 节点失败时自动切换，可配置阈值和重试策略 |
+| **配置热重载** | 通过 Mihomo REST API 实现配置无缝热重载 |
+| **速率限制** | 两套独立限流：原有命令（固定冷却时间）+ Prism 命令（滑动窗口：script_execute 10次/10s、rule_import_url 5次/10s） |
+| **配置验证** | 通过 `mihomo -t -f` 验证配置有效性，应用前预检 |
+
+### 技术架构
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
+graph TB
+    subgraph Crates["clash-prism-* Crates"]
+        CORE["clash-prism-core 0.1.4<br/>配置解析 + 规则引擎"]
+        EXT["clash-prism-extension 0.1.7<br/>扩展 + Watcher"]
+        PLUGIN["clash-prism-plugin 0.1.1<br/>插件加载器"]
+        SCRIPT["clash-prism-script 0.1.1<br/>脚本沙箱运行时"]
+        SMART["clash-prism-smart 0.1.1<br/>智能节点选择"]
+    end
+
+    subgraph ZephyrPrism["Zephyr 集成层"]
+        HOST["host.rs<br/>PrismHost trait 桥接"]
+        CMDS["prism/ 11 个子模块<br/>67 个 Tauri Commands"]
+        TESTS["prism_tests.rs<br/>119 个单元测试"]
+    end
+
+    subgraph Frontend["前端"]
+        PRISM_UI["ui/prism.js<br/>Engine 控制层"]
+        RULE_LIB["ui/rule-library.js<br/>规则库管理"]
+        PLUGINS["ui/plugins.js<br/>插件管理"]
+        EDITOR["ui/editor/<br/>CodeMirror 6 编辑器"]
+    end
+
+    CORE --> EXT
+    EXT --> PLUGIN
+    EXT --> SCRIPT
+    EXT --> SMART
+    HOST --> EXT
+    CMDS --> HOST
+    PRISM_UI -->|"invoke"| CMDS
+    RULE_LIB -->|"invoke"| CMDS
+    PLUGINS -->|"invoke"| CMDS
+```
+
+### 安全设计
+
+| 安全措施 | 实现 |
+|---------|------|
+| **文件名净化** | `sanitize_filename` — URL 解码 + 拒绝 `/ \ .. \0` + `sanitize_base_filename` |
+| **输入大小限制** | `check_input_size` — 10MB 硬上限 |
+| **插件 ID 验证** | `validate_plugin_id` — URL 解码 + 128 字符 + 路径分隔符拒绝 |
+| **YAML 清洗** | `remove_dangerous_keys` — 导入规则时剥离危险 key |
+| **沙箱默认安全** | `SandboxConfig::strict()` — network/filesystem/child_process/workers 全部关闭 |
+| **资源限制** | `ScriptLimits` — 执行时间/内存/输出/日志/脚本大小/字符串/循环/递归 九维限制 |
+| **配置验证** | `validate_config` — 通过 `mihomo -t -f` 验证 |
+| **URL 验证** | `validate_subscription_url_with_ip` — DNS 解析 + IP pinning |
+| **文件大小限制** | `MAX_RESPONSE_SIZE` — 读取文件大小检查 |
 
 ---
 
