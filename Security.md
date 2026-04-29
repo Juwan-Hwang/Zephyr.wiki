@@ -173,10 +173,8 @@ Tauri v2 采用 Capability-based 权限模型。Zephyr 遵循最小权限原则�
     "core:tray:default",
     "core:resources:default",
     "core:app:default",
-    "dialog:allow-message",
-    "notification:allow-notify",
-    "global-shortcut:allow-register",
-    "global-shortcut:allow-unregister"
+    "core:window:allow-set-title",
+    "dialog:allow-message"
   ]
 }
 ```
@@ -185,14 +183,14 @@ Tauri v2 采用 Capability-based 权限模型。Zephyr 遵循最小权限原则�
 
 | 类别 | 已授予权限 | 用途 |
 |------|-----------|------|
-| **窗口管理** | close, start-dragging, minimize, maximize, hide, show, set-focus, is-visible | 无边框窗口的基本交互 + 可见性查询 |
+| **窗口管理** | close, start-dragging, minimize, maximize, hide, show, set-focus, is-visible, set-title | 无边框窗口的基本交互 + 可见性查询 + 标题设置 |
 | **系统托盘** | tray:default | 托盘图标与菜单管理 |
 | **事件系统** | listen, unlisten | 前端监听后端事件（单向接收） |
 | **开机自启** | enable, disable, is-enabled | 用户主动控制的自启管理 |
 | **对话框** | message | 显示提示对话框（仅消息类型） |
-| **系统通知** | notify | 发送原生 OS 通知（速率限制 1s） |
-| **全局快捷键** | register, unregister | 注册/注销全局快捷键（速率限制 500ms） |
 | **资源访问** | image, menu, resources, app, opener | 读取应用内置资源 + 打开外部链接 |
+
+> **注意**：系统通知（`notification:allow-notify`）和全局快捷键（`global-shortcut:allow-register/unregister`）权限已从 capabilities 中移除。这些功能现在通过 Rust 内部函数直接调用（`os_notification` 和 `global_shortcut` 模块），不再经过 Tauri 插件系统，从而减少了 capabilities 攻击面。
 
 ### 关键未授予权限
 
@@ -1699,7 +1697,11 @@ if name.chars().any(|c| DANGEROUS_CHARS.contains(&c)) { return Err(...); }
 
 ## 第十二层：速率限制
 
-所有接受用户输入的 Tauri Commands 均通过 `rate_limit!` 宏进行速率限制，防止滥用和资源耗尽：
+Zephyr 实现了两套独立的速率限制机制，分别用于原有命令和 Prism Engine 命令：
+
+### 原有命令 — `rate_limit!` 宏
+
+基于 `RateLimiter.check_rate_limit()` 方法的固定冷却时间限制：
 
 ```rust
 // 速率限制宏 — 基于 RateLimiter.check_rate_limit() 方法
@@ -1717,8 +1719,16 @@ macro_rules! rate_limit {
 | `rate_limited_send_notification` | 1000ms | OS 通知，防止通知轰炸 |
 | `rate_limited_register_shortcut` | 500ms | 全局快捷键注册 |
 | `rate_limited_unregister_shortcut` | 500ms | 全局快捷键注销 |
-| `rate_limited_open_url` | 500ms | 打开外部链接 |
-| `rate_limited_show_message` | 500ms | 显示对话框 |
+| `download_sub` | 5000ms | 订阅下载 |
+
+### Prism Engine — 滑动窗口速率限制器
+
+`prism/rate_limiter.rs` 实现了多 key 滑动窗口速率限制器，支持 `max_calls / window` 配置：
+
+| 命令 | 限制 | 说明 |
+|------|------|------|
+| `script_execute` | 10 次 / 10s | 脚本执行，防止沙箱资源耗尽 |
+| `rule_import_url` | 5 次 / 10s | URL 规则导入，防止 SSRF 滥用 |
 
 ---
 
@@ -1738,7 +1748,7 @@ graph LR
     subgraph Jobs["CI/CD 安全流水线 — 10 层扫描"]
         J1["Job 1<br/>cargo audit<br/>Rust CVE 漏洞扫描"]
         J2["Job 2<br/>cargo-deny<br/>许可证/来源检查"]
-        J3["Job 3<br/>cargo clippy<br/>100+ 条 deny 规则"]
+        J3["Job 3<br/>cargo clippy<br/>165 条 deny 规则"]
         J4["Job 4<br/>cargo fmt<br/>代码格式检查"]
         J5["Job 5<br/>npm audit<br/>前端依赖审计"]
         J6["Job 6<br/>dependency-review<br/>PR 依赖审查"]
@@ -1777,7 +1787,7 @@ graph LR
 |---|---|---|---|
 | rust-dependency-audit | cargo-audit | Rust Advisory Database 漏洞扫描 | security.yml:39-43 |
 | cargo-deny | cargo-deny + deny.toml | 许可证/禁令/来源合规检查 | security.yml:44-47 |
-| rust-clippy | clippy | 100+ 条 deny 级别规则（7 层分类） | security.yml + Cargo.toml [lints.clippy] |
+| rust-clippy | clippy | 165 条 deny 级别规则（7 层分类） | security.yml + Cargo.toml [lints.clippy] |
 | rust-fmt | rustfmt | 代码格式检查 | security.yml |
 
 #### 前端 JS 检查
@@ -1787,6 +1797,7 @@ graph LR
 | frontend-audit | npm audit --omit=dev --audit-level=moderate | 生产依赖漏洞扫描 | security.yml:133 |
 | dependency-review | GitHub Actions | PR 依赖变更审查 | security.yml |
 | build-verification | npm run build | 前端构建验证 | security.yml |
+| eslint | pnpm --filter @zephyr/desktop lint | ESLint 静态分析（100+ 规则） | security.yml |
 
 #### 安全与审计检查
 
@@ -1805,7 +1816,7 @@ graph LR
 |---|---------|------|---------|
 | 1 | Rust Dependency Audit | `cargo audit` | Rust 依赖中的已知 CVE 漏洞 |
 | 2 | Cargo Deny Check | `cargo-deny` | 许可证合规、重复 crate、来源验证 |
-| 3 | Rust Clippy | `cargo clippy` | 100+ 条 deny 级别规则（7 层分类） |
+| 3 | Rust Clippy | `cargo clippy` | 165 条 deny 级别规则（7 层分类） |
 | 4 | Rust Format Check | `cargo fmt` | 代码格式化一致性 |
 | 5 | Frontend Dependency Audit | `npm audit` | 前端依赖漏洞（moderate 级别阻断） |
 | 6 | Dependency Review | `dependency-review-action` | PR 依赖变更审查（拒绝 GPL/AGPL） |
@@ -1833,13 +1844,13 @@ rust-dependency-audit:
 
 使用项目根目录的 `deny.toml` 配置文件执行检查（详见[依赖许可证治理](#依赖许可证治理)）。
 
-### Job 3：Rust Clippy（100+ 条 deny 规则）
+### Job 3：Rust Clippy（165 条 deny 规则）
 
 ```bash
 cargo clippy --all-targets -- -D warnings
 ```
 
-Clippy 规则通过 `Cargo.toml` 的 `[lints.clippy]` 配置（100+ 条 deny 级别），CI 仅需 `-D warnings` 即可执行全部规则。`.clippy.toml` 额外配置 `avoid-breaking-exported-api = true` 和 `cognitive-complexity-threshold = 25`。
+Clippy 规则通过 `Cargo.toml` 的 `[lints.clippy]` 配置（165 条 deny 级别），CI 仅需 `-D warnings` 即可执行全部规则。`.clippy.toml` 额外配置 `avoid-breaking-exported-api = true` 和 `cognitive-complexity-threshold = 25`。
 
 | 规则类别 | 数量 | 安全价值 |
 |---------|------|---------|
@@ -2046,6 +2057,7 @@ allow = [
     "MPL-2.0",
     "LGPL-3.0",    # Tauri / gtk-rs 生态所需
     "0BSD",
+    "CC0-1.0",      # notify (via clash-prism-core) — FSF-approved public-domain dedication
 ]
 
 [bans]
@@ -2070,7 +2082,7 @@ unknown-git = "deny"
 
 #### 许可证白名单
 
-仅允许以下 13 种宽松许可证，LGPL-3.0 为 Tauri/gtk-rs 生态特例。Source: `deny.toml:13-28`
+仅允许以下 14 种宽松许可证，LGPL-3.0 为 Tauri/gtk-rs 生态特例。Source: `deny.toml:13-28`
 
 | 许可证 | 说明 |
 |--------|------|
@@ -2087,6 +2099,7 @@ unknown-git = "deny"
 | MPL-2.0 | Mozilla 公共许可证 2.0 |
 | LGPL-3.0 | Tauri / GTK 生态系统所需 |
 | 0BSD | 零条款 BSD（功能等同公共领域） |
+| CC0-1.0 | 公共领域奉献（notify crate，via clash-prism-core） |
 
 #### 禁令策略
 
