@@ -332,13 +332,13 @@ graph LR
 
 ### Rust 代码规范 (Clippy)
 
-项目采用**分层 Clippy 严格配置**，通过 `Cargo.toml` 的 `[lints.clippy]` 和 `.clippy.toml` 强制执行 **100+ 条 deny 级别规则**。所有规则分为 7 层，从正确性/安全性到性能优化逐层递进。CI 中通过 `cargo clippy --all-targets -- -D warnings` 执行，任何违规都会导致构建失败。
+项目采用**分层 Clippy 严格配置**，通过 `Cargo.toml` 的 `[lints.clippy]` 和 `.clippy.toml` 强制执行 **165 条 deny 级别规则**。所有规则分为 7 层，从正确性/安全性到性能优化逐层递进。CI 中通过 `cargo clippy --all-targets -- -D warnings` 执行，任何违规都会导致构建失败。
 
 #### 配置文件
 
 | 文件 | 作用 |
 |------|------|
-| `apps/desktop/src-tauri/Cargo.toml` `[lints.clippy]` | 100+ 条 deny 级别 Clippy 规则（主要配置） |
+| `apps/desktop/src-tauri/Cargo.toml` `[lints.clippy]` | 165 条 deny 级别 Clippy 规则（主要配置） |
 | `.clippy.toml` | 全局 Clippy 配置：`avoid-breaking-exported-api = true`、`cognitive-complexity-threshold = 25` |
 
 #### 第一层：正确性 & 安全性（16 条）
@@ -594,6 +594,7 @@ allow = [
   "MPL-2.0",
   "LGPL-3.0",
   "0BSD",
+  "CC0-1.0",      # notify (via clash-prism-core)
   "Unicode-3.0",
 ]
 
@@ -632,6 +633,7 @@ deny.toml 的 `[licenses]` 部分仅配置了 `allow` 白名单，未设置 `unl
 | OpenSSL | 宽松 | OpenSSL 加密库许可证 |
 | MPL-2.0 | 弱 Copyleft | Mozilla 公共许可证，文件级 Copyleft |
 | LGPL-3.0 | 弱 Copyleft | 允许动态链接的 Copyleft（用于 GTK 系统库） |
+| CC0-1.0 | 公共领域 | 公共领域奉献（notify crate，via clash-prism-core） |
 
 > **注意**：`MPL-2.0` 和 `LGPL-3.0` 属于弱 Copyleft 许可证，仅在特定场景下被允许。MPL-2.0 仅在文件级别有 Copyleft 要求，LGPL-3.0 则是因为 GTK 系统库的依赖需要。
 
