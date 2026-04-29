@@ -34,7 +34,7 @@ graph TB
     subgraph Frontend["前端层 (Frontend Layer)"]
         direction LR
         main_js["main.js<br/>应用入口"]
-        ui_js["apps/desktop/src/ui/<br/>29 个 UI 模块"]
+        ui_js["apps/desktop/src/ui/<br/>33 个 UI 模块"]
         api_js["api.js<br/>API 封装"]
         ws_js["websocket.js<br/>流量监控"]
         chart_js["modules/traffic-chart.js<br/>图表渲染"]
@@ -496,10 +496,14 @@ Zephyr 前端采用**模块化架构**，将 UI 逻辑拆分为独立的 ES Modu
 
 | 模块 | 文件 | 行数 | 职责 |
 |------|------|------|------|
-| **settings.js** | 设置管理 | ~1497 行 | 设置页面所有交互逻辑 |
+| **settings.js** | 设置管理 | ~1100 行 | 设置页面主逻辑（已拆分子模块：subscriptions, theme, tunnels） |
 | **proxies.js** | 代理管理 | ~827 行 | 代理组、节点选择、延迟测试 |
 | **logs.js** | 日志查看 | ~692 行 | Mihomo 内核日志实时查看、搜索、自动滚动 |
 | **advanced.js** | 高级设置 | ~506 行 | 自定义参数、动态配置引擎 |
+| **rule-library.js** | 规则库 | ~1675 行 | Prism 规则库 CRUD、订阅导入、YAML 清洗 |
+| **plugins-smart.js** | 智能插件 | ~595 行 | Prism 智能节点选择插件 |
+| **plugins.js** | 插件管理 | ~437 行 | Prism 插件加载与管理 |
+| **prism.js** | Prism 引擎 | ~484 行 | Prism Engine 前端控制层 |
 | **state.js** | 状态管理 | ~352 行 | 基于 Proxy 的响应式状态管理，localStorage 持久化 |
 | **events.js** | 事件总线 | ~214 行 | EventBus 事件系统，通配符监听，内存泄漏防护 |
 | **navigation.js** | 导航控制 | — | 页面路由与 Tab 切换 |
@@ -509,7 +513,7 @@ Zephyr 前端采用**模块化架构**，将 UI 逻辑拆分为独立的 ES Modu
 | **os-notification.js** | 系统通知 | ~25 行 | 原生 OS 通知封装 |
 | **bind.js** | 响应式绑定 | ~61 行 | `bind()` + `bindAll()` 高性能响应式 DOM 绑定（~100 bytes/binding） |
 | **tun.js** | TUN 控制 | — | TUN 模式切换逻辑 |
-| **theme.js** | 主题管理 | — | 主题色、透明度、暗色模式 |
+| **theme.js** | 主题管理 | — | 主题色、透明度、暗色模式（已拆分至 settings/theme.js） |
 | **modes.js** | 运行模式 | — | Global/Rule/Direct 模式切换 |
 | **dns.js** | DNS 管理 | — | DNS 重写规则管理 |
 | **tray.js** | 托盘交互 | — | 系统托盘事件处理 |
@@ -526,7 +530,7 @@ Zephyr 前端采用**模块化架构**，将 UI 逻辑拆分为独立的 ES Modu
 
 | 模块 | 文件 | 行数 | 职责 |
 |------|------|------|------|
-| **sanitize.js** | 安全防护 | ~231 行 | `escapeHtml()` + `sanitizeHtml()` 白名单 HTML 清理器 |
+| **sanitize.js** | 安全防护 | ~231 行 | `escapeHtml()` + `escapeAttr()` + `sanitizeHtml()` 白名单 HTML 清理器 |
 | **logger.js** | 日志工具 | ~237 行 | 前端 console 日志分级输出 |
 | **format.js** | 格式化 | — | 文件大小、时间、流量数据格式化 |
 | **debounce.js** | 防抖 | — | 函数防抖 |
@@ -540,6 +544,9 @@ Zephyr 前端采用**模块化架构**，将 UI 逻辑拆分为独立的 ES Modu
 | **color.js** | 颜色工具 | — | 颜色转换与处理 |
 | **intl-cache.js** | 国际化缓存 | — | Intl 格式化缓存 |
 | **array.js** | 数组工具 | — | 数组操作辅助函数 |
+| **virtual-scroll.js** | 虚拟滚动 | ~438 行 | 大列表虚拟滚动渲染（Prism 规则库等场景） |
+| **context-menu.js** | 右键菜单 | ~145 行 | 自定义上下文菜单组件 |
+| **rule-utils.js** | 规则工具 | — | 规则格式转换与处理辅助函数 |
 
 #### 共享包（packages/shared/）
 
@@ -659,7 +666,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 
 ## Tauri Commands 分类表
 
-以下列出 Zephyr 注册的所有 Tauri Commands（49 个），按功能分为 11 组。
+以下列出 Zephyr 注册的所有 Tauri Commands（127 个），按功能分为 19 组。其中第 1～11 组为原有命令（46 个），第 12～19 组为 Prism Engine 命令（81 个）。
 
 ### 1. 核心管理 (Core Management)
 
@@ -756,7 +763,90 @@ fn obfuscate_string(plaintext: &str) -> String {
 | `update_client` | `version, asset_url, sha256` | `Result<(), String>` | 下载并打开安装包 |
 | `get_app_version` | -- | `String` | 返回当前版本号 |
 
-### 11. 命令限流矩阵
+### 12. Prism 核心 (Prism Core)
+
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `prism_apply` | `config` | `Result<ApplyResult, String>` | 应用 Prism 配置 |
+| `prism_validate_config` | `config` | `Result<bool, String>` | 验证 Prism 配置有效性 |
+| `prism_get_status` | -- | `Result<PrismStatus, String>` | 获取 Prism Engine 状态 |
+| `prism_get_config` | -- | `Result<Value, String>` | 获取当前 Prism 配置 |
+| `prism_save_config` | `config` | `Result<(), String>` | 保存 Prism 配置到磁盘 |
+| `prism_reset` | -- | `Result<(), String>` | 重置 Prism Engine |
+| `prism_get_last_trace` | -- | `Result<Value, String>` | 获取上次 apply 的 trace |
+| `prism_resolve_variables` | `config` | `Result<Value, String>` | 解析模板变量 |
+
+### 13. Prism 规则库 (Rule Library)
+
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `rule_list` | -- | `Result<Vec<RuleFileInfo>, String>` | 列出所有规则文件 |
+| `rule_read` | `name` | `Result<String, String>` | 读取规则文件内容 |
+| `rule_create` | `name, content` | `Result<(), String>` | 创建规则文件 |
+| `rule_update` | `filename, content` | `Result<(), String>` | 更新规则文件 |
+| `rule_delete` | `filename` | `Result<(), String>` | 删除规则文件 |
+| `rule_rename` | `old_filename, new_filename` | `Result<(), String>` | 重命名规则文件 |
+| `rule_import_text` | `name, content, format` | `Result<ImportResult, String>` | 从文本导入规则 |
+| `rule_import_from_url` | `name, url` | `Result<ImportResult, String>` | 从 URL 导入规则 |
+
+### 14. Prism 插件 (Plugins)
+
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `plugin_list` | -- | `Result<Vec<PluginInfo>, String>` | 列出已加载插件 |
+| `plugin_load` | `plugin_id, script, config` | `Result<PluginInfo, String>` | 加载插件 |
+| `plugin_unload` | `plugin_id` | `Result<(), String>` | 卸载插件 |
+| `plugin_reload` | `plugin_id` | `Result<PluginInfo, String>` | 重新加载插件 |
+| `plugin_get_info` | `plugin_id` | `Result<PluginInfo, String>` | 获取插件信息 |
+| `plugin_call` | `plugin_id, method, args` | `Result<Value, String>` | 调用插件方法 |
+
+### 15. Prism 脚本沙箱 (Script Sandbox)
+
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `script_execute` | `script, script_name` | `Result<Value, String>` | 执行脚本（沙箱内） |
+| `script_validate` | `script` | `Result<bool, String>` | 验证脚本安全性 |
+| `script_get_sandbox` | -- | `Result<Value, String>` | 获取沙箱配置 |
+| `script_set_sandbox` | `allow_network, allow_filesystem, allow_child_process, allow_workers` | `Result<(), String>` | 设置沙箱配置 |
+| `script_get_limits` | -- | `Result<Value, String>` | 获取脚本资源限制 |
+| `script_set_limits` | `max_execution_time_ms?, max_memory_bytes?, max_loop_iterations?, max_recursion_depth?` | `Result<(), String>` | 设置脚本资源限制 |
+| `script_grant_plugin` | `plugin_id, allow_network, allow_filesystem` | `Result<(), String>` | 授予插件沙箱权限 |
+| `script_revoke_plugin` | `plugin_id` | `Result<(), String>` | 撤销插件沙箱权限 |
+| `script_check_plugin_permission` | `plugin_id, permission` | `Result<bool, String>` | 检查插件权限 |
+| `script_is_sandbox_safe` | -- | `Result<bool, String>` | 检查沙箱安全状态 |
+
+### 16. Prism 智能路由 (Smart Routing)
+
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `smart_get_config` | -- | `Result<Value, String>` | 获取智能路由配置 |
+| `smart_set_config` | `config` | `Result<(), String>` | 设置智能路由配置 |
+| `smart_get_history` | -- | `Result<Value, String>` | 获取节点测试历史 |
+| `smart_clear_history` | -- | `Result<(), String>` | 清除节点测试历史 |
+| `smart_validate_config` | -- | `Result<Vec<String>, String>` | 验证智能路由配置 |
+
+### 17. Prism Failover
+
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `failover_get_status` | -- | `Result<Value, String>` | 获取 failover 状态 |
+| `failover_reset` | -- | `Result<(), String>` | 重置 failover 计数器 |
+| `failover_get_config` | -- | `Result<Value, String>` | 获取 failover 配置 |
+| `failover_set_config` | `config` | `Result<(), String>` | 设置 failover 配置 |
+
+### 18. Prism KV 存储 & Trace
+
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `kv_get` | `key` | `Result<Option<String>, String>` | 读取 KV 值 |
+| `kv_set` | `key, value` | `Result<(), String>` | 写入 KV 值 |
+| `kv_delete` | `key` | `Result<(), String>` | 删除 KV 值 |
+| `kv_list` | -- | `Result<Vec<String>, String>` | 列出所有 key |
+| `kv_clear` | -- | `Result<(), String>` | 清空 KV 存储 |
+| `prism_get_trace` | `config` | `Result<Value, String>` | 获取配置 trace（不应用） |
+| `prism_get_rule_groups` | `config` | `Result<Value, String>` | 获取规则分组 |
+
+### 19. 命令限流矩阵
 
 | 命令 | 冷却时间 | 防护目标 |
 |------|---------|---------|
@@ -1022,7 +1112,7 @@ graph TD
 
 ## Rust 后端模块详解
 
-Rust 后端由 7 个模块组成，各司其职，共同构成 Zephyr 的核心引擎。
+Rust 后端由 8 个模块组成，各司其职，共同构成 Zephyr 的核心引擎。
 
 ### 模块依赖关系
 
@@ -1030,6 +1120,7 @@ Rust 后端由 7 个模块组成，各司其职，共同构成 Zephyr 的核心�
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
 graph TB
     LIB["lib.rs<br/>应用入口<br/>命令注册<br/>状态管理"] --> CM["apps/desktop/src-tauri/src/core_manager.rs<br/>→ core/ 模块<br/>（9 个子模块）"]
+    LIB --> PRISM["apps/desktop/src-tauri/src/prism.rs<br/>→ prism/ 模块<br/>（12 个子文件，2504 行）<br/>Prism Engine 集成"]
     DL["apps/desktop/src-tauri/src/deep_link.rs<br/>Deep Link<br/>URL 协议"]
     GS["apps/desktop/src-tauri/src/global_shortcut.rs<br/>全局快捷键"]
     ON["apps/desktop/src-tauri/src/os_notification.rs<br/>系统通知"]
@@ -1064,6 +1155,7 @@ graph TB
     style TR fill:#f3e5f5,stroke:#6a1b9a,color:#4a148c
     style UP fill:#e0f7fa,stroke:#00695c,color:#004d40
     style UWP fill:#efebe9,stroke:#4e342e,color:#3e2723
+    style PRISM fill:#e8eaf6,stroke:#283593,color:#1a237e
 ```
 
 ### lib.rs -- 应用入口与生命周期
@@ -1073,7 +1165,7 @@ graph TB
 | 职责 | 说明 |
 |------|------|
 | 应用入口 | `run()` 函数构建 Tauri 应用并启动事件循环 |
-| 命令注册 | 注册 49 个 Tauri Commands 到 Tauri IPC |
+| 命令注册 | 注册 127 个 Tauri Commands 到 Tauri IPC |
 | 状态管理 | 初始化并注入 `MihomoState`、`TrayState`、`RateLimiter` |
 | 窗口事件 | 处理关闭到托盘、拖拽导入等窗口级事件 |
 | Panic Hook | 全局 panic 捕获，确保异常时清理 Mihomo 进程 |
@@ -1091,7 +1183,7 @@ flowchart TD
     C --> D["初始化 MihomoState<br/>CoreData (进程状态)<br/>+ AppPaths (路径集合)"]
     D --> E["初始化 TrayState<br/>TrayMenuState (托盘菜单状态)"]
     E --> F["初始化 RateLimiter<br/>命令限流器"]
-    F --> G["注册 49 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / Deep Link<br/>全局快捷键 / 系统通知<br/>客户端更新 / 设置"]
+    F --> G["注册 127 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / Deep Link<br/>全局快捷键 / 系统通知<br/>客户端更新 / 设置<br/>Prism Engine（81 个命令）"]
     G --> H["设置窗口事件<br/>CloseRequested → 隐藏到托盘<br/>DragDrop → 导入 YAML 配置"]
     H --> I{"平台检测"}
     I -->|"Windows / macOS"| J["创建无边框窗口<br/>自定义标题栏 + 拖拽区域"]
@@ -1118,7 +1210,7 @@ flowchart TD
 
 | 子模块 | 行数 | 职责 |
 |--------|------|------|
-| `core_process.rs` | ~1020 | 进程管理（启动/停止/版本检测/二进制替换） |
+| `core_process.rs` | ~1200 | 进程管理（启动/停止/版本检测/二进制替换/健康检查/端口等待） |
 | `crypto.rs` | ~515 | AES-256-GCM 加密、PBKDF2 密钥派生、机器指纹 |
 | `subscription.rs` | ~472 | 订阅下载、SSRF 防护、DNS pinning |
 | `tun_manager.rs` | ~461 | TUN 模式管理、权限提升、进程清理 |
@@ -1133,6 +1225,27 @@ flowchart TD
 pub mod core;
 pub use core::*;
 ```
+
+### prism.rs → prism/ 模块
+
+`prism.rs`（290 行）是 Prism Engine 的入口模块，桥接 `clash-prism-*` crate 到 Zephyr。`prism/` 子目录包含 12 个子文件（共 2,504 行），实现完整的规则引擎、插件系统、脚本沙箱、智能路由和速率限制。
+
+| 子模块 | 行数 | 职责 |
+|--------|------|------|
+| `commands_core.rs` | ~298 | Prism 核心命令（apply/validate/status/config/watch/trace） |
+| `rule_library.rs` | ~422 | 规则库 CRUD、订阅导入、YAML 清洗 |
+| `smart_commands.rs` | ~258 | 智能节点选择（配置/历史/验证/EMA 评分） |
+| `plugin_commands.rs` | ~247 | 插件加载/卸载/调用/权限检查 |
+| `script_commands.rs` | ~216 | 脚本沙箱（执行/验证/权限/资源限制） |
+| `types.rs` | ~335 | 类型定义、输入验证（sanitize_filename/validate_plugin_id/check_input_size） |
+| `host.rs` | ~297 | PrismHost trait 实现（桥接 Zephyr 状态到 Prism Engine） |
+| `rate_limiter.rs` | ~130 | 滑动窗口速率限制器（script_execute 10次/10s、rule_import_url 5次/10s） |
+| `rule_groups.rs` | ~122 | 规则分组解析 |
+| `failover_commands.rs` | ~87 | 自动故障转移 |
+| `kv_commands.rs` | ~47 | 键值存储 |
+| `trace_commands.rs` | ~25 | 配置 trace |
+
+此外，`prism_tests.rs`（1,361 行，119 个测试）提供完整的单元测试覆盖。
 
 ### config_manager.rs -- 配置管理
 
@@ -1203,7 +1316,7 @@ flowchart TD
 
 ## 前端架构
 
-Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，采用**模块化架构**，项目结构为 pnpm monorepo（`apps/desktop` + `packages/shared`），由 51 个 ES Module 文件组成（5 个核心模块 + 29 个 UI 模块 + 2 个功能模块 + 14 个工具模块 + 1 个共享包）。
+Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，采用**模块化架构**，项目结构为 pnpm monorepo（`apps/desktop` + `packages/shared`），由 67 个 ES Module 文件组成（5 个核心模块 + 33 个 UI 模块 + 2 个功能模块 + 17 个工具模块 + 1 个共享包）。
 
 ### api.js -- API 调用层
 
@@ -1242,13 +1355,13 @@ graph TD
     MAIN["main.js<br/>应用入口<br/>~225 行"] --> API["api.js<br/>IPC 桥接 + API<br/>~504 行"]
     MAIN --> I18N["i18n.js<br/>国际化<br/>~1019 行"]
     MAIN --> WS["websocket.js<br/>流量监控<br/>~406 行"]
-    MAIN --> UI["apps/desktop/src/ui/<br/>29 个 UI 模块"]
+    MAIN --> UI["apps/desktop/src/ui/<br/>33 个 UI 模块"]
     MAIN --> CONN["modules/connections.js<br/>连接监控（懒加载）<br/>~1134 行"]
     MAIN --> LOGS["ui/logs.js<br/>日志查看（懒加载）<br/>~692 行"]
 
     UI -->|"import"| API
     UI -->|"import"| RULES["rules.js<br/>规则转换<br/>~98 行"]
-    UI -->|"import"| UTILS["src/utils/<br/>14 个工具模块"]
+    UI -->|"import"| UTILS["apps/desktop/src/utils/<br/>17 个工具模块"]
     CONN -->|"import"| API
     LOGS -->|"import"| API
 
