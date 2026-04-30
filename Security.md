@@ -867,6 +867,11 @@ for i in 0..archive.len() {
     if name.contains("..") || name.starts_with('/') || name.starts_with('\\') {
         return Err(format!("Malicious ZIP path detected: {}", name));
     }
+
+    // 拒绝符号链接（防止通过 symlink 实现任意文件写入）
+    if file.is_symlink() {
+        continue; // 跳过符号链接条目
+    }
     // ...
 }
 
@@ -878,7 +883,28 @@ for entry in archive.entries()? {
     if path_str.contains("..") || path_str.starts_with('/') {
         return Err(format!("Malicious TAR path detected: {}", path_str));
     }
+
+    // 拒绝符号链接和硬链接
+    let header = entry.header();
+    if header.entry_type().is_symlink() || header.entry_type().is_hard_link() {
+        return Err("Symlinks and hard links are not allowed in archives".into());
+    }
     // ...
+}
+```
+
+### 5.5 压缩炸弹检测
+
+GZIP 解压时检测可疑压缩比，防止资源耗尽攻击：
+
+```rust
+const MAX_COMPRESSION_RATIO: usize = 200;
+
+// 在 GZIP 解压循环中检查压缩比
+let decompressed_size = /* ... */;
+let compressed_size = /* ... */;
+if compressed_size > 0 && decompressed_size / compressed_size > MAX_COMPRESSION_RATIO {
+    return Err("Suspicious compression ratio detected (possible zip bomb)".into());
 }
 ```
 
@@ -1068,14 +1094,14 @@ sequenceDiagram
     SHA-->>UC: 校验通过
 
     UC->>Extract: 解压到临时文件
-    Note right of Extract: ZIP/TAR 路径遍历检查<br/>GZ 解压 200MB 限制<br/>临时文件: {name}_{uuid}.tmp
+    Note right of Extract: ZIP/TAR 路径遍历检查<br/>符号链接/硬链接拒绝<br/>GZ 解压 200MB 限制<br/>GZIP 压缩炸弹检测 (200:1)<br/>临时文件: {name}_{uuid}.tmp
     Extract-->>UC: 解压完成
 
     UC->>Core: 停止当前内核
     Core-->>UC: 内核已停止
 
-    UC->>UC: 替换二进制文件
-    Note right of UC: rename() 优先<br/>失败则 copy()<br/>最多 5 次重试<br/>每次间隔 500ms
+    UC->>UC: 原子替换二进制文件
+    Note right of UC: 旧二进制 → 备份<br/>新二进制 → 目标<br/>启动验证 → 失败回滚
 
     UC->>Core: 重启内核
     Core-->>UC: 内核已启动
@@ -1379,11 +1405,12 @@ flowchart TD
 #[cfg(unix)]
 {
     use std::os::unix::fs::PermissionsExt;
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+        .map_err(|e| format!("Failed to set file permissions: {}", e))?;
 }
 ```
 
-`0o600`（`rw-------`）：仅文件所有者可读写，其他用户无任何权限。
+`0o600`（`rw-------`）：仅文件所有者可读写，其他用户无任何权限。权限设置失败时返回错误而非静默忽略。
 
 #### Windows
 
