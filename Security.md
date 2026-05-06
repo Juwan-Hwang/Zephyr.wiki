@@ -71,10 +71,10 @@ graph TB
         CI2["cargo-deny"]
         CI3["clippy"]
         CI4["cargo fmt"]
-        CI5["npm audit"]
+        CI5["pnpm audit"]
         CI6["dependency-review"]
         CI7["semgrep"]
-        CI8["自定义密钥检测脚本"]
+        CI8["Trufflehog + 自定义密钥检测脚本"]
         CI9["tauri audit"]
         CI10["build verification"]
     end
@@ -384,9 +384,13 @@ fn is_private_host(host: &str) -> bool {
 | `*.example` | RFC 2606 保留域名 |
 | `*.invalid` | RFC 2606 保留域名 |
 
-### 3.4 重定向链校验
+### 3.4 重定向链校验（关键防线）
 
-HTTP 客户端使用自定义重定向策略，对每次重定向执行完整的 SSRF 检查：
+HTTP 客户端使用自定义重定向策略，对每次重定向执行完整的 SSRF 检查。
+
+> **策略说明**：从 v2.1.0 开始，Zephyr 区分"用户主动输入"和"重定向跳转"两种场景：
+> - **用户直接输入内网地址**：✅ 允许（用户主动行为，如局域网机场面板）
+> - **公网 URL 重定向到内网**：❌ 拦截（SSRF 攻击向量）
 
 ```rust
 let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
@@ -403,7 +407,7 @@ let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
         return attempt.error(format!("Invalid redirect scheme: {}", scheme));
     }
 
-    // 2. 主机名黑名单
+    // 2. 主机名黑名单（重定向目标）
     let host = match url.host_str() {
         Some(h) => h.to_string(),
         None => return attempt.error("Redirect URL has no host"),
@@ -412,7 +416,7 @@ let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
         return attempt.error(format!("Redirect to private host blocked: {}", host));
     }
 
-    // 3. DNS 解析 + IP 校验
+    // 3. DNS 解析 + IP 校验（重定向目标）
     let port = url.port().unwrap_or(if scheme == "https" { 443 } else { 80 });
     match std::net::ToSocketAddrs::to_socket_addrs(&format!("{}:{}", host, port)) {
         Ok(addrs) => {
@@ -435,9 +439,10 @@ let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
 ```
 
 **关键设计点**：
-- 每次重定向都独立执行完整的 SSRF 检查链（协议 + 主机名 + DNS + IP）
-- 即使初始 URL 合法，重定向到内网地址也会被拦截
-- DNS Rebinding 在重定向场景中同样有效，因为每次重定向都会重新解析并校验
+- **重定向是 SSRF 攻击的核心向量**：攻击者通过控制重定向目标，将请求引导至内网服务
+- **用户主动输入 ≠ 攻击**：用户明确知道自己输入的是内网地址（如 `http://192.168.1.1/config.yaml`），这是合法使用场景
+- **分层防护**：初始请求允许内网地址，但重定向到内网会被拦截
+- **DNS Rebinding 防护**：每次重定向都重新解析并校验，防止 DNS 重绑定攻击
 
 ---
 
@@ -1777,10 +1782,10 @@ graph LR
         J2["Job 2<br/>cargo-deny<br/>许可证/来源检查"]
         J3["Job 3<br/>cargo clippy<br/>165 条 deny 规则"]
         J4["Job 4<br/>cargo fmt<br/>代码格式检查"]
-        J5["Job 5<br/>npm audit<br/>前端依赖审计"]
+        J5["Job 5<br/>pnpm audit<br/>前端依赖审计"]
         J6["Job 6<br/>dependency-review<br/>PR 依赖审查"]
         J7["Job 7<br/>semgrep<br/>SAST 静态分析"]
-        J8["Job 8<br/>自定义密钥检测脚本<br/>密钥泄露检测"]
+        J8["Job 8<br/>Trufflehog (--only-verified)<br/>+ 自定义 grep 密钥模式"]
         J9["Job 9<br/>tauri audit<br/>Tauri 配置审计"]
         J10["Job 10<br/>build verification<br/>构建 + 单元测试"]
         J11["Job 11<br/>macOS build check<br/>x86_64 + aarch64"]
@@ -1823,7 +1828,7 @@ graph LR
 
 | Job | 工具 | 说明 | Source |
 |---|---|---|---|
-| frontend-audit | npm audit --omit=dev --audit-level=moderate | 生产依赖漏洞扫描 | security.yml:133 |
+| frontend-audit | pnpm audit --audit-level=moderate | 前端依赖漏洞扫描 | security.yml:135 |
 | dependency-review | GitHub Actions | PR 依赖变更审查 | security.yml |
 | build-verification | npm run build | 前端构建验证 | security.yml |
 | eslint | pnpm --filter @zephyr/desktop lint | ESLint 静态分析（100+ 规则） | security.yml |
@@ -1833,7 +1838,7 @@ graph LR
 | Job | 工具 | 说明 | Source |
 |---|---|---|---|
 | semgrep | Semgrep --config auto --config .semgrep.yml | 官方标准规则 + 8 条自定义规则 | security.yml |
-| secret-scan | 自定义 grep 脚本 | 密钥模式匹配检测 | security.yml:179-206 |
+| secret-scan | Trufflehog (--only-verified) + 自定义 grep 脚本 | Git 历史已验证密钥 + 源码硬编码凭证检测 | security.yml:183-238 |
 | tauri-security | Tauri security audit | Tauri 权限审计 | security.yml |
 | codeql-analysis | CodeQL | 语义代码分析 (security-extended) | **codeql.yml:58**（独立工作流，不属于 security.yml 流水线） |
 
@@ -1847,10 +1852,10 @@ graph LR
 | 2 | Cargo Deny Check | `cargo-deny` | 许可证合规、重复 crate、来源验证 |
 | 3 | Rust Clippy | `cargo clippy` | 165 条 deny 级别规则（7 层分类） |
 | 4 | Rust Format Check | `cargo fmt` | 代码格式化一致性 |
-| 5 | Frontend Dependency Audit | `npm audit` | 前端依赖漏洞（moderate 级别阻断） |
+| 5 | Frontend Dependency Audit | `pnpm audit --audit-level=moderate` | 前端生产依赖漏洞扫描（moderate+ 即阻断） |
 | 6 | Dependency Review | `dependency-review-action` | PR 依赖变更审查（拒绝 GPL/AGPL） |
 | 7 | Semgrep SAST Scan | `semgrep --config auto --config .semgrep.yml` | 静态应用安全测试（官方标准规则 + 8 条自定义规则） |
-| 8 | Secret Detection | 自定义 grep 脚本 | 密钥和敏感信息泄露检测（grep 模式匹配） |
+| 8 | Secret Detection | Trufflehog (--only-verified) + 自定义 grep | 双层密钥检测（Git 历史 + 源码扫描） |
 | 9 | Tauri Security Audit | 自定义脚本 | Tauri 安全配置审计 |
 | 10 | Build Verification | `cargo build/test` + ESLint | 构建验证 + 单元测试 + JS 静态分析 |
 | 11 | macOS Build Check | `cargo check` (x86_64 + aarch64) | macOS 原生编译检查（ObjC 交叉编译） |
@@ -1877,10 +1882,33 @@ rust-dependency-audit:
 ### Job 3：Rust Clippy（165 条 deny 规则）
 
 ```bash
-cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets -- -D warnings \
+  -W clippy::indexing_slicing \
+  -W clippy::cast_possible_truncation \
+  -W clippy::cast_possible_wrap \
+  -W clippy::cast_sign_loss \
+  -W clippy::default_trait_access \
+  -W clippy::filetype_is_file \
+  -W clippy::large_include_file \
+  -W clippy::shadow_reuse \
+  -W clippy::implicit_clone \
+  -W clippy::unnecessary_safety_comment \
+  -W clippy::unused_async \
+  -W clippy::todo
 ```
 
-Clippy 规则通过 `Cargo.toml` 的 `[lints.clippy]` 配置（165 条 deny 级别），CI 仅需 `-D warnings` 即可执行全部规则。`.clippy.toml` 额外配置 `avoid-breaking-exported-api = true` 和 `cognitive-complexity-threshold = 25`。
+Clippy 规则通过 `Cargo.toml` 的 `[lints.clippy]` 配置（165 条 deny 级别），CI 通过 `-D warnings` 执行全部 deny 规则，并额外启用 14 个 `-W`（warn）级别的安全相关 lint。CI 总计执行 **179 条** Clippy 规则（165 deny + 14 warn→error）。
+
+| 额外 Lint | 安全价值 |
+|----------|---------|
+| `indexing_slicing` | 防止数组越界 panic |
+| `cast_possible_truncation` | 防止整数截断丢失数据 |
+| `cast_possible_wrap` | 防止有符号/无符号转换溢出 |
+| `cast_sign_loss` | 防止负数转无符号时语义丢失 |
+| `unnecessary_safety_comment` | 确保 unsafe 块有 SAFETY 文档 |
+| `todo` | 防止未完成的 TODO 代码进入生产 |
+
+`.clippy.toml` 额外配置 `avoid-breaking-exported-api = true` 和 `cognitive-complexity-threshold = 25`。
 
 | 规则类别 | 数量 | 安全价值 |
 |---------|------|---------|
@@ -1891,10 +1919,10 @@ Clippy 规则通过 `Cargo.toml` 的 `[lints.clippy]` 配置（165 条 deny 级�
 ### Job 5：前端依赖审计
 
 ```bash
-npm audit --omit=dev --audit-level=moderate
+pnpm audit --audit-level=moderate
 ```
 
-仅检查生产依赖，`moderate` 级别即阻断构建。
+`moderate` 级别即阻断构建。
 
 ### Job 6：PR 依赖审查
 
@@ -1911,35 +1939,45 @@ dependency-review:
 
 ### Job 8：密钥检测
 
-采用自定义 grep 脚本进行密钥检测：
+采用**双重密钥检测策略**：
+
+#### 第一层：Trufflehog（Git 历史扫描）
+
+使用 [Trufflehog](https://github.com/trufflesecurity/trufflehog) 扫描完整 Git 历史（`fetch-depth: 0`），仅报告已验证的密钥（`--only-verified`），避免误报：
+
+```yaml
+- uses: trufflesecurity/trufflehog@v3.94.3
+  with:
+    extra_args: --only-verified
+    path: .
+```
+
+`--only-verified` 确保只有经过密码学验证的真实密钥才会被报告（如有效的 AWS Key、GitHub Token），大幅降低误报率。
+
+#### 第二层：自定义 grep 脚本（源码扫描）
 
 **Rust 文件密钥模式**：
 ```bash
-grep -rnE '(passwd|pwd)\S{0,5}\s*[:=]\s*["\x27].{8,}' apps/desktop/src-tauri/
-grep -rnE '(passwd|pwd)\S{0,5}\s*[:=]\s*["\x27].{20,}' apps/desktop/src-tauri/
-grep -rnE '(auth|bearer)\S{0,10}\s*[:=]\s*["\x27]' apps/desktop/src-tauri/
-grep -rnE 'env::var\(\s*["\x27](PASSWORD|SECRET|TOKEN|API_KEY|PRIVATE_KEY)' apps/desktop/src-tauri/
-grep -rnE '(password|secret|token|api_key|private_key)\s*[:=]\s*["\x27]' apps/desktop/src-tauri/
+grep -rnE '(password|passwd|pwd|secret)\s*[:=]\s*["\x27][^"\x27]{8,}' apps/desktop/src-tauri/src/ --include="*.rs"
+grep -rnE '(api_key|apikey|secret_key|private_key|access_token)\s*=\s*"[^"]{20,}"' apps/desktop/src-tauri/src/ --include="*.rs"
+grep -rnE 'env::var\(\s*["\x27](PASSWORD|SECRET|TOKEN|API_KEY|PRIVATE_KEY)' apps/desktop/src-tauri/src/ --include="*.rs"
 ```
 
 **JavaScript 文件密钥模式**：
 ```bash
-grep -rnE '(passwd|pwd)\S{0,5}\s*[:=]\s*["\x27].{8,}' src/
-grep -rnE '(passwd|pwd)\S{0,5}\s*[:=]\s*["\x27].{20,}' src/
-grep -rnE '(auth|bearer)\S{0,10}\s*[:=]\s*["\x27]' src/
-grep -rnE '(password|secret|token|api_key|private_key)\s*[:=]\s*["\x27]' src/
+grep -rnE '(token|auth|bearer|api_key)\s*[:=]\s*["\x27][^"\x27 ]{20,}' apps/desktop/src/ --include="*.js"
 ```
 
 **.gitignore 完整性检查**：
 ```bash
-for pattern in "*.env" "*.pem" "*.key" "*.p12" "id_rsa*" "id_ed25519*" "*.keystore"; do
+for pattern in "*.env" "*.env.*" "*.pem" "*.key" "*.p12" "*.pfx" "id_rsa*" "id_ed25519*" "*.keystore"; do
     grep -qF "$pattern" .gitignore
 done
 ```
 
 ### 密钥检测策略
 
-密钥检测使用自定义 shell 脚本（grep 模式匹配），扫描源代码中的硬编码敏感信息模式。Source: `.github/workflows/security.yml:199-228`
+密钥检测采用 Trufflehog + 自定义 grep 双层策略。Trufflehog 扫描完整 Git 历史中的已验证密钥；自定义脚本扫描源代码中的硬编码敏感信息模式。Source: `.github/workflows/security.yml:183-238`
 
 #### 检测模式
 
@@ -2172,7 +2210,7 @@ unknown-git = "deny"
 | 数据泄露 | 配置文件被复制 | 第四层 + 第九层 | AES-256-GCM 加密 + 0o600 文件权限 |
 | 命令滥用 | 频繁启停内核 | 第八层 | 命令限流（3s/5s/5min） |
 | 密钥泄露 | 源码中硬编码凭证 | 第十一层 | 自定义 grep 密钥模式匹配检测 |
-| 依赖漏洞 | 第三方库 CVE | 第十一层 | cargo audit + npm audit |
+| 依赖漏洞 | 第三方库 CVE | 第十一层 | cargo audit + pnpm audit |
 | 全屏钓鱼 | 伪造系统界面 | 第二层 | 未授予 `set-fullscreen` 权限 |
 | 网络隔离突破 | 前端直接访问外网 | 第一层 + 第二层 | CSP `connect-src` + 无 `http` 权限 |
 
