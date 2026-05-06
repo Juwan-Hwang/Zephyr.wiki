@@ -149,13 +149,49 @@ flowchart TD
 
 ### 方式三：便携版
 
-> **注意**：便携版 (.zip) 可能未提供，请以 GitHub Releases 页面实际发布的文件为准。Tauri 构建配置目前仅包含 NSIS 和 MSI 安装包目标。
+Zephyr 提供便携版（Portable），无需安装，解压即用，所有数据存储在程序所在目录。
 
-1. 下载 `Zephyr_x.x.x_x64_portable.zip`
+#### Windows 便携版
+
+1. 下载 `Zephyr-windows-portable.zip`
+2. 解压到任意目录（如 U 盘、桌面）
+3. **创建 `.portable` 标记文件**（必须存在才能启用便携模式）
+4. 运行 `Zephyr.exe`
+
+目录结构：
+```
+Zephyr/
+├── Zephyr.exe
+├── .portable          ← 便携模式标记（必须有）
+├── core/              ← mihomo 核心和 Geo 数据
+├── profiles/          ← 订阅配置文件
+├── prism/             ← Prism 规则数据
+├── settings.json      ← 应用设置
+└── .machine_key       ← 加密密钥
+```
+
+#### Linux 便携版
+
+1. 下载 `Zephyr-linux-portable.tar.gz`
 2. 解压到任意目录
-3. 运行 `Zephyr.exe`
+3. **确保 `.portable` 文件与 `.AppImage` 在同一目录**
+4. 运行 `./Zephyr-*.AppImage`
 
-> 注意：便携版不会自动创建快捷方式，也不会写入注册表。
+```bash
+tar xzf Zephyr-linux-portable.tar.gz
+cd Zephyr
+chmod +x Zephyr-*.AppImage
+./Zephyr-*.AppImage
+```
+
+#### 便携版限制
+
+- ❌ 不支持开机自启
+- ❌ 不支持客户端内更新（需手动下载新版）
+- ✅ 支持系统代理
+- ✅ 支持 TUN 模式
+
+> 注意：便携版不会自动创建快捷方式，也不会写入系统目录（Windows AppData / Linux ~/.config）。详见 [PORTABLE.md](https://github.com/Juwan-Hwang/Zephyr/blob/main/PORTABLE.md)。
 
 ### Lite 版内核放置
 
