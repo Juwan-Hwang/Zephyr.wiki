@@ -19,7 +19,7 @@
   - [Rust 代码规范 (Clippy)](#rust-代码规范-clippy)
   - [Clippy 安全 Lints](#clippy-安全-lints)
   - [前端代码规范 (ESLint)](#前端代码规范-eslint)
-  - [前端安全审计 (npm audit)](#前端安全审计-npm-audit)
+  - [前端安全审计 (pnpm audit)](#前端安全审计-pnpm-audit)
   - [测试规范 (Vitest)](#测试规范-vitest)
 - [Semgrep 自定义规则](#semgrep-自定义规则)
 - [Secret Detection 双层检测策略](#secret-detection-双层检测策略)
@@ -241,7 +241,7 @@ Tag 格式：`v{MAJOR}.{MINOR}.{PATCH}`，例如 `v1.2.3`。
 
 ## CI/CD 安全扫描流水线
 
-Zephyr 在每次提交和 PR 时都会运行完整的安全扫描流水线，确保代码质量和安全性。流水线包含 11 个安全扫描 Job，分为三大检查组。
+Zephyr 在每次提交和 PR 时都会运行完整的安全扫描流水线，确保代码质量和安全性。流水线包含 12 个安全扫描 Job，分为三大检查组。
 
 ### 触发条件
 
@@ -281,6 +281,7 @@ graph LR
 
     subgraph 构建验证
         K[job: build-verification<br/>编译验证]
+        L[job: macos-build-check<br/>macOS 交叉编译检查]
     end
 
     A --> B
@@ -293,20 +294,22 @@ graph LR
     A --> I
     A --> J
     A --> K
+    A --> L
 
-    B --> L{全部通过?}
-    C --> L
-    D --> L
-    E --> L
-    F --> L
-    G --> L
-    H --> L
-    I --> L
-    J --> L
-    K --> L
+    B --> M{全部通过?}
+    C --> M
+    D --> M
+    E --> M
+    F --> M
+    G --> M
+    H --> M
+    I --> M
+    J --> M
+    K --> M
+    L --> M
 
-    L -->|是| M[合并允许]
-    L -->|否| N[阻止合并<br/>报告错误]
+    M -->|是| N[合并允许]
+    M -->|否| O[阻止合并<br/>报告错误]
 ```
 
 ### Job 说明
@@ -322,9 +325,36 @@ graph LR
 | `semgrep` | 前端与安全 | Semgrep 静态安全分析（官方规则 + 8 条自定义规则） | ~3min |
 | `secret-scan` | 前端与安全 | 密钥检测（Trufflehog + 正则扫描） | ~2min |
 | `tauri-security` | 前端与安全 | Tauri 安全检查 | ~1min |
-| `build-verification` | 构建验证 | 全平台编译验证 | ~5min |
+| `build-verification` | 构建验证 | 全平台编译验证 + ESLint | ~5min |
+| `macos-build-check` | 构建验证 | macOS 原生编译检查（x86_64 + aarch64） | ~3min |
 
 > **注意**：`codeql-analysis` 是独立的工作流（不在 `security.yml` 中），不属于 `security.yml` 安全扫描流水线。
+
+### Release 流水线
+
+Release 流水线（`.github/workflows/release.yml`）在推送版本标签（`v*`）时触发，负责构建和发布多平台安装包。包含以下关键步骤：
+
+| 步骤 | 说明 | 产物 |
+|------|------|------|
+| 版本同步 | 从 git tag 提取版本，同步到 `tauri.conf.json`、`Cargo.toml`、`package.json` | — |
+| Mihomo 下载 | 从 GitHub Release 下载 Mihomo 核心，SHA256 校验 | `src-tauri/bundled/mihomo*` |
+| Geo-Data 下载 | 下载 `geoip.dat`、`geosite.dat`、`Country.mmdb`，SHA256 校验 | `src-tauri/bundled/*.dat` |
+| 构建矩阵 | macOS (x64/arm64)、Linux (x64)、Windows (x64) | `.dmg`, `.deb`, `.rpm`, `.msi`, `.exe`, `.AppImage` |
+| 便携版打包 | Windows `.zip`、Linux `.tar.gz`（含 `.portable` 标记文件） | `Zephyr-windows-portable.zip`, `Zephyr-linux-portable.tar.gz` |
+| 产物上传 | 使用 `softprops/action-gh-release` 上传到 GitHub Release | — |
+
+**Full vs Lite vs 便携版**：
+
+| 特性 | Full | Lite | 便携版 |
+|------|------|------|--------|
+| Mihomo 核心 | 内置 | 用户自行下载 | 内置 |
+| Geo-Data | 内置 | 用户自行下载 | 内置 |
+| 安装步骤 | 安装程序 | 安装程序 | 解压即用 |
+| 数据位置 | 系统目录 | 系统目录 | 程序目录 |
+| 开机自启 | ✅ | ✅ | ❌ |
+| 客户端更新 | ✅ | ✅ | ❌ |
+
+Source: `.github/workflows/release.yml`
 
 ---
 
@@ -450,15 +480,15 @@ export default [
 
 此外，配置还通过 `ignores` 忽略了 `node_modules`、`apps/desktop/src-tauri`、`dist` 和 `apps/desktop/src/js-yaml.min.js`，通过 `languageOptions.globals` 声明了 60+ 个浏览器/运行时全局变量为 `readonly`，确保 `no-undef` 规则不会误报。项目还配置了 `jsconfig.json` 启用 TypeScript 严格检查（`checkJs: true, strict: true`），提供类型安全辅助。
 
-### 前端安全审计 (npm audit)
+### 前端安全审计 (pnpm audit)
 
-前端依赖安全通过 `npm audit` 进行扫描，在 CI 的安全流水线中自动执行：
+前端依赖安全通过 `pnpm audit` 进行扫描，在 CI 的安全流水线中自动执行：
 
 ```bash
-npm audit --omit=dev --audit-level=moderate
+pnpm audit --audit-level=moderate
 ```
 
-参数说明：
+`moderate` 级别即阻断构建。参数说明：
 
 | 参数 | 说明 |
 |------|------|
