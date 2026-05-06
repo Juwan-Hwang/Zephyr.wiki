@@ -521,6 +521,40 @@ flowchart TD
 | 系统代理 | 黄色 | 仅系统代理模式运行 |
 | 直连 / 未启用 | 默认色 | 无代理或直连模式 |
 
+### DNS 防泄漏
+
+启用 TUN 模式时，Zephyr 自动注入 `dns-hijack` 配置，劫持所有 DNS 流量到 Mihomo 内核，防止应用绕过代理直接查询系统 DNS。
+
+**自动注入逻辑**：
+```rust
+// 确保 dns-hijack 包含 UDP 和 TCP 两项
+const ANY_UDP: &str = "any:53";
+const ANY_TCP: &str = "tcp://any:53";
+
+// 如果配置中已存在 dns-hijack，补充缺失项
+// 如果不存在，创建新的 dns-hijack 列表
+```
+
+**生成的配置**：
+```yaml
+tun:
+  enable: true
+  dns-hijack:
+    - any:53        # UDP DNS 劫持
+    - tcp://any:53  # TCP DNS 劫持
+```
+
+**防护原理**：
+- 劫持所有 53 端口的 DNS 流量（UDP 和 TCP）
+- 强制所有 DNS 查询经过 Mihomo 内核处理
+- 防止应用使用硬编码 DNS 服务器绕过代理
+- 与 Fake-IP 模式配合，实现零泄漏 DNS 解析
+
+**单元测试**：新增 5 个测试用例覆盖各种配置场景：
+- 无 TUN 配置时自动创建 dns-hijack
+- 已有 dns-hijack 时补充缺失项
+- 非序列类型 dns-hijack 时替换为正确格式
+
 ---
 
 ## 安全设计
@@ -993,6 +1027,64 @@ Content-Type: application/json
 ### 开机自启
 
 基于 Tauri `autostart` 插件实现开机自动启动，支持 Windows、macOS 和 Linux 三平台。
+
+### 便携版模式
+
+Zephyr 支持便携版（Portable）运行模式，无需安装，解压即用，适合 U 盘携带或多设备使用。
+
+**工作原理**：
+- 程序启动时检测是否存在 `.portable` 标记文件
+- 如果存在，所有数据（配置、订阅、核心、缓存）存储在程序所在目录
+- 如果不存在，使用系统标准目录（Windows AppData / Linux ~/.config / macOS ~/Library）
+
+**目录结构**（便携模式）：
+```
+Zephyr/
+├── Zephyr.exe / Zephyr-*.AppImage
+├── .portable          ← 便携模式标记文件
+├── core/              ← mihomo 核心和 Geo 数据
+├── profiles/          ← 订阅配置文件
+├── prism/             ← Prism 规则数据
+├── settings.json      ← 应用设置
+└── .machine_key       ← 加密密钥
+```
+
+**功能对比**：
+
+| 特性 | 便携版 | 安装版 |
+|------|--------|--------|
+| 安装步骤 | 解压即用 | 需要安装程序 |
+| 数据位置 | 程序目录 | 系统目录 |
+| 开机自启 | ❌ 不支持 | ✅ 支持 |
+| 客户端更新 | ❌ 不支持（需手动下载） | ✅ 支持 |
+| 系统代理 | ✅ 支持 | ✅ 支持 |
+| TUN 模式 | ✅ 支持 | ✅ 支持 |
+| 多实例 | ✅ 支持 | ❌ 不支持 |
+
+**CI 构建产物**：
+- Windows: `Zephyr-windows-portable.zip`
+- Linux: `Zephyr-linux-portable.tar.gz`（AppImage + 数据目录）
+
+### UI 缩放
+
+Zephyr 提供用户可控的界面缩放功能，支持 0.5x - 2.0x 范围调节，适配不同分辨率和视力需求。
+
+**功能特性**：
+- **设置入口**：Settings → Appearance → UI Scale
+- **调节范围**：0.5x - 2.0x，步进 0.1x
+- **持久化**：缩放偏好保存到 `settings.json`，下次启动自动应用
+- **实现方式**：CSS `transform: scale()` 应用到应用根元素，确保所有 UI 组件统一缩放
+- **i18n**：所有支持语言的翻译已添加
+
+**技术实现**：
+```javascript
+// 应用缩放
+const scale = settings.ui_scale || 1.0;
+document.documentElement.style.transform = `scale(${scale})`;
+document.documentElement.style.transformOrigin = 'top left';
+document.documentElement.style.width = `${100 / scale}%`;
+document.documentElement.style.height = `${100 / scale}%`;
+```
 
 ### 内核更新机制
 
