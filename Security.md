@@ -533,93 +533,72 @@ flowchart TD
 ### 加密实现
 
 ```rust
-fn obfuscate_string(s: &str) -> String {
+pub(super) fn obfuscate_string(s: &str) -> Result<String, String> {
     use aes_gcm::{aead::{Aead, KeyInit}, Aes256Gcm, Nonce};
 
     let key_bytes = get_machine_key();
 
-    // Fail-closed：密钥长度异常时返回空字符串而非降级
+    // Fail-closed：密钥长度异常时返回错误
     if key_bytes.len() != 32 {
-        eprintln!("[Security] CRITICAL: Invalid key length {}, expected 32", key_bytes.len());
-        return String::new();
+        return Err(format!("Invalid key length {}, expected 32", key_bytes.len()));
     }
 
-    let cipher = match Aes256Gcm::new_from_slice(&key_bytes) {
-        Ok(c) => c,
-        Err(_) => {
-            eprintln!("[Security] CRITICAL: Failed to create AES cipher");
-            return String::new();
-        }
-    };
+    let cipher = Aes256Gcm::new_from_slice(&key_bytes)
+        .map_err(|e| format!("Failed to create AES cipher: {}", e))?;
     let nonce_bytes: [u8; 12] = rand::thread_rng().gen();
     let nonce = Nonce::from_slice(&nonce_bytes);
 
     // AES-256-GCM 加密（自动附加 16 字节认证标签）
-    let ciphertext = match cipher.encrypt(nonce, s.as_bytes()) {
-        Ok(ct) => ct,
-        Err(_) => {
-            eprintln!("[Security] CRITICAL: AES encryption failed");
-            return String::new();
-        }
-    };
+    let ciphertext = cipher.encrypt(nonce, s.as_bytes())
+        .map_err(|e| format!("AES encryption failed: {}", e))?;
 
     // 拼接：版本前缀 + Nonce + 密文（含认证标签）
     let mut result = b"v2:".to_vec();
     result.extend(&nonce_bytes);
     result.extend(ciphertext);
 
-    base64::engine::general_purpose::STANDARD.encode(&result)
+    Ok(base64::engine::general_purpose::STANDARD.encode(&result))
 }
 ```
 
 ### 解密实现
 
 ```rust
-fn deobfuscate_string(s: &str) -> String {
+pub(super) fn deobfuscate_string(s: &str) -> Result<String, String> {
     use aes_gcm::{aead::{Aead, KeyInit}, Aes256Gcm, Nonce};
 
-    let decoded = match base64::engine::general_purpose::STANDARD.decode(s) {
-        Ok(d) => d,
-        Err(_) => {
-            eprintln!("[Security] CRITICAL: Base64 decode failed");
-            return String::new();
-        }
-    };
+    let decoded = base64::engine::general_purpose::STANDARD.decode(s)
+        .map_err(|e| format!("Base64 decode failed: {}", e))?;
 
     // 版本校验
     if !decoded.starts_with(b"v2:") {
-        return String::new(); // 未知版本，拒绝解密
+        return Err("Unknown encryption version".into());
     }
 
     // 最小长度校验：v2:(3) + nonce(12) + auth_tag(16) = 31 字节
     if decoded.len() < 31 {
-        return String::new();
+        return Err("Encrypted data too short".into());
     }
 
     // 提取 Nonce 和密文
-    let nonce_bytes = decoded.get(3..15).unwrap_or(&[]);
-    let ciphertext = decoded.get(15..).unwrap_or(&[]);
+    let nonce_bytes = &decoded[3..15];
+    let ciphertext = &decoded[15..];
 
-    let cipher = match Aes256Gcm::new_from_slice(&get_machine_key()) {
-        Ok(c) => c,
-        Err(_) => {
-            eprintln!("[Security] CRITICAL: Failed to create AES cipher for decryption");
-            return String::new();
-        }
-    };
+    let cipher = Aes256Gcm::new_from_slice(&get_machine_key())
+        .map_err(|e| format!("Failed to create AES cipher: {}", e))?;
     let nonce = Nonce::from_slice(nonce_bytes);
 
     // 解密并验证认证标签（GCM 模式自动完成）
-    match cipher.decrypt(nonce, ciphertext) {
-        Ok(plaintext) => String::from_utf8_lossy(&plaintext).to_string(),
-        Err(_) => {
-            // 认证标签验证失败 → 数据被篡改
-            eprintln!("[Security] CRITICAL: AES decryption failed - data may be tampered");
-            String::new()
-        }
-    }
+    let plaintext = cipher.decrypt(nonce, ciphertext)
+        .map_err(|_| "AES decryption failed - data may be tampered".to_string())?;
+
+    // 严格 UTF-8 校验（替代 from_utf8_lossy）
+    String::from_utf8(plaintext)
+        .map_err(|e| format!("Invalid UTF-8 in decrypted data: {}", e))
 }
 ```
+
+> **v2.2.0 变更**：`obfuscate_string` / `deobfuscate_string` 返回类型从 `String` 改为 `Result<String, String>`，不再静默失败。解密使用 `String::from_utf8`（严格校验）替代 `String::from_utf8_lossy`。
 
 ### 密钥缓存与回退策略
 
@@ -642,9 +621,10 @@ fn get_machine_key() -> Vec<u8> {
 | 优先级 | 策略 | 说明 |
 |--------|------|------|
 | 第一优先级 | 硬件指纹 → PBKDF2 | 确定性密钥，跨重启稳定 |
-| 第二优先级 | 持久化随机密钥 | 存储在平台配置目录，`0o600` 权限 |
-| 第三优先级 | 可执行文件目录回退 | `current_exe().parent()/.machine_key` |
+| 第二优先级 | 持久化随机密钥 | 存储在平台配置目录，hex 编码，`0o600` 权限 |
 | 最终回退 | 会话密钥（仅内存） | 数据在重启后丢失，`is_machine_key_persisted()` 返回 `false` |
+
+> **v2.2.0 变更**：移除了 `current_exe().parent()/.machine_key` 回退路径（可执行文件目录不可靠）。持久化密钥改用 hex 编码存储，读取时验证精确 32 字节。
 
 ### 加密数据使用场景
 
@@ -655,8 +635,10 @@ fn save_metadata(paths: &AppPaths, meta: &ProfilesMetadata) {
     let mut obf_meta = ProfilesMetadata::default();
     for (k, v) in &meta.configs {
         obf_meta.configs.insert(k.clone(), ConfigMetadata {
-            url: v.url.as_ref().map(|s| obfuscate_string(s)),         // 订阅 URL 加密
-            sub_info: v.sub_info.as_ref().map(|s| obfuscate_string(s)), // 流量信息加密
+            url: v.url.as_ref().and_then(|s| obfuscate_string(s).ok()),         // 订阅 URL 加密
+            sub_info: v.sub_info.as_ref().and_then(|s| obfuscate_string(s).ok()), // 流量信息加密
+            last_updated: v.last_updated,           // 最后更新时间（明文）
+            auto_update_interval: v.auto_update_interval, // 自动更新间隔（明文）
         });
     }
     // 写入 metadata.json（使用 write_file_secure 确保文件权限）
@@ -939,6 +921,15 @@ pub(crate) fn remove_dangerous_keys(
                 map.remove(serde_yaml::Value::String(key.to_string()));
             }
 
+            // === CFW 遗留键清理 ===
+            // Clash-for-Windows 遗留键在 Mihomo 中无效果但可能被用于注入意外行为
+            for key in [
+                "cfw-bypass", "cfw-bypass-domain", "cfw-profiles-path",
+                "cfw-conn-break-strategy", "prepend-proxy-groups", "append-proxy-groups",
+            ] {
+                map.remove(serde_yaml::Value::String(key.to_string()));
+            }
+
             // === Provider 上下文条件移除 ===
             // Provider 同时包含 type + url/path 字段时判定为 Provider
             let is_provider = map.contains_key(&"type".into())
@@ -1003,6 +994,21 @@ flowchart TD
 | `script` | 始终移除 | **严重** | 可执行任意 JavaScript，导致 RCE |
 | `script-path` | 始终移除 | **严重** | 可加载外部脚本文件，导致 RCE |
 | `path`（Provider 上下文） | Provider 内移除 | 高 | 可指向任意文件系统路径，导致信息泄露或配置注入 |
+| `cfw-bypass` 等 CFW 遗留键 | 始终移除 | 中 | Clash-for-Windows 遗留键，在 Mihomo 中无效果但可能被用于注入意外行为 |
+
+### REALITY short-id 科学计数法保护
+
+REALITY 协议的 `short-id` 字段使用十六进制字符串（如 `34010e92`），但 YAML 解析器可能将纯数字字符串解释为科学计数法（如 `34010e92` → `3.401e+96`），导致配置损坏。
+
+```rust
+/// 在 YAML 解析前给 short-id 值加引号，防止十六进制值被解释为科学计数法
+fn quote_short_id_values(content: &str) -> String {
+    // 匹配 short-id: 后面的十六进制值，用引号包裹
+    // 例如: short-id: 34010e92 → short-id: "34010e92"
+}
+```
+
+该函数在 `download_sub_inner` 中 YAML 解析前调用，确保 REALITY 配置的正确性。
 
 ### 运行时配置保护
 
@@ -1555,14 +1561,22 @@ let secret: String = rand::rng()
 ```javascript
 export function escapeHtml(str) {
     if (typeof str !== 'string') return '';
-    str = str.normalize('NFKC');  // Unicode 规范化，防止同形字符绕过
+    const normalized = str.normalize('NFKC');  // Unicode 规范化，防止同形字符绕过
     const div = document.createElement('div');
-    div.textContent = str;
+    div.textContent = normalized;
     return div.innerHTML;
+}
+
+export function escapeAttr(str) {
+    if (typeof str !== 'string') return '';
+    return escapeHtml(str)
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 }
 ```
 
 - **NFKC 规范化**：将全角 `<`（`＜`）、全角 `&`（`＆`）等 Unicode 同形字符转换为标准 ASCII，堵住同形字符绕过向量
+- **`escapeAttr`**：在 `escapeHtml` 基础上额外转义 `"` 和 `'`，用于 HTML 属性值场景
 - **类型检查**：`typeof str !== 'string'` 防止非字符串输入导致的异常
 - **缓存容量**：上限 500 条，超限时淘汰最旧 100 条（FIFO 近似）
 - **跨模块共享**：通过 ES Module `import` 导入，各 UI 模块按需引用
