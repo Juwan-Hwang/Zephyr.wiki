@@ -222,8 +222,8 @@ sequenceDiagram
     participant ENC as 加密存储
     participant FS as 文件系统
 
-    FE->>TI: invoke("download_sub", {url, name, user_agent})
-    TI->>CM: download_sub(url, name, user_agent)
+    FE->>TI: invoke("download_sub", {url, name, user_agent, overwrite})
+    TI->>CM: download_sub(url, name, user_agent, overwrite)
 
     Note over CM: 命令限流检查 (5 秒冷却)
 
@@ -261,13 +261,14 @@ sequenceDiagram
     TI-->>FE: resolve(config_name)
 ```
 
-### 三重下载策略
+### 双重下载策略
 
-Zephyr 实现了三重下载策略，确保在各种网络环境下都能成功获取订阅配置：
+Zephyr 实现了双重下载策略，确保在各种网络环境下都能成功获取订阅配置：
 
 1. **第一优先级**：直连下载 -- 适用于无代理环境
 2. **第二优先级**：通过 Mihomo 代理下载 -- 适用于已启动代理的环境
-3. **第三优先级**：通过系统代理下载 -- 作为最后的回退方案
+
+> **安全说明**：系统代理回退通道已在 v2.0.1 中移除。系统代理可能被任意应用或恶意软件设置，构成不可信的 SSRF 攻击面。仅保留直连和用户主动配置的 Mihomo 代理两条路径。
 
 ### SSRF 防护
 
@@ -666,7 +667,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 
 ## Tauri Commands 分类表
 
-以下列出 Zephyr 注册的所有 Tauri Commands（127 个），按功能分为 19 组。其中第 1～11 组为原有命令（46 个），第 12～19 组为 Prism Engine 命令（81 个）。
+以下列出 Zephyr 注册的所有 Tauri Commands（129 个），按功能分为 20 组。其中第 1～11 组为原有命令（48 个），第 12～20 组为 Prism Engine 命令（81 个）。
 
 ### 1. 核心管理 (Core Management)
 
@@ -682,10 +683,14 @@ fn obfuscate_string(plaintext: &str) -> String {
 
 | 命令 | 用户参数 | 返回类型 | 说明 |
 |------|---------|---------|------|
-| `list_configs` | -- | `Result<Vec<ConfigInfo>, String>` | 列出所有订阅配置 |
-| `download_sub` | `url, name, user_agent` | `Result<String, String>` | 下载订阅 |
-| `get_config_url` | `name` | `Result<String, String>` | 获取配置的订阅 URL |
+| `list_configs` | -- | `Result<Vec<ConfigInfo>, String>` | 列出所有订阅配置（含 `last_updated`、`auto_update_interval`） |
+| `download_sub` | `name, url?, user_agent?, overwrite?` | `Result<String, String>` | 下载订阅（url 为空时从 metadata 解析） |
+| `download_sub_batch` | `items: Vec<BatchUpdateItem>, user_agent?` | `Result<Vec<BatchUpdateResult>, String>` | 批量下载订阅（绕过单次速率限制） |
 | `delete_config` | `name` | `Result<String, String>` | 删除配置 |
+| `rename_config` | `old_name, new_name` | `Result<String, String>` | 重命名配置文件（自动迁移 `last_proxy_selection`） |
+| `update_config_url` | `name, new_url` | `Result<(), String>` | 更新配置的订阅 URL（仅 http/https） |
+| `update_subscription_interval` | `name, interval` | `Result<(), String>` | 更新订阅自动更新间隔（0 = 禁用） |
+| `update_proxy_selection` | `profile_name, node_name` | `Result<(), String>` | 原子更新代理节点选择记忆 |
 | `read_config_file` | `name` | `Result<String, String>` | 读取配置文件内容 |
 | `write_config_file` | `name, content` | `Result<String, String>` | 写入配置文件 |
 | `open_config_folder` | -- | `Result<(), String>` | 打开配置文件夹 |
@@ -693,6 +698,8 @@ fn obfuscate_string(plaintext: &str) -> String {
 | `update_config` | `patch` | `Result<ConfigUpdateResult, String>` | 更新配置并热重载（ConfigUpdateResult = { files_saved, hot_reload_success, message }） |
 | `fetch_text` | `url` | `Result<String, String>` | 通用文本下载 |
 | `read_core_log` | `offset?, limit?` | `Result<CoreLogResult, String>` | 读取 Mihomo 内核日志（增量，上限 2000 行） |
+| `get_scheduler_status` | -- | `Result<Value, String>` | 获取订阅自动更新调度器状态 |
+| `trigger_auto_update` | -- | `Result<usize, String>` | 手动触发全部订阅更新，返回成功数量 |
 
 ### 3. 系统代理 (System Proxy)
 
@@ -1165,7 +1172,7 @@ graph TB
 | 职责 | 说明 |
 |------|------|
 | 应用入口 | `run()` 函数构建 Tauri 应用并启动事件循环 |
-| 命令注册 | 注册 127 个 Tauri Commands 到 Tauri IPC |
+| 命令注册 | 注册 129 个 Tauri Commands 到 Tauri IPC |
 | 状态管理 | 初始化并注入 `MihomoState`、`TrayState`、`RateLimiter` |
 | 窗口事件 | 处理关闭到托盘、拖拽导入等窗口级事件 |
 | Panic Hook | 全局 panic 捕获，确保异常时清理 Mihomo 进程 |
@@ -1183,7 +1190,7 @@ flowchart TD
     C --> D["初始化 MihomoState<br/>CoreData (进程状态)<br/>+ AppPaths (路径集合)"]
     D --> E["初始化 TrayState<br/>TrayMenuState (托盘菜单状态)"]
     E --> F["初始化 RateLimiter<br/>命令限流器"]
-    F --> G["注册 127 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / Deep Link<br/>全局快捷键 / 系统通知<br/>客户端更新 / 设置<br/>Prism Engine（81 个命令）"]
+    F --> G["注册 129 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / Deep Link<br/>全局快捷键 / 系统通知<br/>客户端更新 / 设置<br/>Prism Engine（81 个命令）"]
     G --> H["设置窗口事件<br/>CloseRequested → 隐藏到托盘<br/>DragDrop → 导入 YAML 配置"]
     H --> I{"平台检测"}
     I -->|"Windows / macOS"| J["创建无边框窗口<br/>自定义标题栏 + 拖拽区域"]
