@@ -667,7 +667,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 
 ## Tauri Commands 分类表
 
-以下列出 Zephyr 注册的所有 Tauri Commands（129 个），按功能分为 20 组。其中第 1～11 组为原有命令（48 个），第 12～20 组为 Prism Engine 命令（81 个）。
+以下列出 Zephyr 注册的所有 Tauri Commands（125 个），按功能分为 20 组。其中第 1～11 组为原有命令（44 个），第 12～20 组为 Prism Engine 命令（81 个）。
 
 ### 1. 核心管理 (Core Management)
 
@@ -1172,7 +1172,7 @@ graph TB
 | 职责 | 说明 |
 |------|------|
 | 应用入口 | `run()` 函数构建 Tauri 应用并启动事件循环 |
-| 命令注册 | 注册 129 个 Tauri Commands 到 Tauri IPC |
+| 命令注册 | 注册 125 个 Tauri Commands 到 Tauri IPC |
 | 状态管理 | 初始化并注入 `MihomoState`、`TrayState`、`RateLimiter` |
 | 窗口事件 | 处理关闭到托盘、拖拽导入等窗口级事件 |
 | Panic Hook | 全局 panic 捕获，确保异常时清理 Mihomo 进程 |
@@ -1190,7 +1190,7 @@ flowchart TD
     C --> D["初始化 MihomoState<br/>CoreData (进程状态)<br/>+ AppPaths (路径集合)"]
     D --> E["初始化 TrayState<br/>TrayMenuState (托盘菜单状态)"]
     E --> F["初始化 RateLimiter<br/>命令限流器"]
-    F --> G["注册 129 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / Deep Link<br/>全局快捷键 / 系统通知<br/>客户端更新 / 设置<br/>Prism Engine（81 个命令）"]
+    F --> G["注册 125 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / Deep Link<br/>全局快捷键 / 系统通知<br/>客户端更新 / 设置<br/>Prism Engine（81 个命令）"]
     G --> H["设置窗口事件<br/>CloseRequested → 隐藏到托盘<br/>DragDrop → 导入 YAML 配置"]
     H --> I{"平台检测"}
     I -->|"Windows / macOS"| J["创建无边框窗口<br/>自定义标题栏 + 拖拽区域"]
