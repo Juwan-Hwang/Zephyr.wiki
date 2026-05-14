@@ -1087,6 +1087,7 @@ Zephyr 提供用户可控的界面缩放功能，支持 0.5x - 2.0x 范围调节
 - **持久化**：缩放偏好保存到 `settings.json`，下次启动自动应用
 - **实现方式**：CSS `transform: scale()` 应用到应用根元素，确保所有 UI 组件统一缩放
 - **i18n**：所有支持语言的翻译已添加
+- **Dropdown 修复**：下拉菜单和右键菜单在缩放后正确计算位置（`getBoundingClientRect` 返回视觉坐标，需除以 scale）
 
 **技术实现**：
 ```javascript
@@ -1096,7 +1097,46 @@ document.documentElement.style.transform = `scale(${scale})`;
 document.documentElement.style.transformOrigin = 'top left';
 document.documentElement.style.width = `${100 / scale}%`;
 document.documentElement.style.height = `${100 / scale}%`;
+
+// Dropdown 定位修复（transform 容器内 fixed 定位需除以 scale）
+const rect = trigger.getBoundingClientRect();
+const uiScale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1;
+menu.style.left = `${rect.left / uiScale}px`;
+menu.style.top = `${(rect.bottom + 6) / uiScale}px`;
 ```
+
+### 隐藏超时节点
+
+代理列表支持自动隐藏不可用的节点：
+
+- **设置入口**：Settings → Proxy → Hide Timeout
+- **过滤逻辑**：延迟 ≤ 0 或 ≥ 999999 视为超时，从列表中隐藏
+- **保留当前节点**：当前选中的代理节点始终显示，即使超时
+- **延迟测试联动**：单节点测试超时时立即移除；批量测试后重新渲染
+- **持久化**：设置保存到 `settings.json` 的 `hide_timeout_nodes` 字段
+
+### 端口配置面板
+
+设置页面新增端口配置模态框，支持可视化编辑 Mihomo 监听端口：
+
+**管理的端口**：
+| 端口 | 说明 |
+|------|------|
+| `mixed-port` | 混合端口（HTTP + SOCKS5） |
+| `socks-port` | SOCKS5 代理端口 |
+| `redir-port` | 透明代理端口 |
+| `tproxy-port` | TProxy 代理端口 |
+
+**验证规则**：
+- **范围**：0 - 65535（0 表示禁用）
+- **全禁用阻止**：`mixed-port` 和 `socks-port` 不能同时为 0（至少一个代理端口必须启用）
+- **重复检查**：所有启用的端口（> 0）不能重复
+- **格式验证**：仅接受纯数字（正则 `/^\d+$/`）
+
+**实现细节**：
+- 模态框带焦点陷阱和 Escape 关闭
+- 异步保存期间禁用保存按钮
+- 保存时自动将 legacy `port` 设为 0（Mihomo 推荐使用 `mixed-port`）
 
 ### 内核更新机制
 
