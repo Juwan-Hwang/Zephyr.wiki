@@ -456,14 +456,44 @@ subscription-userinfo: upload=1073741824; download=3221225472; total=10737418240
 - **拖拽导入**：支持将 `.yaml` / `.yml` 文件直接拖拽到订阅页面导入
 - **拖拽排序**：订阅列表支持拖拽重新排序，排序结果自动持久化
 
-### 代理节点记忆
+### 代理节点记忆（v2）
 
-Zephyr 自动记住每个配置文件上次使用的代理节点：
+Zephyr 自动记住每个配置文件的代理组 + 节点选择，切换配置时自动恢复：
 
-- **自动记忆**：切换代理节点时自动保存选择
-- **自动恢复**：切换配置文件时自动恢复上次使用的节点（轮询等待 Mihomo 就绪，最多 5 秒）
-- **原子更新**：使用原子操作更新代理选择，避免竞态条件
-- **迁移兼容**：重命名配置时自动迁移 `last_proxy_selection` key
+- **v2 三元组**：同时保存 `group` + `node`（v1 仅保存节点名）
+- **主组偏好**：`savePrimaryGroupPreference` / `getPrimaryGroupPreference` 独立保存用户选择的主组
+- **恢复优先链**：primary preference > saved group > current UI group
+- **v1 兼容迁移**：`parseSelection` 自动识别 v1 纯字符串和 v2 JSON 格式
+- **原子更新**：使用后端原子操作更新，避免竞态条件
+- **迁移兼容**：重命名配置时自动迁移 `last_proxy_selection` 和 `primary_group_preference` key
+
+### 主组 Resolver
+
+Zephyr 使用确定性的 7 级优先链解析主代理组，替代旧的关键词猜测逻辑：
+
+| 优先级 | 来源 | 说明 |
+|--------|------|------|
+| 1 | `preferredGroupName`（UI 显式选择） | 用户在界面上手动切换的组，必须是 writable |
+| 2 | `primaryGroupPreference`（持久化偏好） | 通过 `savePrimaryGroupPreference` 保存 |
+| 3 | `effectiveGroup`（FINAL/MATCH 规则） | 从 `run_config.yaml` 的 rules 中提取 |
+| 4 | `orderedGroups[0]`（YAML 定义顺序） | `proxy-groups` 数组中第一个 writable 组 |
+| 5 | `topLevelGroups[0]`（GLOBAL.all） | GLOBAL 组的所有成员中第一个 writable 组 |
+| 6 | 关键词评分最佳匹配 | proxy/节点/选/代理 = +5；auto/url-test = -10 |
+| 7 | 第一个 writable 组（绝对回退） | 按名称排序 |
+
+**辅助模块**：
+- `run-config-cache.js`：TTL 缓存（5 秒）+ 请求合并 + 代际计数器防陈旧
+- `buildOrderedGroups`：从 `run_config.yaml` 的 `proxy-groups` 按 YAML 顺序构建有序组列表
+
+### observedGroup 观察器
+
+后台轮询连接数据，自动检测用户实际使用的代理组：
+
+- **采样**：取最近 30 条连接，遍历 chains 找第一个 writable group
+- **阈值**：频率 ≥ 3 且比率 ≥ 0.3 才视为有效
+- **连续确认**：连续 3 次（K=3）一致结果后才写入 `observedGroupName`
+- **轮询间隔**：5 秒
+- **用途**：辅助 Resolver 确定用户实际偏好，提升主组解析准确度
 
 ---
 
