@@ -569,7 +569,9 @@ Zephyr 前端采用**模块化架构**，将 UI 逻辑拆分为独立的 ES Modu
 
 ## 加密体系
 
-Zephyr 的加密体系用于保护敏感数据（订阅 URL、认证信息等）的存储安全，采用机器指纹派生密钥 + AES-256-GCM 加密方案。
+Zephyr 的加密体系用于保护订阅元数据（`metadata.json` 中的订阅 URL、流量信息）的存储安全，采用机器指纹派生密钥 + AES-256-GCM 加密方案。
+
+> ⚠️ **注意**：代理配置文件（`.yaml`）以明文存储，仅依赖文件系统权限（0o600 / DACL）保护。
 
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
