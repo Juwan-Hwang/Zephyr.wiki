@@ -164,8 +164,8 @@ Zephyr 的所有数据文件统一存放在操作系统约定的应用数据目�
 AppData/Zephyr/
 ├── settings.json          # 应用设置（JSON 格式）
 ├── profiles/              # 配置文件目录
-│   ├── *.yaml             # 订阅配置文件
-│   └── metadata.json      # 加密的订阅元数据
+│   ├── *.yaml             # 订阅配置文件（明文存储）
+│   └── metadata.json      # 加密的订阅元数据（URL、流量信息）
 ├── core/                  # 内核运行时目录
 │   └── run_config.yaml    # 运行时配置（注入控制器设置后的最终配置）
 ├── mihomo/                # Mihomo 内核目录
