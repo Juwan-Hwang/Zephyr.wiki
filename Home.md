@@ -65,7 +65,7 @@ graph TB
 graph LR
     A["CSP<br/>内容安全策略<br/>script-src 'self'"] --> B["Tauri 权限<br/>最小权限原则<br/>无 fs / shell / http"]
     B --> C["SSRF 防护<br/>DNS 预解析 + IP 校验<br/>DNS Pinning + 重定向链校验"]
-    C --> D["加密存储<br/>AES-256-GCM<br/>PBKDF2 100K 迭代"]
+    C --> D["加密存储<br/>AES-256-GCM<br/>仅 metadata.json<br/>YAML 明文"]
     D --> E["路径遍历防护<br/>5 轮 URL 解码<br/>9 步文件名净化"]
     E --> F["供应链安全<br/>SHA256 校验<br/>可信域名白名单"]
     F --> G["CI/CD 扫描<br/>11 个安全 Job<br/>Semgrep + 自定义密钥检测脚本 + ESLint + macOS 编译检查"]
