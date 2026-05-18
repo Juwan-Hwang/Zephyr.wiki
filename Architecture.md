@@ -183,10 +183,12 @@ flowchart TD
     O --> P["写入 run_config.yaml<br/>{app_data_dir}/core/run_config.yaml"]
     P --> Q["spawn Mihomo 进程<br/>Command::new(mihomo_path)"]
     Q --> R["cache.db 锁重试<br/>等待内核释放数据库"]
-    R --> S["HTTP 健康检查<br/>127.0.0.1:port<br/>最多 20 次 x 1000ms"]
+    R --> S["HTTP 健康检查<br/>127.0.0.1:port<br/>指数退避 50ms→1s<br/>最多约 2s"]
     S --> T{"健康检查<br/>是否通过?"}
-    T -->|"失败"| U["kill_mihomo()<br/>返回错误"]
+    T -->|"失败"| U["优雅终止: SIGTERM → 等待 2s → SIGKILL<br/>返回错误"]
     T -->|"成功"| V["更新 CoreData 状态<br/>返回 secret + port"]
+    
+    U -.->|"终止前"| DRAIN["连接排空<br/>DELETE /connections<br/>2s 超时"]
 
     style ERR1 fill:#ffcdd2,stroke:#c62828,color:#b71c1c
     style ERR2 fill:#ffcdd2,stroke:#c62828,color:#b71c1c
@@ -490,6 +492,7 @@ Zephyr 前端采用**模块化架构**，将 UI 逻辑拆分为独立的 ES Modu
 | **main.js** | 入口 | ~225 行 | 应用初始化编排，协调各模块启动顺序，懒加载日志页面 |
 | **api.js** | API 层 | ~504 行 | Tauri IPC 桥接（`__TAURI_INTERNALS__`）+ Mihomo REST API 封装 |
 | **websocket.js** | 流量监控 | ~406 行 | HTTP Streaming 连接管理、数据解析、指数退避重连 |
+| **lifecycle.js** | 生命周期 | ~92 行 | 统一配置切换逻辑，解决 api.js 与 UI 模块循环依赖 |
 | **i18n.js** | 国际化 | ~1019 行 | 英文/中文翻译，运行时语言切换 |
 | **rules.js** | 规则转换 | ~98 行 | Shadowrocket 规则转 Clash 规则格式转换 |
 
@@ -669,7 +672,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 
 ## Tauri Commands 分类表
 
-以下列出 Zephyr 注册的所有 Tauri Commands（128 个），按功能分为 20 组。其中第 1～11 组为原有命令（47 个），第 12～20 组为 Prism Engine 命令（81 个）。
+以下列出 Zephyr 注册的所有 Tauri Commands（129 个），按功能分为 20 组。其中第 1～11 组为原有命令（48 个），第 12～20 组为 Prism Engine 命令（81 个）。
 
 ### 1. 核心管理 (Core Management)
 
@@ -771,6 +774,12 @@ fn obfuscate_string(plaintext: &str) -> String {
 | `get_latest_client_version` | -- | `Result<VersionInfo, String>` | 查询 Zephyr 最新版本 |
 | `update_client` | `version, asset_url, sha256` | `Result<(), String>` | 下载并打开安装包 |
 | `get_app_version` | -- | `String` | 返回当前版本号 |
+
+### 11. 设置管理 (Settings)
+
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `update_last_config` | `config_name` | `Result<(), String>` | 原子更新 `last_config` 设置，避免 Read-Modify-Write 竞态条件 |
 
 ### 12. Prism 核心 (Prism Core)
 
@@ -1174,7 +1183,7 @@ graph TB
 | 职责 | 说明 |
 |------|------|
 | 应用入口 | `run()` 函数构建 Tauri 应用并启动事件循环 |
-| 命令注册 | 注册 128 个 Tauri Commands 到 Tauri IPC |
+| 命令注册 | 注册 129 个 Tauri Commands 到 Tauri IPC |
 | 状态管理 | 初始化并注入 `MihomoState`、`TrayState`、`RateLimiter` |
 | 窗口事件 | 处理关闭到托盘、拖拽导入等窗口级事件 |
 | Panic Hook | 全局 panic 捕获，确保异常时清理 Mihomo 进程 |
@@ -1192,7 +1201,7 @@ flowchart TD
     C --> D["初始化 MihomoState<br/>CoreData (进程状态)<br/>+ AppPaths (路径集合)"]
     D --> E["初始化 TrayState<br/>TrayMenuState (托盘菜单状态)"]
     E --> F["初始化 RateLimiter<br/>命令限流器"]
-    F --> G["注册 128 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / Deep Link<br/>全局快捷键 / 系统通知<br/>客户端更新 / 设置<br/>Prism Engine（81 个命令）"]
+    F --> G["注册 129 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / Deep Link<br/>全局快捷键 / 系统通知<br/>客户端更新 / 设置<br/>Prism Engine（81 个命令）"]
     G --> H["设置窗口事件<br/>CloseRequested → 隐藏到托盘<br/>DragDrop → 导入 YAML 配置"]
     H --> I{"平台检测"}
     I -->|"Windows / macOS"| J["创建无边框窗口<br/>自定义标题栏 + 拖拽区域"]
