@@ -1567,6 +1567,75 @@ graph TB
 
 ---
 
+## 覆写系统 (v2.3.0)
+
+v2.3.0 新增完整的配置覆写系统，支持两种格式：
+
+### Prism DSL（声明式）
+
+YAML 格式，适合简单的规则注入、字段覆盖、节点过滤：
+
+```yaml
+# 作用域：仅 SubA 和 SubB
+__when__:
+  profile: [SubA, SubB]
+
+rules:
+  $prepend:
+    - "DOMAIN-SUFFIX,netflix.com,{{proxy}}"
+
+dns:
+  $default:
+    enable: true
+    enhanced-mode: fake-ip
+```
+
+支持的操作符：`$prepend`、`$append`、`$override`、`$default`、`$filter`、`$transform`、`$remove`。
+
+### JavaScript 脚本（命令式）
+
+QuickJS 沙箱执行，适合复杂逻辑（动态分组、条件判断、链式代理注入）：
+
+```javascript
+function main(config) {
+    // 修改配置并返回
+    config['mixed-port'] = 7890;
+    return config;
+}
+```
+
+### 执行管道
+
+```
+Prism Patches → JS 覆写（按 order 排序）→ 写回 run_config → 热重载
+```
+
+### 功能
+
+- CRUD：创建、读取、更新、删除覆写
+- 作用域：全局或指定订阅（`__when__.profile`）
+- 远程覆写：从 URL 下载脚本，通过代理访问
+- 导入导出：JSON 格式批量导入导出
+- 持久化：`{app_data}/prism/overrides/` 目录
+
+---
+
+## 全局用户偏好 (v2.3.0)
+
+v2.3.0 将分散在 `localStorage` 和 YAML profile 中的全局偏好统一迁移到后端 `settings.json`，通过 `patch_settings` 命令原子更新，在运行时注入到配置中覆盖 YAML 默认值。
+
+涵盖字段：`mode`、`tun_enabled`、`mixed_port`、`socks_port`、`ipv6`、`allow_lan`、`unified_delay`、`dns_rewrite_enabled`、`theme_mode`、`app_opacity` 等。
+
+### Smart State 异步持久化
+
+v2.3.0 重写了 Smart State 持久化层，基于 WAL (Write-Ahead Log) 模式，使用 DashMap 无锁并发读取 + mpsc channel 异步处理持久化，IPC 非阻塞，崩溃可恢复。
+
+### 单实例检测
+
+Release 构建启用 `tauri-plugin-single-instance`，第二个实例启动时自动聚焦已有窗口并转发 `clash://` 深度链接。
+
+---
+
 ## 界面与体验
 
 Zephyr 的前端界面完全基于原生 JavaScript 与 Tailwind CSS 构建，不依赖任何前端框架，实现了极致轻量与高度定制化的视觉体验。
