@@ -492,7 +492,9 @@ Zephyr 前端采用**模块化架构**，将 UI 逻辑拆分为独立的 ES Modu
 | **main.js** | 入口 | ~225 行 | 应用初始化编排，协调各模块启动顺序，懒加载日志页面 |
 | **api.js** | API 层 | ~504 行 | Tauri IPC 桥接（`__TAURI_INTERNALS__`）+ Mihomo REST API 封装 |
 | **websocket.js** | 流量监控 | ~406 行 | HTTP Streaming 连接管理、数据解析、指数退避重连 |
-| **lifecycle.js** | 生命周期 | ~92 行 | 统一配置切换逻辑，解决 api.js 与 UI 模块循环依赖 |
+| **lifecycle.js** | 生命周期 | ~124 行 | 统一配置切换逻辑，解决 api.js 与 UI 模块循环依赖 |
+| **prism.js** | Prism IPC | ~136 行 | Prism Engine IPC 工具模块，为所有 Prism 命令提供类型化包装器 |
+| **settings-helpers.js** | 设置辅助 | ~74 行 | settings.json 原子部分更新，串行队列保证写入顺序 |
 | **i18n.js** | 国际化 | ~1019 行 | 英文/中文翻译，运行时语言切换 |
 | **rules.js** | 规则转换 | ~98 行 | Shadowrocket 规则转 Clash 规则格式转换 |
 
@@ -672,7 +674,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 
 ## Tauri Commands 分类表
 
-以下列出 Zephyr 注册的所有 Tauri Commands（129 个），按功能分为 20 组。其中第 1～11 组为原有命令（48 个），第 12～20 组为 Prism Engine 命令（81 个）。
+以下列出 Zephyr 注册的所有 Tauri Commands（145 个），按功能分为 21 组。其中第 1～12 组为原有命令（64 个），第 13～21 组为 Prism Engine 命令（81 个）。
 
 ### 1. 核心管理 (Core Management)
 
@@ -780,8 +782,27 @@ fn obfuscate_string(plaintext: &str) -> String {
 | 命令 | 用户参数 | 返回类型 | 说明 |
 |------|---------|---------|------|
 | `update_last_config` | `config_name` | `Result<(), String>` | 原子更新 `last_config` 设置，避免 Read-Modify-Write 竞态条件 |
+| `patch_settings` | `patch` | `Result<(), String>` | 原子部分更新设置字段，使用 `patch_field!` 宏逐字段合并 |
 
-### 12. Prism 核心 (Prism Core)
+### 12. 覆写系统 (Override System)
+
+| 命令 | 用户参数 | 返回类型 | 说明 |
+|------|---------|---------|------|
+| `override_list` | -- | `Result<Vec<OverrideItem>, String>` | 列出所有覆写 |
+| `override_create` | `item` | `Result<OverrideItem, String>` | 创建覆写（JS 或 Prism YAML） |
+| `override_update` | `id, meta` | `Result<(), String>` | 更新覆写元数据 |
+| `override_delete` | `id` | `Result<(), String>` | 删除覆写 |
+| `override_get_content` | `id` | `Result<String, String>` | 获取覆写内容 |
+| `override_set_content` | `id, content` | `Result<(), String>` | 设置覆写内容（async） |
+| `override_reorder` | `ordered_ids` | `Result<(), String>` | 重排序覆写 |
+| `override_toggle` | `id, enabled` | `Result<(), String>` | 启用/禁用覆写 |
+| `override_test` | `id` | `Result<TestResult, String>` | 测试单个覆写 |
+| `override_refresh_remote` | `id` | `Result<String, String>` | 刷新远程覆写（async） |
+| `override_apply_all` | -- | `Result<ApplyAllResult, String>` | 应用所有启用的覆写（async） |
+| `override_export` | `ids` | `Result<String, String>` | 导出覆写为 JSON |
+| `override_import` | `data` | `Result<Vec<OverrideItem>, String>` | 导入覆写 |
+
+### 13. Prism 核心 (Prism Core)
 
 | 命令 | 用户参数 | 返回类型 | 说明 |
 |------|---------|---------|------|
@@ -794,7 +815,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 | `prism_get_last_trace` | -- | `Result<Value, String>` | 获取上次 apply 的 trace |
 | `prism_resolve_variables` | `config` | `Result<Value, String>` | 解析模板变量 |
 
-### 13. Prism 规则库 (Rule Library)
+### 14. Prism 规则库 (Rule Library)
 
 | 命令 | 用户参数 | 返回类型 | 说明 |
 |------|---------|---------|------|
@@ -807,7 +828,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 | `rule_import_text` | `name, content, format` | `Result<ImportResult, String>` | 从文本导入规则 |
 | `rule_import_from_url` | `name, url` | `Result<ImportResult, String>` | 从 URL 导入规则 |
 
-### 14. Prism 插件 (Plugins)
+### 15. Prism 插件 (Plugins)
 
 | 命令 | 用户参数 | 返回类型 | 说明 |
 |------|---------|---------|------|
@@ -818,7 +839,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 | `plugin_get_info` | `plugin_id` | `Result<PluginInfo, String>` | 获取插件信息 |
 | `plugin_call` | `plugin_id, method, args` | `Result<Value, String>` | 调用插件方法 |
 
-### 15. Prism 脚本沙箱 (Script Sandbox)
+### 16. Prism 脚本沙箱 (Script Sandbox)
 
 | 命令 | 用户参数 | 返回类型 | 说明 |
 |------|---------|---------|------|
@@ -833,7 +854,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 | `script_check_plugin_permission` | `plugin_id, permission` | `Result<bool, String>` | 检查插件权限 |
 | `script_is_sandbox_safe` | -- | `Result<bool, String>` | 检查沙箱安全状态 |
 
-### 16. Prism 智能路由 (Smart Routing)
+### 17. Prism 智能路由 (Smart Routing)
 
 | 命令 | 用户参数 | 返回类型 | 说明 |
 |------|---------|---------|------|
@@ -843,7 +864,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 | `smart_clear_history` | -- | `Result<(), String>` | 清除节点测试历史 |
 | `smart_validate_config` | -- | `Result<Vec<String>, String>` | 验证智能路由配置 |
 
-### 17. Prism Failover
+### 18. Prism Failover
 
 | 命令 | 用户参数 | 返回类型 | 说明 |
 |------|---------|---------|------|
@@ -852,7 +873,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 | `failover_get_config` | -- | `Result<Value, String>` | 获取 failover 配置 |
 | `failover_set_config` | `config` | `Result<(), String>` | 设置 failover 配置 |
 
-### 18. Prism KV 存储 & Trace
+### 19. Prism KV 存储 & Trace
 
 | 命令 | 用户参数 | 返回类型 | 说明 |
 |------|---------|---------|------|
@@ -864,7 +885,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 | `prism_get_trace` | `config` | `Result<Value, String>` | 获取配置 trace（不应用） |
 | `prism_get_rule_groups` | `config` | `Result<Value, String>` | 获取规则分组 |
 
-### 19. 命令限流矩阵
+### 20. 命令限流矩阵
 
 | 命令 | 冷却时间 | 防护目标 |
 |------|---------|---------|
@@ -1183,7 +1204,7 @@ graph TB
 | 职责 | 说明 |
 |------|------|
 | 应用入口 | `run()` 函数构建 Tauri 应用并启动事件循环 |
-| 命令注册 | 注册 129 个 Tauri Commands 到 Tauri IPC |
+| 命令注册 | 注册 145 个 Tauri Commands 到 Tauri IPC |
 | 状态管理 | 初始化并注入 `MihomoState`、`TrayState`、`RateLimiter` |
 | 窗口事件 | 处理关闭到托盘、拖拽导入等窗口级事件 |
 | Panic Hook | 全局 panic 捕获，确保异常时清理 Mihomo 进程 |
@@ -1201,7 +1222,7 @@ flowchart TD
     C --> D["初始化 MihomoState<br/>CoreData (进程状态)<br/>+ AppPaths (路径集合)"]
     D --> E["初始化 TrayState<br/>TrayMenuState (托盘菜单状态)"]
     E --> F["初始化 RateLimiter<br/>命令限流器"]
-    F --> G["注册 129 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / Deep Link<br/>全局快捷键 / 系统通知<br/>客户端更新 / 设置<br/>Prism Engine（81 个命令）"]
+    F --> G["注册 145 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / Deep Link<br/>全局快捷键 / 系统通知<br/>客户端更新 / 设置<br/>覆写系统 / Prism Engine（81 个命令）"]
     G --> H["设置窗口事件<br/>CloseRequested → 隐藏到托盘<br/>DragDrop → 导入 YAML 配置"]
     H --> I{"平台检测"}
     I -->|"Windows / macOS"| J["创建无边框窗口<br/>自定义标题栏 + 拖拽区域"]
@@ -1246,15 +1267,22 @@ pub use core::*;
 
 ### prism.rs → prism/ 模块
 
-`prism.rs`（290 行）是 Prism Engine 的入口模块，桥接 `clash-prism-*` crate 到 Zephyr。`prism/` 子目录包含 12 个子文件（共 2,504 行），实现完整的规则引擎、插件系统、脚本沙箱、智能路由和速率限制。
+`prism.rs`（290 行）是 Prism Engine 的入口模块，桥接 `clash-prism-*` crate 到 Zephyr。`prism/` 子目录包含 19 个子文件（共 4,700+ 行），实现完整的规则引擎、插件系统、脚本沙箱、智能路由、覆写系统和速率限制。
 
 | 子模块 | 行数 | 职责 |
 |--------|------|------|
 | `commands_core.rs` | ~298 | Prism 核心命令（apply/validate/status/config/watch/trace） |
 | `rule_library.rs` | ~422 | 规则库 CRUD、订阅导入、YAML 清洗 |
 | `smart_commands.rs` | ~258 | 智能节点选择（配置/历史/验证/EMA 评分） |
+| `smart_state.rs` | ~411 | Smart State 异步持久化（WAL + DashMap + mpsc） |
+| `smart_state_tests.rs` | ~375 | Smart State 单元测试 |
 | `plugin_commands.rs` | ~247 | 插件加载/卸载/调用/权限检查 |
 | `script_commands.rs` | ~216 | 脚本沙箱（执行/验证/权限/资源限制） |
+| `overrides.rs` | ~30 | 覆写系统入口模块 |
+| `overrides/overrides_model.rs` | ~129 | 覆写数据模型（OverrideItem/OverrideMeta/OverrideLog） |
+| `overrides/overrides_store.rs` | ~333 | 覆写存储层（meta.json 序列化、CRUD） |
+| `overrides_commands.rs` | ~786 | 覆写系统 IPC 命令（14 个命令） |
+| `pipeline.rs` | ~368 | 覆写执行管道（批量应用、热重载、测试） |
 | `types.rs` | ~335 | 类型定义、输入验证（sanitize_filename/validate_plugin_id/check_input_size） |
 | `host.rs` | ~297 | PrismHost trait 实现（桥接 Zephyr 状态到 Prism Engine） |
 | `rate_limiter.rs` | ~130 | 滑动窗口速率限制器（script_execute 10次/10s、rule_import_url 5次/10s） |
