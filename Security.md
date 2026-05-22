@@ -907,13 +907,27 @@ Mihomo 配置文件支持 `script` 和 `script-path` 字段，这些字段可能
 
 ### 清除策略
 
-`remove_dangerous_keys` 函数采用递归遍历策略，确保嵌套在任意深度的危险字段都被移除：
+`remove_dangerous_keys` 函数采用递归遍历策略，确保嵌套在任意深度的危险字段都被移除。v2.3.0 新增 **Billion Laughs 攻击防御**——递归深度限制为 `MAX_YAML_DEPTH = 100`，超过深度限制时将整个值设为 `Null`，防止危险键在深度限制处存活：
 
 ```rust
+const MAX_YAML_DEPTH: usize = 100;
+
 pub(crate) fn remove_dangerous_keys(
     value: &mut serde_yaml::Value,
     in_provider_context: bool,
 ) {
+    remove_dangerous_keys_internal(value, in_provider_context, 0);
+}
+
+fn remove_dangerous_keys_internal(
+    value: &mut serde_yaml::Value,
+    in_provider_context: bool,
+    depth: usize,
+) {
+    if depth > MAX_YAML_DEPTH {
+        *value = serde_yaml::Value::Null;  // 超过深度限制，置空
+        return;
+    }
     match value {
         serde_yaml::Value::Mapping(map) => {
             // === 始终移除的字段（全局生效） ===
