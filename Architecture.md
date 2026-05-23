@@ -1159,7 +1159,8 @@ Rust 后端由 8 个模块组成，各司其职，共同构成 Zephyr 的核心�
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
 graph TB
     LIB["lib.rs<br/>应用入口<br/>命令注册<br/>状态管理"] --> CM["apps/desktop/src-tauri/src/core_manager.rs<br/>→ core/ 模块<br/>（9 个子模块）"]
-    LIB --> PRISM["apps/desktop/src-tauri/src/prism.rs<br/>→ prism/ 模块<br/>（12 个子文件，2504 行）<br/>Prism Engine 集成"]
+    LIB --> PRISM["apps/desktop/src-tauri/src/prism.rs<br/>→ prism/ 模块<br/>（19 个子文件，4700+ 行）<br/>Prism Engine 集成"]
+    BE["apps/desktop/src-tauri/src/backend_event.rs<br/>后端事件系统<br/>结构化日志 + 错误码<br/>路径脱敏 + 前端推送"]
     DL["apps/desktop/src-tauri/src/deep_link.rs<br/>Deep Link<br/>URL 协议"]
     GS["apps/desktop/src-tauri/src/global_shortcut.rs<br/>全局快捷键"]
     ON["apps/desktop/src-tauri/src/os_notification.rs<br/>系统通知"]
