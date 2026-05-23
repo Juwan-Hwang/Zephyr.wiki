@@ -1636,6 +1636,41 @@ Release 构建启用 `tauri-plugin-single-instance`，第二个实例启动时�
 
 ---
 
+## 后端事件系统 (v2.3.1)
+
+v2.3.1 新增统一的后端事件系统，替代散落在各 Rust 模块中的 `eprintln!`/`println!` 调用。
+
+### 架构
+
+| 组件 | 文件 | 说明 |
+|------|------|------|
+| **事件定义** | `backend_event.rs` (336 行) | `BackendEvent` 结构体 + 4 级日志 + 10 模块 + 22 错误码 |
+| **前端监听** | `backend-events.js` (198 行) | 监听 `backend-event` + `prism-event`，缓冲 500 条，Fatal/Error 自动 Toast |
+
+### 事件模型
+
+- **4 个日志级别**：Fatal / Error / Warn / Info
+- **10 个模块**：Core、Subscription、Prism、Config、Plugin、System、Updater、Override、Rule、Smart
+- **22 个错误码**：按模块分段（Core 1000-1999、Subscription 2000-2999、... Smart 10000-10999）
+
+### 路径脱敏
+
+`redact_error_message()` 将 `core_dir` 和 `profiles_dir` 替换为 `[CORE_DIR]` / `[PROFILES_DIR]` 占位符，支持正斜杠、反斜杠、转义反斜杠三种路径风格，大小写不敏感匹配。
+
+### 前端事件分发
+
+`emit_to_main()` 通过直接 `eval()` 注入 JS 绕过 Tauri 的 `emit_js_filter` 管道，解决 `withGlobalTauri: false` 配置下事件无法分发的问题。
+
+### 便利宏
+
+```rust
+emit_error!(Core, CORE_START_FAILED, "mihomo failed to start: {e}");
+emit_warn!(Subscription, SUB_UPDATE_TIMEOUT, "Timeout updating {name}");
+emit_info!(Subscription, SUB_UPDATE_SUCCESS, "Updated {name}");
+```
+
+---
+
 ## 界面与体验
 
 Zephyr 的前端界面完全基于原生 JavaScript 与 Tailwind CSS 构建，不依赖任何前端框架，实现了极致轻量与高度定制化的视觉体验。
