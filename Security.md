@@ -1566,9 +1566,9 @@ let secret: String = rand::rng()
     .collect();
 ```
 
-### XSS 防护：escapeHtml + sanitizeHtml
+### XSS 防护：escapeHtml + sanitizeHtml + html/safeHtml
 
-前端 `apps/desktop/src/utils/sanitize.js` 模块提供了两个安全函数：
+前端 `apps/desktop/src/utils/sanitize.js` 模块提供了完整的安全函数族：
 
 #### escapeHtml — HTML 实体转义
 
@@ -1600,28 +1600,38 @@ export function escapeAttr(str) {
 
 #### sanitizeHtml — 白名单 HTML 清理器
 
-用于需要保留部分 HTML 标签的场景（如规则编辑器），采用严格白名单策略。入口处同样执行 **NFKC 规范化**：
+用于需要保留部分 HTML 标签的场景（如规则编辑器），采用严格白名单策略：
 
 - **NFKC 规范化**：`input.normalize('NFKC')` 防止 Unicode 同形字符绕过标签/属性检测
-- **标签白名单**：仅允许格式化标签（`<b>/<i>/<u>/<code>/<pre>` 等），排除 `<script>/<iframe>/<object>/<embed>/<svg>` 等危险标签
+- **`<template>` 解析**：使用 `<template>.content`（DocumentFragment）替代 DOMParser，保留孤立的 `<tr>/<td>/<th>/<li>` 等元素
+- **标签白名单**：仅允许格式化标签（`<b>/<i>/<u>/<code>/<pre>/<del>` 等），排除 `<script>/<iframe>/<object>/<embed>/<svg>` 等危险标签
+- **`STRIP_CONTENT_TAGS`**：`<script>/<style>/<iframe>/<noscript>/<object>/<embed>/<applet>` 的内容完全丢弃（不作为文本泄漏）
+- **子节点安全**：移除非白名单标签时，对其子节点递归执行 `sanitizeNode()`，防止移动后跳过检查
 - **属性白名单**：按标签粒度控制允许的属性
 - **事件处理器过滤**：`/^on/i` 正则拦截所有 `on*` 事件属性
 - **javascript: URI 阻断**：正则 + 空白字符容错，阻止 `javascript:` 协议
 - **data: URI 控制**：默认禁止，仅 `allowDataImages=true` 时允许 `<img src="data:...">`
 - **style 属性清理**：移除 `expression()`、`javascript`、`url()` 等危险 CSS 模式
-- **DOMParser 单例复用**：避免重复创建解析器实例
 - **SSR 循环替换**：非浏览器环境下，循环执行标签剥离直到结果稳定，防止 `<<script>>` → `<script>` 的重组攻击
 
+#### html / safeHtml — 安全模板标签
+
+新增两个模板标签函数，提供声明式 XSS 防护：
+
 ```javascript
-// SSR fallback: 循环直到稳定，防止重组攻击
-let sanitized = input;
-let prev = '';
-while (sanitized !== prev) {
-    prev = sanitized;
-    sanitized = sanitized.replace(/<[^>]*>/g, '');
-}
-return sanitized;
+import { html, safeHtml } from './utils/sanitize.js';
+
+// html: 自动转义所有插值（适用于纯文本场景）
+element.innerHTML = html`<div>${userInput}</div>`;
+
+// safeHtml: 保留 HTML 结构但经过白名单过滤（适用于富文本场景）
+element.innerHTML = safeHtml`<div>${htmlContent}</div>`;
 ```
+
+- **`html`**：所有 `${}` 插值自动调用 `escapeAttr()` 转义，适用于纯文本场景
+- **`safeHtml`**：插值保留 HTML 结构但经过 `sanitizeHtml()` 白名单过滤，适用于富文本场景
+- **数组扁平化**：`${[a, b, c]}` 自动展开为 `abc`（无逗号分隔符）
+- **eslint-plugin-no-unsanitized**：ESLint 规则将 `html`/`safeHtml` 识别为有效的 sanitizer，未使用它们的 `innerHTML` 赋值会报错
 
 ### 原型污染防护
 
