@@ -168,7 +168,7 @@ flowchart TD
     C -->|"获取锁成功"| D["设置 10 秒超时<br/>自动释放"]
     D --> E{"TUN 模式检查<br/>TUN_MODE_ACTIVE"}
     E -->|"TUN 已激活"| ERR3["拒绝普通启动<br/>需先关闭 TUN"]
-    E -->|"TUN 未激活"| F["终止现有进程<br/>kill_mihomo()"]
+    E -->|"TUN 未激活"| F["终止现有进程<br/>kill_mihomo()<br/>（zephyr-mihomo + 旧名兼容）"]
     F --> G["确保目录存在<br/>ensure_dirs()"]
     G --> H{"平台判断"}
     H -->|"macOS"| I["端口等待<br/>最多 5 秒"]
