@@ -336,7 +336,13 @@ card.addEventListener("mousemove", (e) => {
 
 ### 节点轮盘选择
 
-以下时序图展示了节点轮盘（Roulette）选择的完整交互流程，从用户点击代理胶囊到最终同步托盘菜单的全链路：
+首页顶部的节点胶囊显示当前实际使用的出口节点名（而非代理组名），宽度从 180px 扩展到 280px以容纳长名称。点击胶囊展开轮盘（Roulette）选择器：
+
+- **竞态条件防护**：使用 session 计数器防止快速连续点击导致的 race condition
+- **非阻塞更新**：节点切换后通过 `syncCoreConfig()` 异步更新显示，避免 UI 卡顿
+- **自动同步**：切换成功后自动同步到托盘菜单和代理列表页
+
+以下时序图展示了节点轮盘选择的完整交互流程：
 
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '10px', 'actorTextColor': '#ccc', 'signalColor': '#666', 'labelTextColor': '#999', 'labelBoxBkgColor': '#333', 'labelBoxBorderColor': '#555', 'lineColor': '#666', 'actorBkg': '#333', 'actorBorder': '#555', 'actorTextColor': '#ccc', 'signalTextColor': '#ccc', 'noteBkgColor': '#333', 'noteTextColor': '#ccc', 'noteBorderColor': '#555'}}}%%
@@ -1045,7 +1051,10 @@ flowchart TD
 | KDE Plasma | `kwriteconfig6` | `kwriteconfig6 --file kioslaverc --group "Proxy Settings" --key "ProxyType" 1` |
 | XFCE | `xfconf-query` | `xfconf-query -c xfce4-proxy -p /mode -s manual` |
 
-- **窗口装饰**：Linux 使用原生窗口装饰（有边框），Windows 和 macOS 使用无边框窗口
+- **GPU 加速**：启用 WebKitGTK GPU compositing，支持 Wayland 会话下的硬件加速渲染
+- **AppImage 打包**：使用 linuxdeploy-plugin-gtk 脚本打包，提升 GTK/WebKitGTK 兼容性
+- **自定义标题栏**：与其他平台统一使用无边框窗口 + 自定义标题栏（关闭/最小化/最大化按钮）
+- **AUR 自动更新**：Release 发布时自动更新 Arch User Repository 包（`zephyr-clash-bin`）
 
 ---
 
