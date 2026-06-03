@@ -591,7 +591,7 @@ flowchart TD
 |------|------------|------|
 | macOS | `osascript` 提权 | 通过 AppleScript 弹出授权对话框，用户确认后以 root 身份启动 |
 | Windows | 标准权限 | 直接调用系统 API 创建 TUN 接口 |
-| Linux | 标准权限 | 通过 `CAP_NET_ADMIN` 或 root 权限创建 TUN 接口 |
+| Linux | pkexec 授权 | 通过 `pkexec` 弹窗授权，为 mihomo 二进制授予 `CAP_NET_ADMIN` capability 并安装 polkit 规则，后续无需重复授权 |
 
 ### 托盘图标状态同步
 
@@ -1523,7 +1523,7 @@ Zephyr 集成了 **Clash Prism Engine**，一个基于 `.prism.yaml` 声明式�
 | **插件系统** | JavaScript 插件加载/卸载/调用，支持插件级沙箱权限控制 |
 | **脚本沙箱** | 完整的 JavaScript 沙箱运行时，九维资源限制（执行时间/内存/输出/日志/脚本大小/字符串长度/循环/递归） |
 | **智能路由** | 基于节点测试历史的自动选择，支持延迟/速度/稳定性多维评估 |
-| **自动故障转移** | 节点失败时自动切换，可配置阈值和重试策略 |
+| **自动故障转移** | 已集成到代理测试流水线，当前节点连续失败时自动切换至最优候选节点；支持并发锁防重入、嵌套组解析、延迟历史评估、中止信号感知 |
 | **配置热重载** | 通过 Mihomo REST API 实现配置无缝热重载 |
 | **速率限制** | 两套独立限流：原有命令（固定冷却时间）+ Prism 命令（滑动窗口：script_execute 10次/10s、rule_import_url 5次/10s） |
 | **Smart Score 限流** | v2.2.3 新增：Smart Score IPC 并发限制为 2，避免测速期间密集 invoke 导致 UI 卡顿 |
@@ -1789,7 +1789,7 @@ Zephyr 的前端界面完全基于原生 JavaScript 与 Tailwind CSS 构建，�
 |------|---------|------|
 | Windows | 无边框 | 自定义标题栏，完全掌控窗口外观 |
 | macOS | 无边框 | 自定义标题栏，原生拖拽区域 |
-| Linux | 原生窗口装饰 | 使用系统提供的窗口边框和标题栏，保证兼容性 |
+| Linux | 无边框 | 自定义标题栏，与 Windows/macOS 统一体验（v2.3.4 起） |
 
 ---
 
