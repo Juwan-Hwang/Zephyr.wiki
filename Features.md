@@ -1213,6 +1213,55 @@ menu.style.top = `${(rect.bottom + 6) / uiScale}px`;
 - 异步保存期间禁用保存按钮
 - 保存时自动将 legacy `port` 设为 0（Mihomo 推荐使用 `mixed-port`）
 
+### 网络优化
+
+Zephyr 实现了三层网络性能优化体系，遵循 Google Cloud TCP 最佳实践文档。
+
+#### 第一层：Mihomo 配置默认值（跨平台，无需特权）
+
+| 参数 | 默认值 | 说明 |
+|------|--------|------|
+| `tcp-concurrent` | `true` | 并行 TCP 连接所有解析 IP，选最快 |
+| `keep-alive-interval` | `30` | 防止中间设备断开空闲连接 |
+| `keep-alive-idle` | `600` | 保持持久连接，减少 TLS 握手 |
+| `find-process-mode` | `always` | TUN 模式下精确进程路由 |
+| `profile.store-fake-ip` | `true` | 持久化 fake-ip 映射，重启免 DNS 重解析 |
+| `default-nameserver` | `223.5.5.5, 119.29.29.29` | 避免 DoH 解析循环依赖 |
+
+所有默认值尊重订阅/用户已有配置（`contains_key` 检查）。
+
+#### 第二层：OS TCP 调优（TUN 授权时应用）
+
+| 平台 | 参数 | 说明 |
+|------|------|------|
+| Linux | `tcp_slow_start_after_idle=0` | 禁用空闲后慢启动 |
+| Linux | `tcp_rto_min_us=5000` | 最小 RTO 5ms |
+| Linux | `tcp_fastopen=3` | TCP Fast Open（客户端+服务端） |
+| Linux | `tcp_ecn=1` | 显式拥塞通知 |
+| Linux | `hystart_detect=2` | 禁用不可靠的 ACK train 检测 |
+| Linux | `rmem_max/wmem_max=4MB` | 提升高 RTT 路径吞吐 |
+| Linux | `tcp_rmem: 4K/256K/16MB` | 自动调优接收缓冲区 |
+| Linux | `tcp_wmem: 4K/256K/32MB` | 自动调优发送缓冲区 |
+| macOS | `tcp.fastopen=3` | TCP Fast Open |
+| macOS | `tcp.ecn.enable=1` | 显式拥塞通知 |
+| Windows | `autotuninglevel=normal` | TCP 窗口自动调优 |
+| Windows | `initialRto=300` | 初始 RTO 300ms |
+| Windows | `fastopen=enabled` | TCP Fast Open |
+
+#### 第三层：DNS 优化（跨平台）
+
+- fake-ip-filter 从 2 条扩展到 13 条（覆盖 captive portal、游戏主机、STUN、LAN 发现等）
+- 新增 `default-nameserver` 避免 DoH 解析循环依赖
+
+#### 独立网络优化 UI
+
+设置页面新增 **Network Optimization** 行，提供手动 apply/revert 控制：
+
+- **Apply**：显示变更详情 + 警告，支持自动启动选项
+- **Revert**：从备份恢复优化前的系统值（非硬编码默认值）
+- **Status**：绿色圆点 = 已应用，灰色 = 未应用
+- **持久化**：Linux 写入 `/etc/sysctl.d/`（重启保留）；macOS 重启丢失；Windows 系统级持久
+
 ### 内核更新机制
 
 Zephyr 内置了 Mihomo 内核版本检测与更新功能。当用户开启 `auto_update` 设置时，应用启动 5 秒后自动检查新版本；用户也可随时通过"检查更新"按钮手动触发。检测到新版本后，**会弹出确认对话框，经用户确认后才执行下载与安装**。
@@ -1659,14 +1708,14 @@ v2.3.1 新增统一的后端事件系统，替代散落在各 Rust 模块中的 
 
 | 组件 | 文件 | 说明 |
 |------|------|------|
-| **事件定义** | `backend_event.rs` (336 行) | `BackendEvent` 结构体 + 4 级日志 + 10 模块 + 22 错误码 |
+| **事件定义** | `backend_event.rs` (411 行) | `BackendEvent` 结构体 + 4 级日志 + 10 模块 + 30 错误码 |
 | **前端监听** | `backend-events.js` (198 行) | 监听 `backend-event` + `prism-event`，缓冲 500 条，Fatal/Error 自动 Toast |
 
 ### 事件模型
 
 - **4 个日志级别**：Fatal / Error / Warn / Info
 - **10 个模块**：Core、Subscription、Prism、Config、Plugin、System、Updater、Override、Rule、Smart
-- **22 个错误码**：按模块分段（Core 1000-1999、Subscription 2000-2999、... Smart 10000-10999）
+- **30 个错误码**：按模块分段（Core 1000-1999、Subscription 2000-2999、... Smart 10000-10999），含订阅下载细粒度诊断码（2007-2014）
 
 ### 路径脱敏
 
@@ -1722,13 +1771,13 @@ Zephyr 的前端界面完全基于原生 JavaScript 与 Tailwind CSS 构建，�
 
 | 预设色 | 色值 | 视觉感受 |
 |--------|------|---------|
-| 薰衣草紫 | `#8B5CF6` | 优雅、科技感 |
-| 海洋蓝 | `#0A84FF` | 沉稳、专业 |
+| 薰衣草紫 | `#AF52DE` | 优雅、科技感 |
+| 海洋蓝 | `#007AFF` | 沉稳、专业 |
 | 翡翠绿 | `#34C759` | 自然、清新 |
 | 玫瑰红 | `#FF2D55` | 活力、热情 |
 | 琥珀橙 | `#FF9500` | 温暖、活力 |
 
-主题色通过 CSS 变量 `--color-accent` 全局生效，所有强调色元素（按钮、链接、选中态等）自动跟随切换。
+主题色通过 Style Dictionary Design Token 管道（primitive → semantic → component 三层）生成 CSS 自定义属性，支持深色/浅色自动切换。强调色变量 `--accent-primary` 全局生效，所有强调色元素（按钮、链接、选中态等）自动跟随切换。
 
 ### iOS 风格 Toggle 开关
 
