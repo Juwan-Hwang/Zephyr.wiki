@@ -33,7 +33,7 @@ graph TB
     end
 
     subgraph IPC["Tauri IPC 桥接层"]
-        CMD["Command Registry<br/>145 个 Tauri Commands"]
+        CMD["Command Registry<br/>158 个 Tauri Commands"]
         EVT["Event System<br/>后端 → 前端推送"]
         STATE["State Management<br/>MihomoState / TrayState / RateLimiter"]
     end
