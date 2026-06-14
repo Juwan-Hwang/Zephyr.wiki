@@ -748,7 +748,7 @@ flowchart TD
 | 迭代次数 | 100,000 次 | 有效抵御暴力破解 |
 | 密钥绑定 | 机器标识 | 密钥与当前设备绑定，防止元数据文件迁移泄露 |
 
-> ⚠️ **注意**：代理配置文件（`.yaml`）以明文存储，仅依赖文件系统权限保护。如需更高安全性，请使用系统级全盘加密。
+> ⚠️ **注意**：代理配置文件（`.yaml`）默认明文存储，但支持可选的机器绑定加密（v2.3.7+）。启用后，配置文件使用与订阅元数据相同的 AES-256-GCM 加密，密文以 `djI6`（`v2:` 的 base64）前缀标识。`run_config.yaml` 始终明文。
 
 ### 文件权限控制
 
@@ -1110,6 +1110,54 @@ Content-Type: application/json
   }
 }
 ```
+
+### 轻量模式
+
+关闭窗口时销毁 WebView 实例以释放内存，仅保留系统托盘图标。点击托盘图标恢复窗口。
+
+- **设置入口**：Settings → General → Lightweight Mode
+- **联动逻辑**：关闭"最小化到托盘"时自动禁用轻量模式
+- **内存节省**：关闭后 WebView 内存完全释放，适合低内存设备
+
+### Minisign 签名验证
+
+客户端更新下载完成后，使用 Minisign Ed25519 签名验证安装包完整性。
+
+- 签名公钥硬编码在 `minisign_verify.rs` 中
+- 下载 `.minisig` 签名文件（限制 4KB）
+- 验证失败则删除安装包并报错，防止篡改
+- CI 签名流程：GitHub Actions 中使用 Minisign 私钥签名 release 产物
+
+### 日志持久化
+
+后端日志（Mihomo 内核输出 + 结构化事件）支持持久化存储到磁盘。
+
+- **每日轮转**：按日期自动分割日志文件
+- **严重级别过滤**：可配置最低记录级别（Info/Warn/Error）
+- **导出功能**：UI 中一键导出日志文件
+- **Mihomo 日志**：内核 stdout/stderr 增量读取并写入持久化文件
+- 新增 6 个日志管理 IPC 命令
+
+### zephyr-core Crate
+
+共享业务逻辑提取为独立的 `core/` crate（rlib），支持可选的 UniFFI 绑定。
+
+- **目的**：为未来移动端（iOS/Android）复用核心逻辑做准备
+- **包含**：配置合并/清洗、订阅下载/SSRF 防护、RateLimiter、状态管理等
+- **UniFFI**：通过 feature flag 启用，生成 Swift/Kotlin 绑定
+- **monorepo 结构标准化**：`apps/desktop` + `packages/shared` + `packages/tokens` + `crates/core`
+
+### DashMap 限流器
+
+RateLimiter 从 `Arc<Mutex<HashMap>>` 重构为 `DashMap<String, Arc<Mutex<Bucket>>>`。
+
+- 不同 key 的限流检查完全无锁竞争
+- 修复 `Bucket::check` 中 `checked_sub` 溢出 bug
+- 修复 `retry_after` 计算中 `checked_add` + `checked_duration_since` 溢出
+
+### mihomo -t 配置预检
+
+启动核心前运行 `mihomo -t -f` 验证配置有效性，防止无效配置导致崩溃重启循环。
 
 ### 开机自启
 
@@ -1708,14 +1756,14 @@ v2.3.1 新增统一的后端事件系统，替代散落在各 Rust 模块中的 
 
 | 组件 | 文件 | 说明 |
 |------|------|------|
-| **事件定义** | `backend_event.rs` (411 行) | `BackendEvent` 结构体 + 4 级日志 + 10 模块 + 30 错误码 |
+| **事件定义** | `backend_event.rs` (488 行) | `BackendEvent` 结构体 + 4 级日志 + 10 模块 + 48 错误码 |
 | **前端监听** | `backend-events.js` (198 行) | 监听 `backend-event` + `prism-event`，缓冲 500 条，Fatal/Error 自动 Toast |
 
 ### 事件模型
 
 - **4 个日志级别**：Fatal / Error / Warn / Info
 - **10 个模块**：Core、Subscription、Prism、Config、Plugin、System、Updater、Override、Rule、Smart
-- **30 个错误码**：按模块分段（Core 1000-1999、Subscription 2000-2999、... Smart 10000-10999），含订阅下载细粒度诊断码（2007-2014）
+- **48 个错误码**：按模块分段（Core 1000-1999、Subscription 2000-2999、System 6000-6999、Updater 7000-7999、Override 8000-8999、Rule 9000-9999、Smart 10000-10999），含订阅下载细粒度诊断码（2007-2014）
 
 ### 路径脱敏
 
