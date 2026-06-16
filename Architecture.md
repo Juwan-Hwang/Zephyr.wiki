@@ -674,7 +674,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 
 ## Tauri Commands 分类表
 
-以下列出 Zephyr 注册的所有 Tauri Commands（158 个），按功能分为 23 组。其中第 1～12 组为原有命令（68 个），第 13～21 组为 Prism Engine 命令（81 个），第 22 组为网络优化命令（3 个），第 23 组为日志命令（6 个）。
+以下列出 Zephyr 注册的所有 Tauri Commands（163 个），按功能分为 24 组。其中第 1～12 组为原有命令（73 个），第 13～21 组为 Prism Engine 命令（81 个），第 22 组为网络优化命令（3 个），第 23 组为日志命令（6 个）。
 
 ### 1. 核心管理 (Core Management)
 
@@ -1206,7 +1206,7 @@ graph TB
 | 职责 | 说明 |
 |------|------|
 | 应用入口 | `run()` 函数构建 Tauri 应用并启动事件循环 |
-| 命令注册 | 注册 158 个 Tauri Commands 到 Tauri IPC |
+| 命令注册 | 注册 163 个 Tauri Commands 到 Tauri IPC |
 | 状态管理 | 初始化并注入 `MihomoState`、`TrayState`、`RateLimiter` |
 | 窗口事件 | 处理关闭到托盘、拖拽导入等窗口级事件 |
 | Panic Hook | 全局 panic 捕获，确保异常时清理 Mihomo 进程 |
@@ -1224,7 +1224,7 @@ flowchart TD
     C --> D["初始化 MihomoState<br/>CoreData (进程状态)<br/>+ AppPaths (路径集合)"]
     D --> E["初始化 TrayState<br/>TrayMenuState (托盘菜单状态)"]
     E --> F["初始化 RateLimiter<br/>命令限流器"]
-    F --> G["注册 158 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / Deep Link<br/>全局快捷键 / 系统通知<br/>客户端更新 / 设置<br/>覆写系统 / Prism Engine（81 个命令）<br/>网络优化（3 个命令）<br/>日志持久化（6 个命令）"]
+    F --> G["注册 163 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / Deep Link<br/>全局快捷键 / 系统通知<br/>客户端更新 / 设置<br/>覆写系统 / Prism Engine（81 个命令）<br/>网络优化（3 个命令）<br/>日志持久化（6 个命令）"]
     G --> H["设置窗口事件<br/>CloseRequested → 隐藏到托盘<br/>DragDrop → 导入 YAML 配置"]
     H --> I{"平台检测"}
     I -->|"Windows / macOS"| J["创建无边框窗口<br/>自定义标题栏 + 拖拽区域"]
@@ -1251,7 +1251,7 @@ flowchart TD
 
 | 子模块 | 行数 | 职责 |
 |--------|------|------|
-| `core_process.rs` | ~2099 | 进程管理（启动/停止/版本检测/二进制替换/健康检查/端口等待）+ 运行时配置注入（TCP/DNS 优化默认值）+ mihomo -t 预检 |
+| `core_process.rs` | ~2285 | 进程管理（启动/停止/版本检测/二进制替换/健康检查/端口等待）+ 运行时配置注入（TCP/DNS 优化默认值）+ mihomo -t 预检 + 孤儿进程防护（Windows Job Object / Unix process group + PR_SET_PDEATHSIG） |
 | `crypto.rs` | ~800 | AES-256-GCM 加密、PBKDF2 密钥派生、机器指纹、配置文件加密/解密（v2: 前缀检测） |
 | `subscription.rs` | ~919 | 订阅下载、SSRF 防护、DNS pinning、细粒度错误诊断（8 个错误码 2007-2014）、URL 脱敏 |
 | `tun_manager.rs` | ~770 | TUN 模式管理、权限提升（macOS osascript + Linux pkexec/setcap/polkit）、进程清理 |
@@ -1286,7 +1286,7 @@ pub use core::*;
 | `overrides.rs` | ~30 | 覆写系统入口模块 |
 | `overrides/overrides_model.rs` | ~129 | 覆写数据模型（OverrideItem/OverrideMeta/OverrideLog） |
 | `overrides/overrides_store.rs` | ~333 | 覆写存储层（meta.json 序列化、CRUD） |
-| `overrides_commands.rs` | ~786 | 覆写系统 IPC 命令（14 个命令） |
+| `overrides_commands.rs` | ~1109 | 覆写系统 IPC 命令（14 个命令），配置切换时自动重新应用 Prism YAML override |
 | `pipeline.rs` | ~368 | 覆写执行管道（批量应用、热重载、测试） |
 | `types.rs` | ~335 | 类型定义、输入验证（sanitize_filename/validate_plugin_id/check_input_size） |
 | `host.rs` | ~297 | PrismHost trait 实现（桥接 Zephyr 状态到 Prism Engine） |
@@ -1304,7 +1304,7 @@ pub use core::*;
 
 ### sys_proxy.rs -- 系统代理
 
-`sys_proxy.rs` 负责在各平台上配置和清除系统代理设置，确保代理流量正确路由。
+`sys_proxy.rs` 负责在各平台上配置和清除系统代理设置，确保代理流量正确路由。包含系统代理所有权守卫（ownership guard）：写入 `.sys-proxy-ownership` 标记文件，定期检测外部篡改并自动恢复，崩溃重启后自动还原代理设置。
 
 ### tray.rs -- 系统托盘
 
