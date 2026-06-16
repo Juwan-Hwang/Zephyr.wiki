@@ -1159,6 +1159,46 @@ RateLimiter 从 `Arc<Mutex<HashMap>>` 重构为 `DashMap<String, Arc<Mutex<Bucke
 
 启动核心前运行 `mihomo -t -f` 验证配置有效性，防止无效配置导致崩溃重启循环。
 
+### 孤儿进程防护
+
+防止 mihomo 在 Zephyr 意外退出后成为孤儿进程。
+
+- **Windows**：使用 Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），Tauri 进程退出时（包括从任务管理器强制结束）自动终止 Job 内所有进程
+- **Linux**：`PR_SET_PDEATHSIG` 使 mihomo 在父进程退出时收到 SIGTERM；独立 process group 防止误杀 Tauri 主进程
+- **macOS**：独立 process group + 父进程 PID 监控
+
+### 系统代理所有权守卫
+
+防止外部程序篡改 Zephyr 设置的系统代理。
+
+- 启用系统代理时写入 `.sys-proxy-ownership` 标记文件（含代理地址）
+- 每 10 秒检测：若标记存在但系统代理被外部禁用，自动重新启用
+- 正常退出时删除标记；崩溃后标记持久化，下次启动自动恢复代理
+- 新增 `restore_sys_proxy` IPC 命令
+
+### 代理环境变量复制
+
+一键复制当前代理的环境变量到剪贴板，方便在终端中使用。
+
+- 支持 5 种 Shell 格式：Bash/Zsh、Fish、CMD、PowerShell、Nushell
+- 设置页面和托盘菜单均可触发
+- 自动读取当前 `mixed-port` / `socks-port`
+
+### 每订阅 User-Agent 覆盖
+
+每个订阅可单独设置 User-Agent，覆盖全局 `subscription_user_agent`。
+
+- `ConfigMetadata` 新增 `user_agent` 字段
+- 新增 `update_subscription_ua` IPC 命令
+
+### 窗口隐藏时暂停渲染
+
+窗口隐藏或最小化时暂停连接列表轮询和流量图表渲染，可见时自动恢复。
+
+### Override 脚本失败指示
+
+Override 脚本执行失败时，状态指示器从绿色变为红色，显示"失败"状态文本。
+
 ### 开机自启
 
 基于 Tauri `autostart` 插件实现开机自动启动，支持 Windows、macOS 和 Linux 三平台。
