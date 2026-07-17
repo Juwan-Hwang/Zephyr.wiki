@@ -8,7 +8,7 @@
 
 - [实时流量监控](#实时流量监控)
 - [智能节点选择](#智能节点选择)
-- [订阅下载双重策略](#订阅下载双重策略)
+- [订阅下载三级回退](#订阅下载三级回退)
 - [TUN 虚拟网卡](#tun-虚拟网卡)
 - [安全设计](#安全设计)
 - [配置热重载](#配置热重载)
@@ -391,9 +391,9 @@ sequenceDiagram
 
 ---
 
-## 订阅下载双重策略
+## 订阅下载三级回退
 
-Zephyr 提供功能完善的订阅管理系统，支持多种订阅格式、客户端伪装与灵活的下载策略。订阅下载采用二级回退策略，确保在各种网络环境下都能成功获取订阅。
+Zephyr 提供功能完善的订阅管理系统，支持多种订阅格式、客户端伪装与灵活的下载策略。订阅下载采用三级回退策略，确保在各种网络环境下都能成功获取订阅。
 
 ### 下载流程
 
@@ -414,7 +414,10 @@ flowchart TD
     F --> G{下载成功?}
     G -->|是| K
 
-    G -->|否| ERR2[返回下载失败错误]
+    G -->|否| H[第三优先级：临时切换 Global 模式下载]
+    H --> I{下载成功?}
+    I -->|是| J[恢复原模式] --> K
+    I -->|否| J2[恢复原模式] --> ERR2[返回下载失败错误]
 
     K[Base64 检测] --> L{内容为 Base64?}
     L -->|是| M[Base64 解码]
@@ -1183,6 +1186,7 @@ RateLimiter 从 `Arc<Mutex<HashMap>>` 重构为 `DashMap<String, Arc<Mutex<Bucke
 - 支持 5 种 Shell 格式：Bash/Zsh、Fish、CMD、PowerShell、Nushell
 - 设置页面和托盘菜单均可触发
 - 自动读取当前 `mixed-port` / `socks-port`
+- **Linux 托盘剪贴板**：WebKit2GTK 要求窗口焦点才能使用 `navigator.clipboard`，托盘菜单点击时无法保证焦点。剪贴板写入通过 Rust `arboard` crate（Linux 启用 `wayland-data-control` feature 支持 Wayland），`spawn_blocking` 避免阻塞 UI 线程
 
 ### 每订阅 User-Agent 覆盖
 
@@ -1190,10 +1194,159 @@ RateLimiter 从 `Arc<Mutex<HashMap>>` 重构为 `DashMap<String, Arc<Mutex<Bucke
 
 - `ConfigMetadata` 新增 `user_agent` 字段
 - 新增 `update_subscription_ua` IPC 命令
+- 自动更新调度器（`subscription_scheduler.rs`）在后台更新时也使用 per-sub UA 优先于全局 UA
+- 订阅编辑面板新增 UA 下拉选择（Use Global / Clash Verge Rev / mihomo-party / Flclash / Shadowrocket）
+- UA 值长度限制 512 字符，仅允许 ASCII 可见字符
 
 ### 窗口隐藏时暂停渲染
 
 窗口隐藏或最小化时暂停连接列表轮询和流量图表渲染，可见时自动恢复。
+
+### 配置备份与恢复
+
+事务性配置导出/导入系统，支持完整配置迁移。
+
+- **导出**：将 `settings.json`、`run_config.yaml`、所有 profile YAML 打包为 ZIP，内含 `manifest.json`（SHA-256 校验 + 版本号 + 时间戳）
+- **导入**：三阶段事务流程——验证（manifest + 校验和 + zip bomb 检测 + 路径遍历防护）→ 暂存 → 原子提交（失败自动回滚）
+- **安全**：最大 200MB 解压、200:1 压缩比限制（与 updater 共用逻辑）、拒绝 `..` / 绝对路径 / 符号链接
+- 新增 2 个 IPC 命令：`export_backup`、`import_backup`
+
+### WebView 崩溃恢复
+
+Windows 平台 WebView2 进程崩溃时自动恢复。
+
+- 监听 `ProcessFailed` 事件（browser/render/GPU/utility 进程）
+- Render 进程崩溃：rate-limited `reload()`，5 分钟内 3 次则升级为完整窗口重建
+- Browser 进程退出：立即完整窗口重建
+- 崩溃恢复通过 `AtomicI64` 心跳检测实现（无锁、纳秒级开销）
+- 新增 `webview_recovery.rs` 模块（288 行）
+
+### 系统休眠恢复
+
+系统从睡眠/休眠唤醒后自动检查 mihomo 核心健康状态。
+
+- 监听 `RunEvent::Resumed` 事件
+- 3 次 TCP 探测核心 API（每次 2s 超时，间隔 1s）
+- 探测失败则使用 last-known config + custom args 重启核心
+- 通过 `AtomicBool` 防止并发 resume handler 竞争
+- 新增 3 个错误码：6019-6021
+
+### 静默启动
+
+启动时主窗口保持隐藏，仅显示托盘图标。
+
+- 设置入口：Settings → General → Silent Start
+- 点击托盘图标显示窗口
+- 与轻量模式互补（静默启动控制启动时可见性，轻量模式控制关闭时内存）
+
+### Settings Schema 迁移系统
+
+`settings.json` 新增 `schema_version` 字段，支持自动迁移。
+
+- 版本化 schema：`CURRENT_SCHEMA_VERSION = 1`
+- v0→v1 迁移：`last_proxy_selection` 旧格式（纯字符串）自动包装为 v2 JSON 格式
+- 损坏文件处理：JSON 解析失败时备份为 `settings.corrupt.<timestamp>.json`，写入默认值
+- 迁移失败处理：备份原文件为 `.pre-migration.<timestamp>`，重置为默认值
+
+### ARM64 原生支持
+
+全平台 ARM64 架构支持，覆盖构建、打包、发布全链路。
+
+- **Linux ARM64 原生构建**：新增 `ubuntu-22.04-arm` GitHub Actions 原生 runner，编译 deb/AppImage/portable
+- **Windows ARM64 交叉编译**：`windows-latest` + `--target aarch64-pc-windows-msvc`，生成 NSIS/MSI 安装包
+- **mihomo 二进制适配**：`download-core.sh` 重构为接收 `arch` 第 4 参数，三平台分别选择 `mihomo-{os}-arm64` 资产
+- **CI 安全检查**：security.yml 新增 Job 12「Windows Build Check」，在 `windows-latest` runner 上 `cargo check --target aarch64-pc-windows-msvc`，检查 `#[cfg(target_os = "windows")]` 代码
+- **deny.toml 更新**：新增 RUSTSEC 公告过滤
+
+### CPU v3 指令集检测
+
+运行时检测 x86_64-v3 指令集支持（AVX2、BMI1/2、FMA），选择最优 mihomo 二进制。
+
+- 三分支 asset 选择：v3 优化版 → 兼容回退版 → 通用版
+- 检测失败时自动回退到兼容版
+- ARM64 架构直接使用通用版（无 v3 变体）
+
+### catch_unwind 守卫
+
+关键函数（`start_core`、`write_config_file`、`update_core`）包装 `AssertUnwindSafe` + `catch_unwind`。
+
+- Cargo.toml `panic = "abort"` → `panic = "unwind"`（仅在 catch_unwind 路径）
+- panic 转换为用户友好的错误字符串，防止整个应用崩溃
+
+### 双源竞速更新检查
+
+同时请求 GitHub REST API 和 Atom Feed，首个成功响应获胜。
+
+- `tokio::select!` 竞速，失败源被 abort
+- 版本一致性检查（两源返回不同版本时警告）
+- Atom Feed 解析作为 REST API 限流时的回退
+
+### 窗口状态持久化
+
+窗口位置、大小、最大化状态跨会话持久化。
+
+- 使用 `tauri-plugin-window-state`
+- 持久化 SIZE + POSITION + MAXIMIZED（不包括 FULLSCREEN 和 DECORATIONS）
+- 窗口创建时先 `visible(false)` → `restore_state()` → `show()`，避免位置闪烁
+
+### Design Token 4 级 Radius 系统
+
+Radius 从 sm/md/lg 三级收敛为 4 级语义化系统。
+
+| 级别 | Token | 值 | 用途 |
+|------|-------|-----|------|
+| Control | `--radius-control` | 8px | 按钮、输入框、标签 |
+| Surface | `--radius-surface` | 12px | 卡片、面板 |
+| Overlay | `--radius-overlay` | 16px | 模态框、下拉菜单 |
+| Full | `--radius-full` | 9999px | 圆形元素 |
+
+同时消除 15+ 文件中的硬编码颜色（`bg-indigo-600`、`text-emerald-400` 等），统一使用 semantic token 类名（`bg-danger`、`text-success` 等）。新增 surface 三层定义（`page` / `raised` / `elevated` / `input` / `overlay`）。
+
+### UnoCSS presetWind4 迁移
+
+前端 CSS 引擎从 Tailwind CSS v4 全面迁移到 UnoCSS presetWind4。
+
+- 替换 `@tailwindcss/cli` + `tailwindcss` 为 `unocss` + `@unocss/preset-wind4`
+- 新增 `uno.config.js`（presetWind4，dark: class mode，preflights: reset）
+- `@theme` block → `:root` CSS 自定义属性
+- 新增 `copy-tokens` 脚本（Style Dictionary CSS → Tauri sandbox）
+- 删除 `tailwind.css` 和 `tailwind.config.js`
+
+### 导航栏微动效系统
+
+侧边栏导航图标新增完整的微动效系统，每个页面有独特的动画语言。
+
+- **Draw-On 引擎**：`pathLength=1` 归一化 + `stroke-dashoffset` 描绘，零漂移
+- **逐页动画**：Home（屋顶错峰落笔）、Proxies（箭杆→箭头弹性释放）、Subscriptions（折角翻开→对勾描绘）、Connections（节点弹入+数据流）、Rule Library（一笔勾勒）、Logs（提示符+光标闪烁）、Settings（表冠上弦旋转）
+- **状态管理**：`is-active`（弹出+发光）/ `is-leaving`（呼气收缩），WeakMap timeout 防竞态
+- 所有动画在 `prefers-reduced-motion: reduce` 时禁用
+
+### 3D 悬停效果优化
+
+代理卡片 3D 透视悬停效果重构，消除布局抖动。
+
+- `mouseenter` 时缓存 `getBoundingClientRect()`，避免 RAF 内每帧强制 reflow
+- 使用 `pageX` / `pageY` 代替 `clientX` / `clientY`，免疫滚动偏移
+- `WeakMap` 管理 leave timeout
+
+### 组件系统
+
+- **Button State Matrix**：disabled（opacity 0.4 + cursor not-allowed）、loading（`aria-busy="true"` + spinner 伪元素）
+- **Form Control System**：收敛 `input-common` / `input-modal` / `input-mono` / `textarea-common` 为统一的 `.form-control`，支持 `sm` / `md` / `lg` 尺寸变体 + `mono` 字体变体
+- **Status Dot**：在线 / 离线 / 错误 / 警告状态点
+- **Latency Badge**：快 / 中 / 慢延迟徽章（颜色编码）
+- **Danger Zone**：危险操作区域样式
+- **Status Ring**：圆形进度指示器（SVG `stroke-dashoffset` 动画），用于 Geo 数据库更新、核心更新等操作
+
+### 无障碍增强
+
+- **Disabled 状态统一**：扩展到 `:is(button, input, select, textarea, .btn, .form-control, .select-common, .dropdown-item, [role="button"]):is(:disabled, [disabled], [aria-disabled="true"])`
+- **Hover 禁用保护**：所有 `btn-*:hover` 添加 `:not(:disabled, [disabled], [aria-disabled="true"], .active)`
+- **Collapsible ARIA**：`role="button"` + `tabindex="0"` + `aria-expanded` + `aria-controls` + keyboard（Enter/Space）
+- **Dropdown disabled 守卫**：hover / click / option click 全部检查 disabled
+- **Proxies reduced-motion**：检测 `prefers-reduced-motion`，滚动文本添加 `tabindex` + `role` + `aria-label`
+- **Focus ring adapter**：`--zephyr-focus-ring` 通过 `color-mix` 实现主题感知
+- **Transition tokens**：`--zephyr-time-standard` / `--zephyr-easing-ease-out` 替代硬编码值
 
 ### Override 脚本失败指示
 
@@ -1796,14 +1949,14 @@ v2.3.1 新增统一的后端事件系统，替代散落在各 Rust 模块中的 
 
 | 组件 | 文件 | 说明 |
 |------|------|------|
-| **事件定义** | `backend_event.rs` (488 行) | `BackendEvent` 结构体 + 4 级日志 + 10 模块 + 48 错误码 |
+| **事件定义** | `backend_event.rs` (577 行) | `BackendEvent` 结构体 + 4 级日志 + 10 模块 + 83 错误码 |
 | **前端监听** | `backend-events.js` (198 行) | 监听 `backend-event` + `prism-event`，缓冲 500 条，Fatal/Error 自动 Toast |
 
 ### 事件模型
 
 - **4 个日志级别**：Fatal / Error / Warn / Info
 - **10 个模块**：Core、Subscription、Prism、Config、Plugin、System、Updater、Override、Rule、Smart
-- **48 个错误码**：按模块分段（Core 1000-1999、Subscription 2000-2999、System 6000-6999、Updater 7000-7999、Override 8000-8999、Rule 9000-9999、Smart 10000-10999），含订阅下载细粒度诊断码（2007-2014）
+- **83 个错误码**：按模块分段（Core 1000-1999、Subscription 2000-2999、Prism 3000-3999、Config 4000-4999、Plugin 5000-5999、System 6000-6999、Updater 7000-7999、Override 8000-8999、Rule 9000-9999、Smart 10000-10999），含订阅下载细粒度诊断码（2007-2016）、配置加密/解密错误码（4006-4013）、WebView2 崩溃恢复码（6006-6021）、系统休眠恢复码（6019-6021）
 
 ### 路径脱敏
 
