@@ -1324,6 +1324,21 @@ loop {
 }
 ```
 
+### 7.8 Windows 代码签名（SignPath）
+
+Windows 发布产物（NSIS `.exe` 安装包 + MSI `.msi` 包）通过 [SignPath Foundation](https://signpath.org/) 进行 Authenticode 代码签名，覆盖 x64 与 ARM64 架构。
+
+**签名流程**（release workflow 4 步）：
+
+1. **暂存**：构建完成后，将 4 个 Windows 产物（full/lite × exe/msi）收集到 `unsigned-staging/`，严格校验每个 pattern 恰好匹配 1 个文件
+2. **上传**：通过 `actions/upload-artifact@v4` 上传未签名产物，获得 `artifact-id`
+3. **签名**：`signpath/github-action-submit-signing-request@v2` 提交签名请求（`release-signing` policy），`wait-for-completion: true` 同步等待，超时 60 分钟
+4. **验证替换**：PowerShell 逐个验证已签名产物的 Authenticode 签名状态（`Valid`）和签名者（`SignPath Foundation`），验证通过后替换 `dist-artifacts/` 中的未签名文件
+
+**部分签名防护**：如果任何一个产物签名缺失或验证失败，整个流程立即报错退出，防止未签名二进制残留到最终 Release。
+
+Source: `.github/workflows/release.yml`（#917, #924），`CODE_SIGNING_POLICY.md`
+
 ---
 
 ## 第八层：命令限流
@@ -1737,7 +1752,11 @@ Zephyr 注册了 `clash://` 自定义 URL 协议，允许从浏览器或其他�
 
 ```rust
 // deep_link.rs — 安全防护链
-const DANGEROUS_CHARS: &[char] = &['.', '/', '\\', '\0', '\n', '\r'];
+const DANGEROUS_CHARS: &[char] = &[
+    '.', '/', '\\', '\0', '\n', '\r',
+    // Windows reserved filename characters (cross-platform safety)
+    '<', '>', ':', '"', '|', '?', '*',
+];
 
 // 1. URL scheme 验证（url::Url::parse 而非 starts_with）
 let parsed = url::Url::parse(&raw_url)?;
@@ -1761,9 +1780,11 @@ if name.chars().any(|c| DANGEROUS_CHARS.contains(&c)) { return Err(...); }
 |--------|------|---------|
 | URL 解析 | `url::Url::parse()` | 防止 scheme 注入 |
 | 协议白名单 | 仅 `clash://` + `http(s)://` | 防止 `javascript:`/`file:` 等 |
-| 路径遍历 | `DANGEROUS_CHARS` 含 `.` `/` `\` `\0` | 防止目录穿越 |
+| 路径遍历 | `DANGEROUS_CHARS` 含 `.` `/` `\` `\0` + Windows 保留字符 `< > : " \| ? *` | 防止目录穿越 |
+| Windows 保留设备名 | CON/PRN/AUX/NUL/COM1-9/LPT1-9 加 `_` 前缀 | 跨平台文件名安全 |
+| 尾部空格清理 | `trim_end()` | Windows 文件名非法字符 |
 | 输入截断 | URL 2048 / name 128 | 防止缓冲区溢出 |
-| 单元测试 | 7 个测试用例 | 覆盖正常/异常/遍历/截断 |
+| 快照测试 | 7 个 insta 快照测试 | 覆盖正常/异常/遍历/保留名/危险字符/截断 |
 
 ---
 
@@ -1861,7 +1882,7 @@ graph LR
 |---|---|---|---|
 | rust-dependency-audit | cargo-audit | Rust Advisory Database 漏洞扫描 | security.yml:39-43 |
 | cargo-deny | cargo-deny + deny.toml | 许可证/禁令/来源合规检查 | security.yml:44-47 |
-| rust-clippy | clippy | 165 条 deny 级别规则（7 层分类） | security.yml + Cargo.toml [lints.clippy] |
+| rust-clippy | clippy | 165 条 deny 级别规则（4 层分类，workspace 统一） | security.yml + Cargo.toml [workspace.lints.clippy] |
 | rust-fmt | rustfmt | 代码格式检查 | security.yml |
 
 #### 前端 JS 检查
@@ -1890,7 +1911,7 @@ graph LR
 |---|---------|------|---------|
 | 1 | Rust Dependency Audit | `cargo audit` | Rust 依赖中的已知 CVE 漏洞 |
 | 2 | Cargo Deny Check | `cargo-deny` | 许可证合规、重复 crate、来源验证 |
-| 3 | Rust Clippy | `cargo clippy` | 165 条 deny 级别规则（7 层分类） |
+| 3 | Rust Clippy | `cargo clippy` | 165 条 deny 级别规则（4 层分类，workspace 统一） |
 | 4 | Rust Format Check | `cargo fmt` | 代码格式化一致性 |
 | 5 | Frontend Dependency Audit | `pnpm audit --audit-level=moderate` | 前端生产依赖漏洞扫描（moderate+ 即阻断） |
 | 6 | Dependency Review | `dependency-review-action` | PR 依赖变更审查（拒绝 GPL/AGPL） |
@@ -1937,7 +1958,18 @@ cargo clippy --all-targets -- -D warnings \
   -W clippy::todo
 ```
 
-Clippy 规则通过 `Cargo.toml` 的 `[lints.clippy]` 配置（165 条 deny 级别），CI 通过 `-D warnings` 执行全部 deny 规则，并额外启用 14 个 `-W`（warn）级别的安全相关 lint。CI 总计执行 **179 条** Clippy 规则（165 deny + 14 warn→error）。
+Clippy 规则通过 `Cargo.toml` 的 `[workspace.lints.clippy]` 统一配置（165 条 deny 级别），所有成员 crate 通过 `[lints] workspace = true` 继承，消除「本地通过、CI 失败」的不一致问题。CI 通过 `-D warnings` 执行全部 deny 规则，并额外启用 14 个 `-W`（warn）级别的安全相关 lint。CI 总计执行 **179 条** Clippy 规则（165 deny + 14 warn→error）。
+
+规则按 4 层分类组织：
+
+| 层级 | 说明 | 代表规则 |
+|------|------|---------|
+| 正确性 & 安全性 | 最高优先级，绝不允许通过 | `correctness`/`suspicious` group deny、`unwrap_used`、`expect_used`、`indexing_slicing`、`undocumented_unsafe_blocks`、`multiple_unsafe_ops_per_block` |
+| 并发 & 内存安全 | 死锁与并发原语 | `await_holding_lock`、`future_not_send`、`rc_mutex`、`mutex_atomic` |
+| 性能优化-内存分配 | 减少不必要的堆分配 | `redundant_clone`、`vec_init_then_push`、`large_enum_variant`、`unnecessary_to_owned` |
+| 性能优化-CPU & 算法 | 算法与迭代器优化 | `suboptimal_flops`、`float_cmp`、`single_char_pattern`、`manual_memcpy` |
+
+**crate 级覆盖**：desktop crate 通过 `#![deny(clippy::needless_pass_by_value)]` 重新启用（FFI 库 core/core-ffi 保持 `allow`，因为 UniFFI 导出的公共函数需要 owned 类型）。测试模块通过 `#![cfg_attr(test, allow(unwrap_used, expect_used, indexing_slicing, panic))]` 豁免。
 
 | 额外 Lint | 安全价值 |
 |----------|---------|
