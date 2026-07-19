@@ -1184,6 +1184,8 @@ RateLimiter 从 `Arc<Mutex<HashMap>>` 重构为 `DashMap<String, Arc<Mutex<Bucke
 一键复制当前代理的环境变量到剪贴板，方便在终端中使用。
 
 - 支持 5 种 Shell 格式：Bash/Zsh、Fish、CMD、PowerShell、Nushell
+- 所有格式统一输出大小写变量（`http_proxy` + `HTTP_PROXY` 等），兼容 curl/wget（读取小写）和 Go（读取大写）
+- 前端 `resolveEnvFormat` 大小写不敏感，后端 `resolve_proxy_format` 提供平台默认值（Windows→powershell，其他→bash）
 - 设置页面和托盘菜单均可触发
 - 自动读取当前 `mixed-port` / `socks-port`
 - **Linux 托盘剪贴板**：WebKit2GTK 要求窗口焦点才能使用 `navigator.clipboard`，托盘菜单点击时无法保证焦点。剪贴板写入通过 Rust `arboard` crate（Linux 启用 `wayland-data-control` feature 支持 Wayland），`spawn_blocking` 避免阻塞 UI 线程
@@ -1719,15 +1721,17 @@ clash://install-config?url=https://example.com/subscribe&name=myconfig
 | 参数 | 说明 | 限制 |
 |------|------|------|
 | `url` | 订阅 URL | 仅 `http://` / `https://`，最大 2048 字符 |
-| `name` | 配置名称 | 拒绝 `.` `/` `\` `\0` 等危险字符，最大 128 字符 |
+| `name` | 配置名称 | 拒绝 `.` `/` `\` `\0` `<` `>` `:` `"` `|` `?` `*` 等危险字符，Windows 保留设备名（CON/PRN/AUX/NUL/COM1-9/LPT1-9）加 `_` 前缀，尾部空格清理，最大 128 字符 |
 
 ### 安全设计
 
 - **URL 解析**：使用 `url::Url::parse()` 而非字符串匹配，防止 scheme 注入
 - **协议白名单**：仅接受 `clash://` scheme，订阅 URL 仅允许 `http(s)://`
-- **路径遍历防护**：name 参数拒绝 `.` `/` `\` `\0` `\n` `\r` 等危险字符
+- **路径遍历防护**：name 参数拒绝 `.` `/` `\` `\0` `\n` `\r` 及 Windows 保留字符 `< > : " | ? *`
+- **Windows 保留设备名**：CON/PRN/AUX/NUL/COM1-9/LPT1-9 自动加 `_` 前缀，防止跨平台文件名问题
+- **尾部空格清理**：Windows 文件名不允许尾部空格，统一清理
 - **输入截断**：URL 2048 字符、name 128 字符硬性上限
-- **单元测试**：7 个测试覆盖正常/异常路径、路径遍历、截断
+- **快照测试**：7 个 insta 快照测试覆盖正常/异常路径、路径遍历、保留设备名、危险字符、长名称、尾部空格
 
 ---
 
