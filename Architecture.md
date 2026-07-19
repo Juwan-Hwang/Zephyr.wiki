@@ -1256,6 +1256,7 @@ flowchart TD
 | `subscription.rs` | ~919 | 订阅下载、SSRF 防护、DNS pinning、细粒度错误诊断（8 个错误码 2007-2014）、URL 脱敏 |
 | `tun_manager.rs` | ~770 | TUN 模式管理、权限提升（macOS osascript + Linux pkexec/setcap/polkit）、进程清理 |
 | `network_optim.rs` | ~1068 | 网络优化（TCP 参数 apply/revert/check_status，跨平台 sysctl/netsh/osascript） |
+| `network_optim_tests.rs` | -- | network_optim Golden 快照测试（redact_url_in_string 3 场景、redact_path 4 场景） |
 | `config_manager.rs` | ~896 | 配置文件 CRUD、列表、URL 获取、配置加密读写集成 |
 | `config_sanitizer.rs` | ~191 | 文件名清理、危险 YAML 键移除 |
 | `log_writer.rs` | ~222 | 日志持久化（每日轮转、严重级别过滤、导出） |
@@ -1289,6 +1290,8 @@ pub use core::*;
 | `overrides/overrides_model.rs` | ~129 | 覆写数据模型（OverrideItem/OverrideMeta/OverrideLog） |
 | `overrides/overrides_store.rs` | ~333 | 覆写存储层（meta.json 序列化、CRUD） |
 | `overrides_commands.rs` | ~1109 | 覆写系统 IPC 命令（14 个命令），配置切换时自动重新应用 Prism YAML override |
+| `overrides/overrides_model_tests.rs` | -- | overrides_model Golden 快照测试（parse_version 4 场景） |
+| `overrides_commands_tests.rs` | -- | overrides_commands Golden 快照测试（build_asset_download_url 2 场景） |
 | `pipeline.rs` | ~368 | 覆写执行管道（批量应用、热重载、测试） |
 | `types.rs` | ~335 | 类型定义、输入验证（sanitize_filename/validate_plugin_id/check_input_size） |
 | `host.rs` | ~297 | PrismHost trait 实现（桥接 Zephyr 状态到 Prism Engine） |
@@ -1310,7 +1313,7 @@ pub use core::*;
 
 ### tray.rs -- 系统托盘
 
-`tray.rs` 管理系统托盘图标和菜单，实现后端与前端的双向状态同步。
+`tray.rs` 管理系统托盘图标和菜单，实现后端与前端的双向状态同步。包含代理环境变量复制功能（`copy_proxy_env_to_clipboard`），支持 5 种 shell 格式（bash/fish/cmd/powershell/nushell），统一输出大小写变量（`http_proxy` + `HTTP_PROXY`）以兼容不同 CLI 工具。`resolve_proxy_format` 提供平台默认值（Windows→powershell，其他→bash）。测试覆盖在 `tray_tests.rs`（Golden 快照测试）。
 
 ### updater.rs -- 内核更新
 
