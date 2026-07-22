@@ -1326,14 +1326,14 @@ loop {
 
 ### 7.8 Windows 代码签名（SignPath）
 
-Windows 发布产物（NSIS `.exe` 安装包 + MSI `.msi` 包）通过 [SignPath Foundation](https://signpath.org/) 进行 Authenticode 代码签名，覆盖 x64 与 ARM64 架构。
+Windows 发布产物（NSIS `.exe` 安装包 + MSI `.msi` 包 + Portable `.exe`）通过 [SignPath Foundation](https://signpath.org/) 进行 Authenticode 代码签名，覆盖 x64 与 ARM64 架构。
 
 **签名流程**（release workflow 4 步）：
 
-1. **暂存**：构建完成后，将 4 个 Windows 产物（full/lite × exe/msi）收集到 `unsigned-staging/`，严格校验每个 pattern 恰好匹配 1 个文件
+1. **暂存**：构建完成后，将 5 个 Windows 产物（full/lite × exe/msi + portable exe）收集到 `unsigned-staging/`，严格校验每个 pattern 恰好匹配 1 个文件
 2. **上传**：通过 `actions/upload-artifact@v4` 上传未签名产物，获得 `artifact-id`
 3. **签名**：`signpath/github-action-submit-signing-request@v2` 提交签名请求（`release-signing` policy），`wait-for-completion: true` 同步等待，超时 60 分钟
-4. **验证替换**：PowerShell 逐个验证已签名产物的 Authenticode 签名状态（`Valid`）和签名者（`SignPath Foundation`），验证通过后替换 `dist-artifacts/` 中的未签名文件
+4. **验证替换**：PowerShell 逐个验证已签名产物的 Authenticode 签名状态（`Valid`）和签名者（`SignPath Foundation`），验证通过后替换 `dist-artifacts/` 中的未签名文件。Portable ZIP 使用签名后的 exe 打包
 
 **部分签名防护**：如果任何一个产物签名缺失或验证失败，整个流程立即报错退出，防止未签名二进制残留到最终 Release。
 
@@ -1648,6 +1648,15 @@ element.innerHTML = safeHtml`<div>${htmlContent}</div>`;
 - **数组扁平化**：`${[a, b, c]}` 自动展开为 `abc`（无逗号分隔符）
 - **eslint-plugin-no-unsanitized**：ESLint 规则将 `html`/`safeHtml` 识别为有效的 sanitizer，未使用它们的 `innerHTML` 赋值会报错
 
+### DOM ID 生成：CSPRNG 替代 Math.random
+
+`apps/desktop/src/utils/dom-id.js` 中的 DOM ID 生成器从 `Math.random()` 改为 `crypto.getRandomValues()`，修复 Semgrep S2245 规则告警。
+
+- **安全风险**：`Math.random()` 不是密码学安全的 PRNG，生成的 ID 可预测，在特定场景下可能导致 DOM ID 碰撞或被攻击者猜测
+- **修复方案**：使用 Web Crypto API 的 `crypto.getRandomValues(new Uint32Array(1))` 生成 32 位随机数
+- **兼容性**：所有现代浏览器和 WebView 环境均支持 Web Crypto API
+- Source: `apps/desktop/src/utils/dom-id.js`（#958）
+
 ### 原型污染防护
 
 `apps/desktop/src/ui/advanced.js` 中的 `deepMerge()` 函数用于动态配置引擎的 YAML 合并。该函数实现了多层原型污染防护：
@@ -1845,11 +1854,12 @@ graph LR
         J4["Job 4<br/>cargo fmt<br/>代码格式检查"]
         J5["Job 5<br/>pnpm audit<br/>前端依赖审计"]
         J6["Job 6<br/>dependency-review<br/>PR 依赖审查"]
-        J7["Job 7<br/>semgrep<br/>SAST 静态分析"]
+        J7["Job 7<br/>semgrep<br/>SAST 静态分析 + SARIF"]
         J8["Job 8<br/>Trufflehog (--only-verified)<br/>+ 自定义 grep 密钥模式"]
-        J9["Job 9<br/>tauri audit<br/>Tauri 配置审计"]
-        J10["Job 10<br/>build verification<br/>构建 + 单元测试"]
-        J11["Job 11<br/>macOS build check<br/>x86_64 + aarch64"]
+        J9["Job 9<br/>OSSF Scorecard<br/>供应链安全健康检查"]
+        J10["Job 10<br/>tauri audit<br/>Tauri 配置审计"]
+        J11["Job 11<br/>build verification<br/>构建 + 单元测试"]
+        J12["Job 12<br/>macOS build check<br/>x86_64 + aarch64"]
     end
 
     J1 --> J2 --> J3 --> J4 --> J5 --> J6 --> J7 --> J8 --> J9 --> J10 --> J11
@@ -1914,12 +1924,13 @@ graph LR
 | 3 | Rust Clippy | `cargo clippy` | 165 条 deny 级别规则（4 层分类，workspace 统一） |
 | 4 | Rust Format Check | `cargo fmt` | 代码格式化一致性 |
 | 5 | Frontend Dependency Audit | `pnpm audit --audit-level=moderate` | 前端生产依赖漏洞扫描（moderate+ 即阻断） |
-| 6 | Dependency Review | `dependency-review-action` | PR 依赖变更审查（拒绝 GPL/AGPL） |
-| 7 | Semgrep SAST Scan | `semgrep --config auto --config .semgrep.yml` | 静态应用安全测试（官方标准规则 + 8 条自定义规则） |
+| 6 | Dependency Review | `dependency-review-action` | PR 依赖变更审查（拒绝 GPL-3.0/AGPL-3.0 全系列） |
+| 7 | Semgrep SAST Scan | `semgrep --config auto --config .semgrep.yml` | 静态应用安全测试（官方标准规则 + 8 条自定义规则，SARIF 上传至 GitHub Security） |
 | 8 | Secret Detection | Trufflehog (--only-verified) + 自定义 grep | 双层密钥检测（Git 历史 + 源码扫描） |
-| 9 | Tauri Security Audit | 自定义脚本 | Tauri 安全配置审计 |
-| 10 | Build Verification | `cargo build/test` + ESLint | 构建验证 + 单元测试 + JS 静态分析 |
-| 11 | macOS Build Check | `cargo check` (x86_64 + aarch64) | macOS 原生编译检查（ObjC 交叉编译） |
+| 9 | OSSF Scorecard | `ossf/scorecard-action` | 供应链安全健康检查（SARIF 上传 + artifact 存档 90 天） |
+| 10 | Tauri Security Audit | 自定义脚本 | Tauri 安全配置审计 |
+| 11 | Build Verification | `cargo build/test` + ESLint | 构建验证 + 单元测试 + JS 静态分析 |
+| 12 | macOS Build Check | `cargo check` (x86_64 + aarch64) | macOS 原生编译检查（ObjC 交叉编译） |
 
 ### Job 1：Rust 依赖漏洞扫描
 
@@ -2004,10 +2015,14 @@ dependency-review:
   steps:
     - uses: actions/dependency-review-action@72eb03d02c7872a771aacd928f3123ac62ad6d3a
       with:
-        deny-licenses: GPL-3.0, AGPL-3.0
+        deny-licenses: GPL-3.0-only, GPL-3.0-or-later, AGPL-3.0-only, AGPL-3.0-or-later
 ```
 
-在 PR 中审查新增/变更的依赖，自动拒绝 GPL-3.0 和 AGPL-3.0 许可证的依赖。
+在 PR 中审查新增/变更的依赖，自动拒绝 GPL-3.0 和 AGPL-3.0 许可证的所有变体（`-only` / `-or-later`），与 `deny.toml` 中的 `AGPL-3.0` 拒绝列表保持一致。
+
+### Job 7：Semgrep SAST + SARIF 上传
+
+Semgrep 扫描完成后，SARIF 结果通过 `github/codeql-action/upload-sarif` 上传至 GitHub Security tab，在 PR 中直接显示安全告警，支持点击跳转到问题代码行。
 
 ### Job 8：密钥检测
 
@@ -2018,13 +2033,13 @@ dependency-review:
 使用 [Trufflehog](https://github.com/trufflesecurity/trufflehog) 扫描完整 Git 历史（`fetch-depth: 0`），仅报告已验证的密钥（`--only-verified`），避免误报：
 
 ```yaml
-- uses: trufflesecurity/trufflehog@v3.94.3
+- uses: trufflesecurity/trufflehog@b588652b22ad13519c9124448bb7b3d8b3c1a3eb  # v3.94.3
   with:
     extra_args: --only-verified
     path: .
 ```
 
-`--only-verified` 确保只有经过密码学验证的真实密钥才会被报告（如有效的 AWS Key、GitHub Token），大幅降低误报率。
+`--only-verified` 确保只有经过密码学验证的真实密钥才会被报告（如有效的 AWS Key、GitHub Token），大幅降低误报率。Action 版本从 `@v3.94.3` 浮动标签改为锁定到特定 commit SHA，防止供应链注入。
 
 #### 第二层：自定义 grep 脚本（源码扫描）
 
@@ -2076,7 +2091,16 @@ graph TD
     style F fill:#2ecc71,stroke:#27ae60,color:#fff
 ```
 
-### Job 9：Tauri 安全配置审计
+### Job 9：OSSF Scorecard 供应链安全检查
+
+使用 [OSSF Scorecard](https://github.com/ossf/scorecard) 对项目供应链安全进行自动化健康检查，覆盖分支保护、代码审查、依赖管理、CI 安全等维度。
+
+- **SARIF 上传**：结果通过 `github/codeql-action/upload-sarif` 上传至 GitHub Security tab
+- **Artifact 存档**：完整 JSON 报告存档为 artifact，保留 90 天
+- **触发条件**：分支推送（main/develop）、PR、每周定时扫描
+- Source: `security.yml`（#958）
+
+### Job 10：Tauri 安全配置审计
 
 自动化检查 Tauri 安全配置：
 
@@ -2095,11 +2119,40 @@ graph TD
 
 ```yaml
 - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683    # v4.2.2
+  with:
+    persist-credentials: false   # 防止 GITHUB_TOKEN 泄漏到后续步骤
 - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
 - uses: Swatinem/rust-cache@f13886b937689c021905a6b90929199931d60db1  # v2.8.1
 - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
 - uses: actions/dependency-review-action@72eb03d02c7872a771aacd928f3123ac62ad6d3a
+- uses: trufflesecurity/trufflehog@b588652b22ad13519c9124448bb7b3d8b3c1a3eb  # v3.94.3
+- uses: ossf/scorecard-action@05b4e9a2b8074a8664cb9168c2e8d63c51136649  # v2.4.2
 ```
+
+**`persist-credentials: false`**：所有 `actions/checkout` 步骤均显式禁用凭据持久化，防止 `GITHUB_TOKEN` 被后续步骤意外访问或泄漏（#958）。
+
+### SBOM（软件物料清单）生成
+
+Release 工作流在构建完成后自动生成 SBOM，附在 GitHub Release 中：
+
+- **Rust SBOM**：`cargo cyclonedx` 生成 CycloneDX 格式的 Rust 依赖清单
+- **前端 SBOM**：`npm sbom --sbom-format cyclonedx-1.4` 生成前端依赖清单
+- **合并**：`scripts/merge-sboms.py` 将 Rust 和前端 SBOM 合并为统一的 `sbom.cdx.json`
+- **发布**：合并后的 SBOM 作为 Release asset 上传，供下游用户审计依赖
+- Source: `release.yml`、`scripts/merge-sboms.py`（#958）
+
+### 依赖版本固定（pnpm overrides）
+
+通过 `pnpm-workspace.yaml` 的 `overrides` 字段强制固定传递依赖版本，修复已知漏洞：
+
+```yaml
+overrides:
+  nanoid: '^3.3.11'      # 修复 nanoid <3.1.31 ReDoS
+  brace-expansion: '^1.1.12'  # 修复 brace-expansion <1.1.7 ReDoS
+  ws: '^8.18.0'          # 修复 ws <8.17.1 DoS
+```
+
+同时 `package.json` 新增 `engines.node >= 20` 约束，确保开发和 CI 环境使用受支持的 Node.js 版本（#958）。
 
 ---
 
