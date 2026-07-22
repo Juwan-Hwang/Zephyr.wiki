@@ -1370,7 +1370,7 @@ Zephyr 支持便携版（Portable）运行模式，无需安装，解压即用�
 **目录结构**（便携模式）：
 ```
 Zephyr/
-├── Zephyr.exe / Zephyr-*.AppImage
+├── Zephyr.exe / Zephyr.AppImage
 ├── .portable          ← 便携模式标记文件
 ├── core/              ← mihomo 核心和 Geo 数据
 ├── profiles/          ← 订阅配置文件
@@ -1391,9 +1391,11 @@ Zephyr/
 | TUN 模式 | ✅ 支持 | ✅ 支持 |
 | 多实例 | ✅ 支持 | ❌ 不支持 |
 
-**CI 构建产物**：
-- Windows: `Zephyr-windows-portable.zip`
-- Linux: `Zephyr-linux-portable.tar.gz`（AppImage + 数据目录）
+**CI 构建产物**（v2.4.1+，复用 Full build 二进制，无需第三次编译）：
+- Windows x64: `Zephyr_x64-portable.zip`（含 SignPath 签名的 exe）
+- Windows ARM64: `Zephyr_arm64-portable.zip`（含 SignPath 签名的 exe）
+- Linux x64: `Zephyr-linux-x64-portable.tar.gz`（AppImage + 数据目录）
+- Linux ARM64: `Zephyr-linux-arm64-portable.tar.gz`（AppImage + 数据目录）
 
 ### UI 缩放
 
@@ -1430,8 +1432,21 @@ menu.style.top = `${(rect.bottom + 6) / uiScale}px`;
 - **设置入口**：Settings → Proxy → Hide Timeout
 - **过滤逻辑**：延迟 ≤ 0 或 ≥ 999999 视为超时，从列表中隐藏
 - **保留当前节点**：当前选中的代理节点始终显示，即使超时
+- **安全阀**：如果过滤后某个组的可用节点为 0（所有节点都被隐藏），则保留该组的原始节点列表，避免用户看到空白代理组
+- **GLOBAL 组处理**：GLOBAL 组作为 include-all 处理，直接展示所有节点，不参与 hide_timeout 过滤
 - **延迟测试联动**：单节点测试超时时立即移除；批量测试后重新渲染
 - **持久化**：设置保存到 `settings.json` 的 `hide_timeout_nodes` 字段
+
+### Provider 加载轮询
+
+代理组从 Provider（订阅源）异步加载时，前端自动启动轮询机制确保 UI 及时更新：
+
+- **轮询策略**：1.5 秒间隔轮询 Mihomo API，检测 Provider 是否完成加载
+- **代际取消**：每次轮询携带 generation token，旧的轮询请求在新轮询启动时自动取消，避免竞态
+- **在途追踪**：in-flight tracking 防止重复请求，同一时间只有一个轮询请求在途
+- **终端耗尽状态**：连续 20 次轮询（约 30 秒）后仍未获取到节点，进入「终端耗尽」状态，显示 Retry 按钮供用户手动重试
+- **生命周期清理**：离开代理页面（`onLeaveProxies`）时自动调用 `stopProviderPoll`，清理所有定时器和在途请求
+- **空列表保护**：Provider 加载中但节点列表为空时，`node-wheel.js` 显示加载提示而非空白
 
 ### 端口配置面板
 
