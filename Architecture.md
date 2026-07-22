@@ -525,6 +525,13 @@ Zephyr 前端采用**模块化架构**，将 UI 逻辑拆分为独立的 ES Modu
 | **tray.js** | 托盘交互 | — | 系统托盘事件处理 |
 | 其他 12 个模块 | — | — | dropdown, proxy-groups, notifications, collapsible, dns-shared, sysproxy, 3d-effect, icons, rules, node-wheel, window-controls, cache |
 
+#### 前端测试（apps/desktop/src/ + tests/）
+
+| 测试文件 | 测试框架 | 场景数 | 覆盖内容 |
+|---------|---------|:------:|---------|
+| `proxy-groups.test.js` | Vitest | 17 | 代理组解析、GLOBAL include-all 处理、hide_timeout 安全阀、空组保护 |
+| `proxies-poller.test.js` | Vitest | 9 | Provider 加载轮询、代际取消、在途追踪、终端耗尽状态 |
+
 #### 功能模块（apps/desktop/src/modules/）
 
 | 模块 | 文件 | 行数 | 职责 |
@@ -553,6 +560,7 @@ Zephyr 前端采用**模块化架构**，将 UI 逻辑拆分为独立的 ES Modu
 | **virtual-scroll.js** | 虚拟滚动 | ~438 行 | 大列表虚拟滚动渲染（Prism 规则库等场景） |
 | **context-menu.js** | 右键菜单 | ~145 行 | 自定义上下文菜单组件 |
 | **rule-utils.js** | 规则工具 | — | 规则格式转换与处理辅助函数 |
+| **dom-id.js** | DOM ID 生成 | — | 使用 `crypto.getRandomValues()` 生成密码学安全的唯一 DOM ID |
 
 #### 共享包（packages/shared/）
 
