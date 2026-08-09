@@ -1842,15 +1842,15 @@ macro_rules! rate_limit {
 
 ### CI/CD 安全流水线概览
 
-安全扫描流水线（`security.yml`）包含 **11 个独立 Job**，在每次推送、PR 和每日定时任务中触发。下图展示了各 Job 的执行顺序与职责：
+安全扫描流水线（`security.yml`）包含 **14 个独立 Job**，在每次推送、PR 和每日定时任务中触发。下图展示了各 Job 的执行顺序与职责：
 
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
 graph LR
-    subgraph Jobs["CI/CD 安全流水线 — 11 层扫描"]
+    subgraph Jobs["CI/CD 安全流水线 — 14 层扫描"]
         J1["Job 1<br/>cargo audit<br/>Rust CVE 漏洞扫描"]
         J2["Job 2<br/>cargo-deny<br/>许可证/来源检查"]
-        J3["Job 3<br/>cargo clippy<br/>165 条 deny 规则"]
+        J3["Job 3<br/>cargo clippy<br/>170 条 deny 规则"]
         J4["Job 4<br/>cargo fmt<br/>代码格式检查"]
         J5["Job 5<br/>pnpm audit<br/>前端依赖审计"]
         J6["Job 6<br/>dependency-review<br/>PR 依赖审查"]
@@ -1860,6 +1860,8 @@ graph LR
         J10["Job 10<br/>tauri audit<br/>Tauri 配置审计"]
         J11["Job 11<br/>build verification<br/>构建 + 单元测试"]
         J12["Job 12<br/>macOS build check<br/>x86_64 + aarch64"]
+        J13["Job 13<br/>Windows build check<br/>x64 + ARM64"]
+        J14["Job 14<br/>SBOM 生成<br/>CycloneDX 清单"]
     end
 
     J1 --> J2 --> J3 --> J4 --> J5 --> J6 --> J7 --> J8 --> J9 --> J10 --> J11
@@ -1884,7 +1886,7 @@ graph LR
 
 ### Job 分组说明
 
-流水线的 11 个 Job 按技术栈分为三组：
+流水线的 14 个 Job 按技术栈分为三组：
 
 #### Rust 后端检查
 
@@ -1892,7 +1894,7 @@ graph LR
 |---|---|---|---|
 | rust-dependency-audit | cargo-audit | Rust Advisory Database 漏洞扫描 | security.yml:39-43 |
 | cargo-deny | cargo-deny + deny.toml | 许可证/禁令/来源合规检查 | security.yml:44-47 |
-| rust-clippy | clippy | 165 条 deny 级别规则（4 层分类，workspace 统一） | security.yml + Cargo.toml [workspace.lints.clippy] |
+| rust-clippy | clippy | 170 条 deny 级别规则（4 层分类，workspace 统一） | security.yml + Cargo.toml [workspace.lints.clippy] |
 | rust-fmt | rustfmt | 代码格式检查 | security.yml |
 
 #### 前端 JS 检查
@@ -1908,7 +1910,7 @@ graph LR
 
 | Job | 工具 | 说明 | Source |
 |---|---|---|---|
-| semgrep | Semgrep --config auto --config .semgrep.yml | 官方标准规则 + 8 条自定义规则 | security.yml |
+| semgrep | Semgrep --config auto --config .semgrep.yml | 官方标准规则 + 6 条自定义规则 | security.yml |
 | secret-scan | Trufflehog (--only-verified) + 自定义 grep 脚本 | Git 历史已验证密钥 + 源码硬编码凭证检测 | security.yml:183-238 |
 | tauri-security | Tauri security audit | Tauri 权限审计 | security.yml |
 | codeql-analysis | CodeQL | 语义代码分析 (security-extended) | **codeql.yml:58**（独立工作流，不属于 security.yml 流水线） |
@@ -1921,16 +1923,18 @@ graph LR
 |---|---------|------|---------|
 | 1 | Rust Dependency Audit | `cargo audit` | Rust 依赖中的已知 CVE 漏洞 |
 | 2 | Cargo Deny Check | `cargo-deny` | 许可证合规、重复 crate、来源验证 |
-| 3 | Rust Clippy | `cargo clippy` | 165 条 deny 级别规则（4 层分类，workspace 统一） |
+| 3 | Rust Clippy | `cargo clippy` | 170 条 deny 级别规则（4 层分类，workspace 统一） |
 | 4 | Rust Format Check | `cargo fmt` | 代码格式化一致性 |
 | 5 | Frontend Dependency Audit | `pnpm audit --audit-level=moderate` | 前端生产依赖漏洞扫描（moderate+ 即阻断） |
 | 6 | Dependency Review | `dependency-review-action` | PR 依赖变更审查（拒绝 GPL-3.0/AGPL-3.0 全系列） |
-| 7 | Semgrep SAST Scan | `semgrep --config auto --config .semgrep.yml` | 静态应用安全测试（官方标准规则 + 8 条自定义规则，SARIF 上传至 GitHub Security） |
+| 7 | Semgrep SAST Scan | `semgrep --config auto --config .semgrep.yml` | 静态应用安全测试（官方标准规则 + 6 条自定义规则，SARIF 上传至 GitHub Security） |
 | 8 | Secret Detection | Trufflehog (--only-verified) + 自定义 grep | 双层密钥检测（Git 历史 + 源码扫描） |
 | 9 | OSSF Scorecard | `ossf/scorecard-action` | 供应链安全健康检查（SARIF 上传 + artifact 存档 90 天） |
 | 10 | Tauri Security Audit | 自定义脚本 | Tauri 安全配置审计 |
 | 11 | Build Verification | `cargo build/test` + ESLint | 构建验证 + 单元测试 + JS 静态分析 |
 | 12 | macOS Build Check | `cargo check` (x86_64 + aarch64) | macOS 原生编译检查（ObjC 交叉编译） |
+| 13 | Windows Build Check | `cargo check` (x64 + ARM64) | Windows 原生编译检查（含 aarch64-pc-windows-msvc 交叉编译） |
+| 14 | SBOM Generation | `cargo cyclonedx` + `@cyclonedx/cdxgen` | 生成 CycloneDX 软件物料清单并上传 artifact / Release asset |
 
 ### Job 1：Rust 依赖漏洞扫描
 
@@ -1951,7 +1955,7 @@ rust-dependency-audit:
 
 使用项目根目录的 `deny.toml` 配置文件执行检查（详见[依赖许可证治理](#依赖许可证治理)）。
 
-### Job 3：Rust Clippy（165 条 deny 规则）
+### Job 3：Rust Clippy（170 条 deny 规则）
 
 ```bash
 cargo clippy --all-targets -- -D warnings \
@@ -1969,7 +1973,7 @@ cargo clippy --all-targets -- -D warnings \
   -W clippy::todo
 ```
 
-Clippy 规则通过 `Cargo.toml` 的 `[workspace.lints.clippy]` 统一配置（165 条 deny 级别），所有成员 crate 通过 `[lints] workspace = true` 继承，消除「本地通过、CI 失败」的不一致问题。CI 通过 `-D warnings` 执行全部 deny 规则，并额外启用 14 个 `-W`（warn）级别的安全相关 lint。CI 总计执行 **179 条** Clippy 规则（165 deny + 14 warn→error）。
+Clippy 规则通过 `Cargo.toml` 的 `[workspace.lints.clippy]` 统一配置（170 条 deny 级别），所有成员 crate 通过 `[lints] workspace = true` 继承，消除「本地通过、CI 失败」的不一致问题。CI 通过 `-D warnings` 执行全部 deny 规则，并额外启用 14 个 `-W`（warn）级别的安全相关 lint。CI 总计执行 **184 条** Clippy 规则（170 deny + 14 warn→error）。
 
 规则按 4 层分类组织：
 
@@ -2033,13 +2037,13 @@ Semgrep 扫描完成后，SARIF 结果通过 `github/codeql-action/upload-sarif`
 使用 [Trufflehog](https://github.com/trufflesecurity/trufflehog) 扫描完整 Git 历史（`fetch-depth: 0`），仅报告已验证的密钥（`--only-verified`），避免误报：
 
 ```yaml
-- uses: trufflesecurity/trufflehog@b588652b22ad13519c9124448bb7b3d8b3c1a3eb  # v3.94.3
+- uses: trufflesecurity/trufflehog@6f3c981e7b77f235fd2702dd74af25fc4b72bf11  # v3.96.0
   with:
     extra_args: --only-verified
     path: .
 ```
 
-`--only-verified` 确保只有经过密码学验证的真实密钥才会被报告（如有效的 AWS Key、GitHub Token），大幅降低误报率。Action 版本从 `@v3.94.3` 浮动标签改为锁定到特定 commit SHA，防止供应链注入。
+`--only-verified` 确保只有经过密码学验证的真实密钥才会被报告（如有效的 AWS Key、GitHub Token），大幅降低误报率。Action 版本从 `@v3.96.0` 浮动标签改为锁定到特定 commit SHA，防止供应链注入。
 
 #### 第二层：自定义 grep 脚本（源码扫描）
 
@@ -2125,8 +2129,8 @@ graph TD
 - uses: Swatinem/rust-cache@f13886b937689c021905a6b90929199931d60db1  # v2.8.1
 - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
 - uses: actions/dependency-review-action@72eb03d02c7872a771aacd928f3123ac62ad6d3a
-- uses: trufflesecurity/trufflehog@b588652b22ad13519c9124448bb7b3d8b3c1a3eb  # v3.94.3
-- uses: ossf/scorecard-action@05b4e9a2b8074a8664cb9168c2e8d63c51136649  # v2.4.2
+- uses: trufflesecurity/trufflehog@6f3c981e7b77f235fd2702dd74af25fc4b72bf11  # v3.96.0
+- uses: ossf/scorecard-action@2d1146689b8cda280b9bc96326124645441f03bc  # v2.4.4
 ```
 
 **`persist-credentials: false`**：所有 `actions/checkout` 步骤均显式禁用凭据持久化，防止 `GITHUB_TOKEN` 被后续步骤意外访问或泄漏（#958）。
@@ -2152,58 +2156,58 @@ overrides:
   ws: '^8.18.0'          # 修复 ws <8.17.1 DoS
 ```
 
-同时 `package.json` 新增 `engines.node >= 20` 约束，确保开发和 CI 环境使用受支持的 Node.js 版本（#958）。
+同时 `package.json` 新增 `engines.node >= 20.18.1` 约束，确保开发和 CI 环境使用受支持的 Node.js 版本（#958，v2.4.3 将下限从 `>=20` 提升至 `>=20.18.1`）。
 
 ---
 
 ## Semgrep 自定义规则
 
-Zephyr 定义了 8 条自定义 Semgrep 规则（`.semgrep.yml`），覆盖 Rust 和 JavaScript 两种语言的安全检测。CI 流水线通过 `semgrep --config auto --config .semgrep.yml` 同时加载官方标准规则集和自定义规则，实现全面覆盖。
+Zephyr 定义了 6 条自定义 Semgrep 规则（`.semgrep.yml`），覆盖 Rust 和 JavaScript 两种语言的安全检测。CI 流水线通过 `semgrep --config auto --config .semgrep.yml` 同时加载官方标准规则集和自定义规则，实现全面覆盖。
 
-### Rust 规则（5 条）
+> **v2.4.3 规则清理（#1043）**：移除了 3 条误报率高的规则——`rust-osascript-privilege-escalation`、`rust-osascript-command-pattern`、`rust-command-format-arg`（`pattern-regex` 过宽会匹配注释和字符串字面量，且 `// nosemgrep` 无法抑制 GitHub SARIF 输出中的告警）以及 `js-innerhtml-assignment`（eslint `no-unsanitized` 已覆盖，且 `// nosemgrep` 无法抑制）。剩余规则聚焦 AST 级可准确匹配的检测。
+
+### Rust 规则（2 条）
 
 | 规则 ID | 检测目标 | 严重级别 | CWE |
 |---------|---------|---------|-----|
-| `rust-osascript-privilege-escalation` | `with administrator privileges` 模式 | WARNING | CWE-78（命令注入） |
-| `rust-osascript-command-pattern` | `Command::new("osascript")` 调用 | WARNING | CWE-78 |
-| `rust-command-format-arg` | `.arg(format!(...))` 模式 | WARNING | CWE-78 |
 | `rust-unsafe-block` | `unsafe { ... }` 代码块 | INFO | CWE-119（内存安全） |
 | `rust-hardcoded-crypto-constant` | 命名包含 key/secret/token 的 `const` | WARNING | CWE-321（硬编码密钥） |
 
-### JavaScript 规则（3 条）
+Rust 安全检测主要依赖 Clippy 的 AST 级安全 lint（`unwrap_used`、`expect_used`、`indexing_slicing` 等），比 Semgrep 的 `pattern-regex` 更准确。
+
+### JavaScript 规则（2 条）
 
 | 规则 ID | 检测目标 | 严重级别 | CWE |
 |---------|---------|---------|-----|
-| `js-innerhtml-assignment` | `obj.innerHTML = input` 赋值 | WARNING | CWE-79（XSS） |
 | `js-insertadjacenthtml` | `obj.insertAdjacentHTML(pos, html)` 调用 | INFO | CWE-79 |
 | `js-document-write` | `document.write(...)` 调用 | WARNING | CWE-79 |
+
+`innerHTML` 赋值由 eslint `no-unsanitized` 规则覆盖（能识别 `escapeHtml`/`sanitizeHtml` 安全模式），不再需要 Semgrep 规则。
 
 ### 规则示例
 
 ```yaml
-# 检测 osascript 提权
-- id: rust-osascript-privilege-escalation
+# 检测 unsafe 代码块
+- id: rust-unsafe-block
   languages: [rust]
   message: |
-    Potential privilege escalation via osascript "with administrator privileges".
-    If format arguments include user-controlled paths, this could lead to
-    command injection with root privileges.
-  severity: WARNING
-  pattern-regex: 'with administrator privileges'
+    unsafe block detected. Verify that unsafe operations are sound and
+    documented with SAFETY comments.
+  severity: INFO
+  pattern-regex: 'unsafe\s*\{'
   metadata:
     category: security
-    cwe: "CWE-78"
-    confidence: MEDIUM
+    cwe: "CWE-119"
+    confidence: LOW
 
-# 检测 innerHTML XSS
-- id: js-innerhtml-assignment
+# 检测 document.write XSS
+- id: js-document-write
   languages: [javascript, typescript]
   message: |
-    innerHTML assignment detected. If the value contains user-controlled data,
-    this could lead to XSS. Use textContent or DOMPurify.sanitize() instead.
+    document.write detected. Prefer textContent or DOM manipulation APIs
+    to avoid XSS.
   severity: WARNING
-  pattern: |
-    $OBJ.innerHTML = $INPUT
+  pattern-regex: 'document\.write\s*\('
   metadata:
     category: security
     cwe: "CWE-79"

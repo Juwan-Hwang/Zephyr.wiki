@@ -153,7 +153,7 @@ Zephyr 提供便携版（Portable），无需安装，解压即用，所有数�
 
 #### Windows 便携版
 
-1. 下载 `Zephyr-windows-portable.zip`
+1. 下载 `Zephyr_x64-portable.zip` 或 `Zephyr_arm64-portable.zip`
 2. 解压到任意目录（如 U 盘、桌面）
 3. **创建 `.portable` 标记文件**（必须存在才能启用便携模式）
 4. 运行 `Zephyr.exe`
@@ -172,16 +172,16 @@ Zephyr/
 
 #### Linux 便携版
 
-1. 下载 `Zephyr-linux-portable.tar.gz`
+1. 下载 `Zephyr-linux-x64-portable.tar.gz` 或 `Zephyr-linux-arm64-portable.tar.gz`
 2. 解压到任意目录
 3. **确保 `.portable` 文件与 `.AppImage` 在同一目录**
-4. 运行 `./Zephyr-*.AppImage`
+4. 运行 `./Zephyr.AppImage`
 
 ```bash
-tar xzf Zephyr-linux-portable.tar.gz
+mkdir Zephyr && tar xzf Zephyr-linux-x64-portable.tar.gz -C Zephyr
 cd Zephyr
-chmod +x Zephyr-*.AppImage
-./Zephyr-*.AppImage
+chmod +x Zephyr.AppImage
+./Zephyr.AppImage
 ```
 
 #### 便携版限制

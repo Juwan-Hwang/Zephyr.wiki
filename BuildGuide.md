@@ -38,8 +38,8 @@ graph TB
         I["apps/desktop/src/rules.js<br/>规则转换"]
         I2["apps/desktop/src/modules/connections.js<br/>连接监控"]
         I3["apps/desktop/src/modules/traffic-chart.js<br/>流量图表"]
-        J["apps/desktop/src/ui/<br/>29 个 UI 模块"]
-        K["apps/desktop/src/utils/<br/>14 个工具模块"]
+        J["apps/desktop/src/ui/<br/>33 个 UI 模块"]
+        K["apps/desktop/src/utils/<br/>17 个工具模块"]
         L["apps/desktop/src/index.html<br/>HTML 入口"]
         M["apps/desktop/src/styles.css<br/>样式源文件"]
     end
@@ -108,11 +108,13 @@ graph TB
 | `apps/desktop/src/main.js` | 应用入口，初始化编排，懒加载日志页面 |
 | `apps/desktop/src/api.js` | Tauri IPC 桥接层（`__TAURI_INTERNALS__`）+ Mihomo REST API 封装 |
 | `apps/desktop/src/websocket.js` | HTTP Streaming 数据推送（fetch + ReadableStream） |
-| `apps/desktop/src/i18n.js` | 国际化（i18n）支持（en/zh/ja/ko） |
+| `apps/desktop/src/i18n.js` | 国际化（i18n）支持（14 种语言 + RTL：en/zh/ja/ko/ar/my/ur/fa/ru/es/tr/sw/vi/tk） |
 | `apps/desktop/src/rules.js` | Shadowrocket 规则转 Clash 规则格式转换 |
-| `apps/desktop/src/ui/` | 29 个 UI 模块（settings, proxies, logs, advanced, global-shortcut, deep-link, client-updater, os-notification, bind 等） |
-| `apps/desktop/src/utils/` | 14 个工具模块（sanitize, logger, format, debounce, throttle, focus-trap, page-visibility, roving-tabindex, sequential, markdown 等） |
-| `apps/desktop/src/modules/` | 功能模块（connections 连接监控、traffic-chart 流量图表） |
+| `apps/desktop/src/ui/` | 41 个 UI 模块（settings, proxies, logs, advanced, global-shortcut, deep-link, client-updater, os-notification, bind, prism, plugins, plugins-smart, rule-library, console-home 等） |
+| `apps/desktop/src/ui/settings/` | 设置子模块（subscriptions 订阅管理、theme 主题设置、tunnels 隧道管理） |
+| `apps/desktop/src/ui/editor/` | CodeMirror 6 编辑器（prism-editor, prism-completion, prism-highlight, cm6-entry） |
+| `apps/desktop/src/utils/` | 20 个工具模块（sanitize, logger, format, debounce, throttle, focus-trap, page-visibility, roving-tabindex, sequential, markdown, virtual-scroll, context-menu, rule-utils, frontend-log, version-utils 等） |
+| `apps/desktop/src/modules/` | 功能模块（connections 连接监控、traffic-chart 流量图表、backend-events 后端事件监听） |
 | `apps/desktop/src/types/` | TypeScript 声明文件（tauri.d.ts, guards.d.ts） |
 | `apps/desktop/src/index.html` | HTML 入口页面 |
 | `apps/desktop/src/styles.css` | Tailwind CSS 样式源文件 |
@@ -124,6 +126,9 @@ graph TB
 | `apps/desktop/src-tauri/src/sys_proxy.rs` | 系统代理、TUN、防火墙等系统交互（961 行） |
 | `apps/desktop/src-tauri/src/tray.rs` | 系统托盘菜单与交互 |
 | `apps/desktop/src-tauri/src/updater.rs` | 内核更新 + 客户端更新 |
+| `apps/desktop/src-tauri/src/prism.rs` | Prism Engine 入口（270 行） |
+| `apps/desktop/src-tauri/src/prism/` | Prism Engine 子模块（12 个子文件，2504 行：commands_core, rule_library, smart_commands, plugin_commands, script_commands, types, host, rate_limiter, rule_groups, failover_commands, kv_commands, trace_commands） |
+| `apps/desktop/src-tauri/src/prism_tests.rs` | Prism Engine 单元测试（1361 行，119 个测试） |
 | `apps/desktop/src-tauri/src/uwp_loopback.rs` | Windows UWP 回环代理解除 |
 | `apps/desktop/src-tauri/capabilities/` | Tauri v2 权限声明文件 |
 | `packages/shared/` | 共享包（Tauri IPC 命令名常量 SSOT） |
@@ -185,9 +190,9 @@ flowchart TD
 
 | 工具 | 最低版本 | 推荐版本 | 说明 |
 |------|---------|----------|------|
-| Node.js | 18.0 | 20 LTS | JavaScript 运行时 |
-| npm | 9.0 | 10.x | 包管理器 |
-| Rust | 1.75.0 | 最新稳定版 | 后端语言 |
+| Node.js | 20.18.1 | 20 LTS+ | JavaScript 运行时（`package.json` engines） |
+| pnpm | 10.12.1 | 10.x | 包管理器 |
+| Rust | 1.96.0 | 最新稳定版 | 后端语言（`rust-toolchain.toml` 固定） |
 | Cargo | 与 Rust 同步 | 与 Rust 同步 | Rust 包管理器 |
 | Tauri CLI | 2.x | 最新 2.x | Tauri 命令行工具 |
 
@@ -492,7 +497,7 @@ graph TB
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
-    A["npm run tauri build"] --> B["Tailwind CSS 编译<br/>(styles.css → tailwind.css)"]
+    A["pnpm run tauri build"] --> B["UnoCSS 编译<br/>(styles.css → uno.css)"]
     B --> C["Cargo 编译 Rust 后端<br/>(release mode)"]
     C --> D{"平台?"}
 
@@ -529,26 +534,31 @@ flowchart TD
 
 ### Geo-Data 获取流程
 
-在 CI 构建过程中，Full 版本需要下载 GeoIP 和 GeoSite 数据文件，用于 Mihomo 内核的路由规则匹配（Source: `.github/workflows/release.yml:249-255`）：
+在 CI 构建过程中，Full 版本需要下载 3 个 Geo 数据文件，每个文件都通过 SHA256 校验确保完整性（Source: `.github/workflows/release.yml:249-278`）：
 
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
 flowchart LR
-    A["CI 构建触发"] --> B["下载 geoip.dat<br/>GeoIP 数据库"]
-    A --> C["下载 geosite.dat<br/>GeoSite 规则集"]
-    B --> D["放置到<br/>apps/desktop/src-tauri/bundled/"]
-    C --> D
-    D --> E["打包进 Full 版本"]
+    A["CI 构建触发"] --> B["下载 geoip.dat<br/>+ .sha256sum"]
+    A --> C["下载 geosite.dat<br/>+ .sha256sum"]
+    A --> D["下载 Country.mmdb<br/>+ .sha256sum"]
+    B --> E["SHA256 校验"]
+    C --> E
+    D --> E
+    E --> F["放置到<br/>apps/desktop/src-tauri/bundled/"]
+    F --> G["打包进 Full 版本"]
 
     style A fill:#3498db,stroke:#2980b9,color:#fff
-    style D fill:#f39c12,stroke:#e67e22,color:#fff
-    style E fill:#2ecc71,stroke:#27ae60,color:#fff
+    style E fill:#e74c3c,stroke:#c0392b,color:#fff
+    style F fill:#f39c12,stroke:#e67e22,color:#fff
+    style G fill:#2ecc71,stroke:#27ae60,color:#fff
 ```
 
-| 文件 | 说明 | 放置路径 |
-|------|------|---------|
-| `geoip.dat` | GeoIP 数据库，用于 IP 地理位置判断 | `apps/desktop/src-tauri/bundled/geoip.dat` |
-| `geosite.dat` | GeoSite 规则集，用于域名分类匹配 | `apps/desktop/src-tauri/bundled/geosite.dat` |
+| 文件 | 说明 | 来源 | 放置路径 |
+|------|------|------|---------|
+| `geoip.dat` | GeoIP 数据库，用于 IP 地理位置判断 | MetaCubeX/meta-rules-dat | `apps/desktop/src-tauri/bundled/geoip.dat` |
+| `geosite.dat` | GeoSite 规则集，用于域名分类匹配 | MetaCubeX/meta-rules-dat | `apps/desktop/src-tauri/bundled/geosite.dat` |
+| `Country.mmdb` | MaxMind GeoIP2 格式数据库 | MetaCubeX/meta-rules-dat | `apps/desktop/src-tauri/bundled/Country.mmdb` |
 
 > 注意：Geo-Data 文件仅包含在 Full 版本中，Lite 版本不包含这些数据文件。
 
@@ -560,11 +570,11 @@ flowchart LR
 
 | 命令 | 说明 | 用途 |
 |------|------|------|
-| `npm run build:css` | 使用 Tailwind CSS CLI 编译样式 | 将 `apps/desktop/src/styles.css` 编译为 `apps/desktop/src/tailwind.css` |
-| `npm run dev:css` | Tailwind CSS watch 模式 | 开发时实时编译样式 |
-| `npm run lint` | 运行 ESLint 检查 | 前端代码质量检查 |
-| `npm run test` | 运行 Vitest 单元测试 | 前端测试 |
-| `npm run tauri` | 运行 Tauri CLI 命令 | Tauri 通用命令入口（`dev`、`build` 等作为参数传入） |
+| `pnpm run build:css` | 使用 UnoCSS CLI 编译样式 | 将 `apps/desktop/src/styles.css` 编译为 `apps/desktop/src/uno.css` |
+| `pnpm run dev:css` | UnoCSS watch 模式 | 开发时实时编译样式 |
+| `pnpm run lint` | 运行 ESLint 检查 | 前端代码质量检查 |
+| `pnpm run test` | 运行 Vitest 单元测试 | 前端测试 |
+| `pnpm run tauri` | 运行 Tauri CLI 命令 | Tauri 通用命令入口（`dev`、`build` 等作为参数传入） |
 
 ### Tauri CLI 常用命令
 

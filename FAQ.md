@@ -419,8 +419,8 @@ npm run tauri build
 | 层级 | 技术 | 说明 |
 |------|------|------|
 | 桌面框架 | Tauri v2 | 轻量级桌面应用框架 |
-| 前端 | Vanilla JavaScript (ES Module) | 原生 JavaScript，无框架依赖 |
-| 样式 | Tailwind CSS | 原子化 CSS 框架 |
+| 前端 | Vanilla JavaScript (ES Module) | 原生 JavaScript，无框架依赖，14 种语言 + RTL 支持 |
+| 样式 | UnoCSS presetWind4 | 原子化 CSS 框架 |
 | 状态管理 | 无独立状态管理库 | 直接操作 DOM 与全局变量 |
 | 后端 | Rust | 系统交互与代理管理 |
 | 代理内核 | Mihomo | Clash Meta 内核 |

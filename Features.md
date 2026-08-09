@@ -1837,6 +1837,16 @@ Zephyr 集成了 **Clash Prism Engine**，一个基于 `.prism.yaml` 声明式�
 | **速率限制** | 两套独立限流：原有命令（固定冷却时间）+ Prism 命令（滑动窗口：script_execute 10次/10s、rule_import_url 5次/10s） |
 | **Smart Score 限流** | v2.2.3 新增：Smart Score IPC 并发限制为 2，避免测速期间密集 invoke 导致 UI 卡顿 |
 | **配置验证** | 通过 `mihomo -t -f` 验证配置有效性，应用前预检 |
+| **WiFi SSID 条件** | v2.4.3 新增：`__when__.ssid` 条件支持当前 WiFi SSID 检测（Windows/macOS/Linux 平台相关命令 + 5s TTL 缓存），断网时缓存 `None` 避免重复 spawn 子进程 |
+
+### WiFi SSID 条件 (v2.4.3)
+
+`__when__.ssid` 条件检测当前连接的 WiFi 网络名称，实现按网络环境自动应用不同规则。
+
+- **平台检测**：Windows/macOS/Linux 各平台相关命令检测当前连接的 WiFi SSID
+- **SSID 缓存**：5 秒 TTL 缓存（含 `None` 结果），避免每次 patch 编译都 spawn 子进程；断网时缓存 `None` 避免重复 spawn
+- **解析**：跳过 BSSID 行，仅匹配 "SSID" 前缀
+- Source: `apps/desktop/src-tauri/src/prism/host.rs`（#1200）
 
 ### 技术架构
 
@@ -1844,16 +1854,16 @@ Zephyr 集成了 **Clash Prism Engine**，一个基于 `.prism.yaml` 声明式�
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
 graph TB
     subgraph Crates["clash-prism-* Crates"]
-        CORE["clash-prism-core 0.1.4<br/>配置解析 + 规则引擎"]
-        EXT["clash-prism-extension 0.1.7<br/>扩展 + Watcher"]
+        CORE["clash-prism-core 0.1.5<br/>配置解析 + 规则引擎"]
+        EXT["clash-prism-extension 0.1.9<br/>扩展 + Watcher"]
         PLUGIN["clash-prism-plugin 0.1.1<br/>插件加载器"]
-        SCRIPT["clash-prism-script 0.1.1<br/>脚本沙箱运行时"]
+        SCRIPT["clash-prism-script 0.1.3<br/>脚本沙箱运行时"]
         SMART["clash-prism-smart 0.1.1<br/>智能节点选择"]
     end
 
     subgraph ZephyrPrism["Zephyr 集成层"]
         HOST["host.rs<br/>PrismHost trait 桥接"]
-        CMDS["prism/ 11 个子模块<br/>67 个 Tauri Commands"]
+        CMDS["prism/ 子模块<br/>95 个 Tauri Commands"]
         TESTS["prism_tests.rs<br/>119 个单元测试"]
     end
 
@@ -1968,14 +1978,23 @@ v2.3.1 新增统一的后端事件系统，替代散落在各 Rust 模块中的 
 
 | 组件 | 文件 | 说明 |
 |------|------|------|
-| **事件定义** | `backend_event.rs` (577 行) | `BackendEvent` 结构体 + 4 级日志 + 10 模块 + 83 错误码 |
+| **事件定义** | `backend_event.rs` | `BackendEvent` 结构体 + 4 级日志 + 11 模块 + 87 错误码 |
 | **前端监听** | `backend-events.js` (198 行) | 监听 `backend-event` + `prism-event`，缓冲 500 条，Fatal/Error 自动 Toast |
 
 ### 事件模型
 
 - **4 个日志级别**：Fatal / Error / Warn / Info
-- **10 个模块**：Core、Subscription、Prism、Config、Plugin、System、Updater、Override、Rule、Smart
-- **83 个错误码**：按模块分段（Core 1000-1999、Subscription 2000-2999、Prism 3000-3999、Config 4000-4999、Plugin 5000-5999、System 6000-6999、Updater 7000-7999、Override 8000-8999、Rule 9000-9999、Smart 10000-10999），含订阅下载细粒度诊断码（2007-2016）、配置加密/解密错误码（4006-4013）、WebView2 崩溃恢复码（6006-6021）、系统休眠恢复码（6019-6021）
+- **11 个模块**：Core、Subscription、Prism、Config、Plugin、System、Updater、Override、Rule、Smart、Frontend（v2.4.3 新增）
+- **87 个错误码**：按模块分段（Core 1000-1999、Subscription 2000-2999、Prism 3000-3999、Config 4000-4999、Plugin 5000-5999、System 6000-6999、Updater 7000-7999、Override 8000-8999、Rule 9000-9999、Smart 10000-10999、Frontend 11000-11999），含订阅下载细粒度诊断码（2007-2016）、配置加密/解密错误码（4006-4013）、WebView2 崩溃恢复码（6006-6021）、系统休眠恢复码（6019-6021）、前端日志转发码（11001-11004）
+
+### 前端日志转发 (v2.4.3)
+
+v2.4.3 引入前端日志转发管道，将前端 console 错误、Toast 通知、未捕获异常、未处理 Promise rejection 上报到后端 App Log。
+
+- **后端**：`backend_event.rs` 新增 `BackendModule::Frontend` 模块 + `write_frontend_log()`（4 个错误码 11001-11004）+ 全局 `window.onerror` / `unhandledrejection` 捕获
+- **前端**：`frontend-log.js` 轻量转发层——fire-and-forget 不阻塞 UI、限流（50 非错误 + 100 错误每 5s、内容哈希去重）、零循环依赖（直接访问 `__TAURI_INTERNALS__` 绕过 api.js→logger.js 循环）
+- **反馈环防护**：`backend-events.js` 对 Frontend 模块事件跳过 Toast 通知，防止"前端错误→后端→前端 Toast→后端日志→…"无限循环
+- **消息上限**：前端截断 16 KiB，后端 UTF-8 安全截断
 
 ### 路径脱敏
 
@@ -1992,6 +2011,48 @@ emit_error!(Core, CORE_START_FAILED, "mihomo failed to start: {e}");
 emit_warn!(Subscription, SUB_UPDATE_TIMEOUT, "Timeout updating {name}");
 emit_info!(Subscription, SUB_UPDATE_SUCCESS, "Updated {name}");
 ```
+
+---
+
+## Console 控制台首页 (v2.4.3)
+
+v2.4.3 新增信息密集的 **Console 控制台风格首页仪表盘**，替代精简首页并接入真实后端数据。
+
+- **KPI 卡片栏（5 张）**：下载/上传速度（含峰值）、总流量（↓↑ 明细）、活跃连接数（TCP/UDP 拆分）、节点延迟（快/中/慢徽章）
+- **实时流量趋势图**：订阅后台 `TRAFFIC_UPDATE` 实时绘制
+- **实时连接列表**：可排序（多种排序模式）、显示进程/目标
+- **节点卡片 + 快捷控制**：模式切换（规则/全局/直连）、节点选择器、一键切换节点、点击复制主机
+- **订阅用量面板 + 最近日志面板**
+- **头部**：显示核心真实运行时长（mihomo uptime）与版本号；支持最小/控制台视图切换
+- **设置项**：新增 `home_page_mode`（`minimal` / `console`），默认 minimal
+- **集成**：`main.js` 中 console 模式启动时 `switchPage('console')` 并预初始化 DOM 避免闪现；`activateConsole()` 惰性初始化并启动轮询（uptime 1s、连接 2s），`deactivateConsole()` 停止定时器；`navigation.js` 新增 `navigateTo()` 归一化 home→console
+- Source: `apps/desktop/src/ui/console-home.js`、`main.js`、`navigation.js`（#1146）
+
+## 国际化与 RTL (v2.4.3)
+
+v2.4.3 引入完整的国际化（i18n）与 RTL（从右到左）布局基础设施，语言从 4 种扩展至 **14 种**。
+
+### 完整 RTL 基础设施（#1165）
+
+- **CSS 逻辑属性迁移**：物理属性（`margin-left`/`padding-right` 等）全面迁移为逻辑属性（`margin-inline`、`padding-inline`、`inset-inline`、`text-align:end`）
+- **RTL 变量**：引入 `--rtl-sign` / `--scroll-fade-dir` CSS 变量，`:root[dir=rtl]` 正确级联
+- **动画适配**：iOS 开关、模式滑块、shimmer、文本滚动动画均使用 `var(--rtl-sign)` 实现方向反转
+- **安全网规则**：`rtl-flip`、代码编辑器 LTR 锁定、日志面板 LTR 锁定
+- **JS 适配**：14 个模块批量迁移物理 UnoCSS 类；5 处模式滑块 `translateX` 用 `var(--rtl-sign)`；上下文菜单 RTL 感知定位（坐标镜像）
+- **工具函数**：`getDirection()` 和 `getRTLSign()`
+- **测试**：6 个新 RTL 工具函数测试，全部 428 个测试通过
+
+### 新增 10 种语言（726 键/语言）
+
+| PR | 新增语言 |
+|----|---------|
+| [#1170](https://github.com/Juwan-Hwang/Zephyr/pull/1170) | 俄语、西班牙语、波斯语、土库曼语 |
+| [#1173](https://github.com/Juwan-Hwang/Zephyr/pull/1173) | 缅甸语、阿拉伯语、乌尔都语 |
+| [#1175](https://github.com/Juwan-Hwang/Zephyr/pull/1175) | 斯瓦希里语、土耳其语、越南语 |
+
+- 语言选择下拉窗口新增日语、韩语选项（#1149）
+- 修复 RTL 下 UI 缩放、i18n 动态文本、语言下拉 UX 及进度条 shimmer 溢出（#1193）
+- Source: `apps/desktop/src/i18n.js`、`styles.css`（#1170, #1173, #1175, #1149, #1193）
 
 ---
 

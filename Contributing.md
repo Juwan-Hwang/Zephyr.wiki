@@ -339,8 +339,8 @@ Release 流水线（`.github/workflows/release.yml`）在推送版本标签（`v
 | 版本同步 | 从 git tag 提取版本，同步到 `tauri.conf.json`、`Cargo.toml`、`package.json` | — |
 | Mihomo 下载 | 从 GitHub Release 下载 Mihomo 核心，SHA256 校验 | `src-tauri/bundled/mihomo*` |
 | Geo-Data 下载 | 下载 `geoip.dat`、`geosite.dat`、`Country.mmdb`，SHA256 校验 | `src-tauri/bundled/*.dat` |
-| 构建矩阵 | macOS (x64/arm64)、Linux (x64)、Windows (x64) | `.dmg`, `.deb`, `.rpm`, `.msi`, `.exe`, `.AppImage` |
-| 便携版打包 | Windows `.zip`、Linux `.tar.gz`（含 `.portable` 标记文件） | `Zephyr-windows-portable.zip`, `Zephyr-linux-portable.tar.gz` |
+| 构建矩阵 | macOS (x64/arm64)、Linux (x64/arm64)、Windows (x64/arm64) | `.dmg`, `.deb`, `.rpm`, `.msi`, `.exe`, `.AppImage` |
+| 便携版打包 | 复用 Full build 二进制（无需第三次编译），Windows `.zip`（含 SignPath 签名 exe）、Linux `.tar.gz`（含 `.portable` 标记文件） | `Zephyr_{arch}-portable.zip`, `Zephyr-linux-{arch}-portable.tar.gz` |
 | 产物上传 | 使用 `softprops/action-gh-release` 上传到 GitHub Release | — |
 
 **Full vs Lite vs 便携版**：
@@ -362,13 +362,13 @@ Source: `.github/workflows/release.yml`
 
 ### Rust 代码规范 (Clippy)
 
-项目采用**分层 Clippy 严格配置**，通过 `Cargo.toml` 的 `[lints.clippy]` 和 `.clippy.toml` 强制执行 **165 条 deny 级别规则**。所有规则分为 7 层，从正确性/安全性到性能优化逐层递进。CI 中通过 `cargo clippy --all-targets -- -D warnings` 执行，任何违规都会导致构建失败。
+项目采用**分层 Clippy 严格配置**，通过 `Cargo.toml` 的 `[workspace.lints.clippy]` 强制执行 **170 条 deny 级别规则**。所有规则分为 4 层，从正确性/安全性到性能优化逐层递进。所有成员 crate 通过 `[lints] workspace = true` 继承。CI 中通过 `cargo clippy --all-targets -- -D warnings` 执行，任何违规都会导致构建失败。
 
 #### 配置文件
 
 | 文件 | 作用 |
 |------|------|
-| `apps/desktop/src-tauri/Cargo.toml` `[lints.clippy]` | 165 条 deny 级别 Clippy 规则（主要配置） |
+| 根 `Cargo.toml` `[workspace.lints.clippy]` | 170 条 deny 级别 Clippy 规则（workspace 统一配置） |
 | `.clippy.toml` | 全局 Clippy 配置：`avoid-breaking-exported-api = true`、`cognitive-complexity-threshold = 25` |
 
 #### 第一层：正确性 & 安全性（16 条）
@@ -523,24 +523,22 @@ describe("工具函数", () => {
 
 ## Semgrep 自定义规则
 
-项目使用 Semgrep 进行静态安全分析。CI 流水线通过 `semgrep --config auto --config .semgrep.yml` 同时加载官方标准规则集和 8 条自定义规则，实现全面覆盖：
+项目使用 Semgrep 进行静态安全分析。CI 流水线通过 `semgrep --config auto --config .semgrep.yml` 同时加载官方标准规则集和 6 条自定义规则，实现全面覆盖：
 
-以下为 `.semgrep.yml` 中配置的 8 条自定义规则：
+以下为 `.semgrep.yml` 中配置的 6 条自定义规则：
 
 | # | 规则 ID | 语言 | 严重程度 | 说明 |
 |---|---------|------|---------|------|
-| 1 | `rust-osascript-privilege-escalation` | Rust | WARNING | 检测 `with administrator privileges` 特权提升风险 |
-| 2 | `rust-osascript-command-pattern` | Rust | WARNING | 检测 `Command::new("osascript")` 命令注入风险 |
-| 3 | `rust-command-format-arg` | Rust | WARNING | 检测 `.arg(format!())` 命令拼接注入 |
-| 4 | `rust-unsafe-block` | Rust | INFO | 审计所有 `unsafe` 块 |
-| 5 | `rust-hardcoded-crypto-constant` | Rust | WARNING | 检测硬编码的加密密钥/凭证常量 |
-| 6 | `js-innerhtml-assignment` | JS/TS | WARNING | 检测 innerHTML 赋值（XSS 风险） |
-| 7 | `js-insertadjacenthtml` | JS/TS | INFO | 检测 insertAdjacentHTML 使用 |
-| 8 | `js-document-write` | JS/TS | WARNING | 检测 document.write() 调用 |
+| 1 | `rust-unsafe-block` | Rust | INFO | 审计所有 `unsafe` 块 |
+| 2 | `rust-hardcoded-crypto-constant` | Rust | WARNING | 检测硬编码的加密密钥/凭证常量 |
+| 3 | `js-insertadjacenthtml` | JS/TS | INFO | 检测 insertAdjacentHTML 使用 |
+| 4 | `js-document-write` | JS/TS | WARNING | 检测 document.write() 调用 |
+
+> **v2.4.3 规则清理（#1043）**：移除了 `rust-osascript-privilege-escalation`、`rust-osascript-command-pattern`、`rust-command-format-arg` 和 `js-innerhtml-assignment` 4 条规则。前 3 条 `pattern-regex` 过宽会匹配注释和字符串字面量，且 `// nosemgrep` 无法抑制 GitHub SARIF 输出中的告警；`js-innerhtml-assignment` 由 eslint `no-unsanitized` 覆盖（能识别安全模式）。Rust 安全检测由 Clippy 的 AST 级 lint 提供更准确的覆盖。
 
 Source: `.semgrep.yml:1-164`
 
-规则按语言分为 Rust（5 条）和 JS/TS（3 条）两大类，覆盖特权提升、命令注入、内存安全、硬编码凭证、XSS 等安全风险。
+规则按语言分为 Rust（2 条）和 JS/TS（2 条）两大类，覆盖内存安全、硬编码凭证、XSS 等安全风险。
 
 ---
 

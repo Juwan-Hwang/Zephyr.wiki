@@ -682,7 +682,7 @@ fn obfuscate_string(plaintext: &str) -> String {
 
 ## Tauri Commands 分类表
 
-以下列出 Zephyr 注册的所有 Tauri Commands（166 个），按功能分为 25 组。其中第 1～12 组为原有命令（73 个），第 13～21 组为 Prism Engine 命令（81 个），第 22 组为网络优化命令（3 个），第 23 组为日志命令（6 个），第 24 组为备份命令（2 个），第 25 组为核心启动命令（1 个）。
+以下列出 Zephyr 注册的所有 Tauri Commands（166 个，实测 `generate_handler!` 注册列表计数），按功能分为 20 组。其中核心管理/配置管理/系统代理/TUN/托盘/更新/设置/Deep Link/快捷键/通知/覆写等为原有命令，Prism Engine 命令（95 个）、网络优化命令（3 个）、日志命令（6 个）、备份命令（2 个）。
 
 ### 1. 核心管理 (Core Management)
 
@@ -1169,7 +1169,7 @@ Rust 后端由 8 个模块组成，各司其职，共同构成 Zephyr 的核心�
 graph TB
     LIB["lib.rs<br/>应用入口<br/>命令注册<br/>状态管理"] --> CM["apps/desktop/src-tauri/src/core_manager.rs<br/>→ core/ 模块<br/>（9 个子模块）"]
     LIB --> PRISM["apps/desktop/src-tauri/src/prism.rs<br/>→ prism/ 模块<br/>（19 个子文件，4700+ 行）<br/>Prism Engine 集成"]
-    BE["apps/desktop/src-tauri/src/backend_event.rs (~577 行)<br/>后端事件系统<br/>结构化日志 + 83 错误码<br/>路径脱敏 + 前端推送"]
+    BE["apps/desktop/src-tauri/src/backend_event.rs (~577 行)<br/>后端事件系统<br/>结构化日志 + 87 错误码<br/>路径脱敏 + 前端推送"]
     DL["apps/desktop/src-tauri/src/deep_link.rs<br/>Deep Link<br/>URL 协议"]
     GS["apps/desktop/src-tauri/src/global_shortcut.rs<br/>全局快捷键"]
     ON["apps/desktop/src-tauri/src/os_notification.rs<br/>系统通知"]
@@ -1232,7 +1232,7 @@ flowchart TD
     C --> D["初始化 MihomoState<br/>CoreData (进程状态)<br/>+ AppPaths (路径集合)"]
     D --> E["初始化 TrayState<br/>TrayMenuState (托盘菜单状态)"]
     E --> F["初始化 RateLimiter<br/>命令限流器"]
-    F --> G["注册 166 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / Deep Link<br/>全局快捷键 / 系统通知<br/>客户端更新 / 设置<br/>覆写系统 / Prism Engine（81 个命令）<br/>网络优化（3 个命令）<br/>日志持久化（6 个命令）<br/>备份导出/导入（2 个命令）<br/>核心启动（1 个命令）"]
+    F --> G["注册 166 个 Tauri Commands<br/>核心管理 / 配置管理<br/>系统代理 / TUN 控制<br/>系统托盘 / Deep Link<br/>全局快捷键 / 系统通知<br/>客户端更新 / 设置<br/>覆写系统 / Prism Engine（95 个命令）<br/>网络优化（3 个命令）<br/>日志持久化（6 个命令）<br/>备份导出/导入（2 个命令）"]
     G --> H["设置窗口事件<br/>CloseRequested → 隐藏到托盘<br/>DragDrop → 导入 YAML 配置"]
     H --> I{"平台检测"}
     I -->|"Windows / macOS"| J["创建无边框窗口<br/>自定义标题栏 + 拖拽区域"]
@@ -1380,7 +1380,7 @@ flowchart TD
 
 ## 前端架构
 
-Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，采用**模块化架构**，项目结构为 pnpm monorepo（`apps/desktop` + `packages/shared`），由 67 个 ES Module 文件组成（5 个核心模块 + 33 个 UI 模块 + 2 个功能模块 + 17 个工具模块 + 1 个共享包）。
+Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，采用**模块化架构**，项目结构为 pnpm monorepo（`apps/desktop` + `packages/shared`），由 78 个 ES Module 文件组成（7 个核心模块 + 41 个 UI 模块 + 3 个功能模块 + 20 个工具模块 + 2 个共享模块 + 1 个共享包）。
 
 ### api.js -- API 调用层
 

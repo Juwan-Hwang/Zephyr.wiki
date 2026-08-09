@@ -28,7 +28,7 @@ Zephyr 是一款基于 Tauri v2 框架与原生 Web 技术构建的跨平台桌�
 graph TB
     subgraph Frontend["前端层 (UI Layer)"]
         JS["原生 JavaScript<br/>ES Modules"]
-        TW["Tailwind CSS v4<br/>原子化样式"]
+        TW["UnoCSS presetWind4<br/>原子化样式"]
         CV["Canvas 2D API<br/>流量图表渲染"]
     end
 
@@ -68,7 +68,7 @@ graph LR
     C --> D["加密存储<br/>AES-256-GCM<br/>仅 metadata.json<br/>YAML 明文"]
     D --> E["路径遍历防护<br/>5 轮 URL 解码<br/>9 步文件名净化"]
     E --> F["供应链安全<br/>SHA256 校验<br/>可信域名白名单"]
-    F --> G["CI/CD 扫描<br/>11 个安全 Job<br/>Semgrep + 自定义密钥检测脚本 + ESLint + macOS 编译检查"]
+    F --> G["CI/CD 扫描<br/>14 个安全 Job<br/>Semgrep + 自定义密钥检测脚本 + ESLint + macOS 编译检查"]
 ```
 
 ### 外部依赖关系
@@ -79,7 +79,7 @@ graph LR
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
 graph TB
     subgraph 前端依赖["前端依赖"]
-        TW["Tailwind CSS v4<br/>原子化样式"]
+        TW["UnoCSS presetWind4<br/>原子化样式"]
     end
 
     subgraph 后端依赖["后端依赖 (Rust Crates)"]
@@ -120,9 +120,9 @@ graph TB
 ## 设计理念
 
 - **安全优先** -- 多层纵深防御体系，从 CSP 策略到 CI/CD 自动化扫描，覆盖全攻击面。Fail-closed 设计：所有安全检查失败时拒绝操作，而非降级放行
-- **极简依赖** -- 零前端框架（无 React/Vue/Svelte），零图表库（原生 Canvas 2D），极致轻量。前端采用模块化架构，pnpm monorepo（apps/desktop + packages/shared），67 个 ES Module 文件
+- **极简依赖** -- 零前端框架（无 React/Vue/Svelte），零图表库（原生 Canvas 2D），极致轻量。前端采用模块化架构，pnpm monorepo（apps/desktop + packages/shared），78 个 ES Module 文件
 - **跨平台一致** -- Windows / macOS / Linux 三平台统一代码库，差异化能力精准适配（Windows 注册表代理、macOS osascript 提权、Linux 多桌面环境检测）
-- **配置即代码** -- 所有安全策略通过 CI/CD 流水线强制执行，11 层自动化安全扫描确保策略不会被意外绕过
+- **配置即代码** -- 所有安全策略通过 CI/CD 流水线强制执行，14 层自动化安全扫描确保策略不会被意外绕过
 
 ---
 
@@ -131,9 +131,9 @@ graph TB
 | 层级 | 技术选型 | 说明 |
 |------|---------|------|
 | 应用框架 | Tauri v2 | Rust 驱动的跨平台桌面框架 |
-| 后端语言 | Rust 2021 (Edition 2021, MSRV 1.92+) | 内存安全，零 GC，高性能 |
-| 前端语言 | 原生 JavaScript (ES Modules) | 无框架依赖，直接 DOM 操作 |
-| 样式系统 | Tailwind CSS v4.2 | 原子化 CSS，`@import "tailwindcss"` |
+| 后端语言 | Rust 2021 (Edition 2021, MSRV 1.96.0) | 内存安全，零 GC，高性能 |
+| 前端语言 | 原生 JavaScript (ES Modules) | 无框架依赖，直接 DOM 操作，14 种语言 + RTL 支持 |
+| 样式系统 | UnoCSS presetWind4 | 原子化 CSS，`@import "unocss"` |
 | 流量图表 | 原生 Canvas 2D API | 贝塞尔曲线面积图，`requestAnimationFrame` 节流 |
 | 代理内核 | Mihomo (Clash Meta) | RESTful API + HTTP Streaming |
 | 加密方案 | AES-256-GCM + PBKDF2-HMAC-SHA256 | 100,000 次迭代密钥派生 |

@@ -127,6 +127,7 @@ struct Settings {
     custom_args: Vec<String>,               // 自定义启动参数列表
     dns_nameservers: Option<Vec<String>>,   // DNS 服务器列表
     dns_fallbacks: Option<Vec<String>>,     // DNS 回退服务器列表
+    home_page_mode: Option<String>,         // 首页布局模式（minimal / console，v2.4.3 新增）
 }
 ```
 
@@ -142,6 +143,7 @@ struct Settings {
 | `custom_args` | `Vec<String>` | `[]` | 传递给 Mihomo 内核的自定义命令行参数 |
 | `dns_nameservers` | `Option<Vec<String>>` | `None` | 自定义 DNS 服务器地址列表 |
 | `dns_fallbacks` | `Option<Vec<String>>` | `None` | DNS 回退服务器地址列表 |
+| `home_page_mode` | `Option<String>` | `None`（等同 `minimal`） | 首页布局模式：`minimal`（精简版）或 `console`（Console 控制台仪表盘）。v2.4.3 新增，仅接受 `minimal`/`console`/`null`，其余值后端拒绝 |
 
 ### 存储位置与权限
 
