@@ -1751,6 +1751,72 @@ app.run(|_handle, event| {
 });
 ```
 
+### Prism 沙盒边界验证
+
+`script_set_limits` 命令在设置脚本资源限制时执行严格的边界校验，防止资源耗尽攻击和配置错误：
+
+```rust
+const MIN_EXECUTION_TIME_MS: u64 = 100;
+const MAX_EXECUTION_TIME_MS: u64 = 300_000; // 5 minutes
+const MIN_MEMORY_BYTES: usize = 1024 * 1024; // 1 MB
+const MAX_MEMORY_BYTES: usize = 512 * 1024 * 1024; // 512 MB
+const MIN_LOOP_ITERATIONS: u64 = 1_000;
+const MAX_LOOP_ITERATIONS: u64 = 10_000_000;
+const MIN_RECURSION_DEPTH: u32 = 8;
+const MAX_RECURSION_DEPTH: u32 = 512;
+```
+
+| 参数 | 最小值 | 最大值 | 说明 |
+|------|--------|--------|------|
+| 执行时间 | 100ms | 300s | 防止长时间占用 QuickJS 线程 |
+| 内存 | 1MB | 512MB | 防止内存耗尽 |
+| 循环迭代 | 1,000 | 10,000,000 | 防止无限循环 |
+| 递归深度 | 8 | 512 | 防止栈溢出 |
+
+超出范围的值会被拒绝并返回包含实际值与合法范围的错误信息。
+
+### 沙盒权限提升审计
+
+沙盒配置变更通过 `PRISM_SANDBOX_CHANGED`（事件码 3007）进行结构化审计日志记录，按权限变更方向分级：
+
+- **权限提升**（新授予 `allow_filesystem` 或 `allow_child_process`）→ emit `WARN` 级别，高可见性安全审计
+- **权限收回** → emit `INFO` 级别，标准记录
+
+```rust
+let newly_elevated = (!prev_fs && allow_filesystem) || (!prev_cp && allow_child_process);
+if newly_elevated {
+    emit_warn!(Prism, PRISM_SANDBOX_CHANGED, "[SECURITY WARNING] ...");
+} else {
+    emit_info!(Prism, PRISM_SANDBOX_CHANGED, "[SECURITY] ...");
+}
+```
+
+前端沙盒保存处理还实现了三重防护：
+- **fresh-state 确认**：仅在从安全默认状态切换到高权限时弹出确认对话框
+- **in-flight 守卫**：防止保存操作进行中重复触发
+- **取消回滚**：用户取消时恢复到之前的安全配置
+
+### 网络切换 Fail-Closed 协议验证
+
+NetworkChangeCoordinator 在网络切换后重新应用 Prism 配置时，使用双重验证确保配置真正生效：
+
+```rust
+pub struct CoreApplyResult {
+    pub http_status: Option<u16>,       // HTTP PATCH /configs 状态码
+    pub hot_reload_success: Option<bool>, // Mihomo ACK 确认
+}
+
+fn is_success(&self) -> bool {
+    matches!(self.http_status, Some(s) if (200..300).contains(&s))
+        && matches!(self.hot_reload_success, Some(true))
+}
+```
+
+- **Fail-closed 默认**：`None` 值视为失败，不执行乐观假设
+- **零消息推断**：HTTP 状态码仅来自 HTTP 解析器，不从消息体推断
+- **不跨层合成**：`hot_reload_success` 不推断 `http_status`，反之亦然
+- **RAII 线程隔离**：`HttpStatusGuard` 确保 `ext.apply()` → `http_put()` 在同一 OS 线程执行，防止 Tokio worker 线程复用导致的 TLS 状态污染
+
 ---
 
 ## 第十一层：Deep Link 安全
@@ -2339,6 +2405,9 @@ unknown-git = "deny"
 | 元数据泄露 | metadata.json 被复制 | 第四层 | AES-256-GCM 加密（仅 URL/流量信息） |
 | 配置泄露 | YAML 配置文件被复制 | 第九层 | 0o600 文件权限（YAML 明文存储，需全盘加密保护） |
 | 命令滥用 | 频繁启停内核 | 第八层 | 命令限流（3s/5s/5min） |
+| 沙盒资源耗尽 | 脚本无限占用 CPU/内存 | 第十层 | `validate_script_limits` 边界校验（时间/内存/循环/递归） |
+| 沙盒权限提升 | 静默授予文件系统/子进程权限 | 第十层 | `PRISM_SANDBOX_CHANGED` 审计日志 + UI 确认对话框 + 取消回滚 |
+| 网络切换配置失效 | 网络切换后配置未正确应用 | 第十层 | Fail-closed 双重验证（HTTP 2xx + ACK 确认） |
 | 密钥泄露 | 源码中硬编码凭证 | 第十一层 | 自定义 grep 密钥模式匹配检测 |
 | 依赖漏洞 | 第三方库 CVE | 第十一层 | cargo audit + pnpm audit |
 | 全屏钓鱼 | 伪造系统界面 | 第二层 | 未授予 `set-fullscreen` 权限 |

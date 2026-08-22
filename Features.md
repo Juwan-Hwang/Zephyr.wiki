@@ -1837,16 +1837,19 @@ Zephyr 集成了 **Clash Prism Engine**，一个基于 `.prism.yaml` 声明式�
 | **速率限制** | 两套独立限流：原有命令（固定冷却时间）+ Prism 命令（滑动窗口：script_execute 10次/10s、rule_import_url 5次/10s） |
 | **Smart Score 限流** | v2.2.3 新增：Smart Score IPC 并发限制为 2，避免测速期间密集 invoke 导致 UI 卡顿 |
 | **配置验证** | 通过 `mihomo -t -f` 验证配置有效性，应用前预检 |
-| **WiFi SSID 条件** | v2.4.3 新增：`__when__.ssid` 条件支持当前 WiFi SSID 检测（Windows/macOS/Linux 平台相关命令 + 5s TTL 缓存），断网时缓存 `None` 避免重复 spawn 子进程 |
+| **WiFi SSID 条件** | `__when__.ssid` 条件支持当前 WiFi SSID 检测（Windows/macOS/Linux 平台相关命令 + 4s TTL 缓存），断网时缓存 `None` 避免重复 spawn 子进程；集成到 NetworkChangeCoordinator，网络切换时自动重新编译并应用 |
+| **网络切换协调器** | NetworkChangeCoordinator 自动检测 Wi-Fi/网络切换并应用正确配置：Windows `NotifyAddrChange` + 全平台回退轮询、2s 去抖动、单飞行状态机、fail-closed 协议验证（HTTP 2xx + ACK 双确认） |
+| **沙盒边界验证** | `script_set_limits` 强制执行资源边界（执行时间 100ms–300s、内存 1MB–512MB、循环 1K–10M、递归 8–512），权限提升时 emit `PRISM_SANDBOX_CHANGED`（3007）WARN |
 
-### WiFi SSID 条件 (v2.4.3)
+### WiFi SSID 条件
 
 `__when__.ssid` 条件检测当前连接的 WiFi 网络名称，实现按网络环境自动应用不同规则。
 
-- **平台检测**：Windows/macOS/Linux 各平台相关命令检测当前连接的 WiFi SSID
-- **SSID 缓存**：5 秒 TTL 缓存（含 `None` 结果），避免每次 patch 编译都 spawn 子进程；断网时缓存 `None` 避免重复 spawn
+- **平台检测**：Windows/macOS/Linux 各平台相关命令检测当前连接的 WiFi SSID（`netsh` / `networksetup` / `iwconfig`）
+- **SSID 缓存**：4 秒 TTL 缓存（含 `None` 结果），避免每次 patch 编译都 spawn 子进程；断网时缓存 `None` 避免重复 spawn
 - **解析**：跳过 BSSID 行，仅匹配 "SSID" 前缀
-- Source: `apps/desktop/src-tauri/src/prism/host.rs`（#1200）
+- **网络切换联动**：SSID 检测现已集成到 NetworkChangeCoordinator，网络切换时自动重新编译并应用 Prism 配置
+- Source: `apps/desktop/src-tauri/src/network_coordinator/detector.rs`（#1200, #1364）
 
 ### 技术架构
 
