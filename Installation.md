@@ -1,51 +1,57 @@
 # 安装指南
 
-本指南将帮助你选择合适的 Zephyr 版本并完成安装。Zephyr 是基于 Tauri v2 的 Mihomo GUI 代理客户端，支持 Windows、macOS 和 Linux 三大平台。
+本指南将帮助你选择合适的 Zephyr 版本并完成安装。Zephyr 是基于 Tauri v2 的 Mihomo GUI 代理客户端，支持 Windows、macOS 和 Linux，均提供 x64 与 ARM64 版本。
 
 ## 目录
 
 - [版本选择](#版本选择)
 - [系统要求](#系统要求)
+- [下载与校验](#下载与校验)
 - [Windows 安装](#windows-安装)
 - [macOS 安装](#macos-安装)
 - [Linux 安装](#linux-安装)
+- [便携版](#便携版)
+- [Lite 版内核放置](#lite-版内核放置)
 - [首次使用流程](#首次使用流程)
+- [TUN 模式的权限](#tun-模式的权限)
+- [更新](#更新)
+- [卸载](#卸载)
 - [常见安装问题](#常见安装问题)
 
 ---
 
 ## 版本选择
 
-Zephyr 提供两个版本，请根据你的情况选择：
+每个平台都提供 **Full** 与 **Lite** 两种安装包，Windows 与 Linux 另有 **便携版**：
 
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '10px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '10px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 15, 'rankSpacing': 25}}}%%
 graph LR
-    A{首次安装 Zephyr?} -->|是| B[下载 Full 版<br/>内置 Mihomo 内核<br/>开箱即用]
-    A -->|否| C{已有 Mihomo 内核<br/>或想自定义内核?}
-    C -->|是| D[下载 Lite 版<br/>不含内核<br/>体积更小]
-    C -->|否| B
+    A{需要免安装 /<br/>放在 U 盘?} -->|是| P[便携版<br/>Windows .zip / Linux .tar.gz<br/>内置内核]
+    A -->|否| B{已有 Mihomo 内核<br/>或想自行管理内核?}
+    B -->|否| C[Full 版<br/>内置内核与 Geo 数据<br/>开箱即用]
+    B -->|是| D[Lite 版<br/>不含内核<br/>体积更小]
 
-    B --> E[前往 GitHub Releases<br/>下载对应平台安装包]
+    C --> E{选择平台与架构}
     D --> E
-
-    E --> F{选择平台}
-    F -->|Windows| G[.exe 安装包<br/>或 .msi]
-    F -->|macOS| H{芯片类型}
-    H -->|Intel| I[.dmg x64]
-    H -->|Apple Silicon| J[.dmg ARM64]
-    F -->|Linux| K[.deb / .rpm / .AppImage]
+    E -->|Windows| F[setup .exe 或 .msi<br/>x64 / arm64]
+    E -->|macOS| G[.dmg<br/>aarch64 = Apple Silicon<br/>x64 = Intel]
+    E -->|Linux| H[.deb / .rpm / .AppImage<br/>amd64 / arm64]
 ```
 
 ### 版本对比
 
-| 特性 | Full 版 | Lite 版 |
-|------|---------|---------|
-| Mihomo 内核 | 内置最新稳定版 | 不含 |
-| 安装包大小 | ~30MB | ~8MB |
-| 首次使用 | 无需额外配置 | 需手动放置内核文件 |
-| 内核更新 | 随应用更新 | 自行管理 |
-| 适用人群 | 新用户、普通用户 | 高级用户、自定义需求 |
+| 特性 | Full 版 | Lite 版 | 便携版 |
+|------|---------|---------|--------|
+| Mihomo 内核 | 内置（发布构建时的最新正式版） | 不含 | 内置 |
+| GeoIP / GeoSite / Country.mmdb | 内置 | 不含 | 内置 |
+| 首次使用 | 无需额外配置 | 需手动放置内核 | 解压即用 |
+| 数据位置 | 系统用户目录 | 系统用户目录 | 程序所在目录 |
+| 客户端内更新 | ✅ | ✅ | ❌ 需手动下载新版 |
+| 开机自启 | ✅ | ✅ | ❌ |
+| 平台 | 全部 | 全部 | Windows、Linux |
+
+安装包体积参考（以实际 Release 为准）：Windows 安装器 Full 约 25 MB、Lite 约 9 MB；macOS DMG Full 约 40 MB、Lite 约 13 MB；Linux AppImage 因打包了 WebKitGTK 运行库，约 90–110 MB。
 
 > **推荐**：如果你不确定选哪个，请选择 Full 版。
 
@@ -53,129 +59,162 @@ graph LR
 
 ## 系统要求
 
-在安装之前，请确认你的系统满足以下最低要求：
-
-### 基础要求
-
-| 组件 | 最低要求 | 推荐配置 |
-|------|---------|----------|
-| CPU | x64 双核处理器 | x64 四核或 ARM64 |
-| 内存 | 2 GB RAM | 4 GB RAM |
-| 磁盘空间 | 100 MB | 200 MB |
-| 网络 | 需要网络连接（用于订阅更新） | 稳定的网络连接 |
-
-### 操作系统要求
-
-| 操作系统 | 最低版本 | 推荐版本 | 架构 |
-|----------|---------|----------|------|
-| Windows | Windows 10 1809 (Build 17763) | Windows 11 23H2 | x64 |
-| macOS | macOS 10.13 High Sierra | macOS 14 Sonoma | x64, ARM64 |
-| Ubuntu | 20.04 LTS | 22.04 LTS | x64 |
-| Fedora | 36 | 40 | x64 |
-| Arch Linux | 滚动更新 (最新) | 滚动更新 (最新) | x64 |
+| 操作系统 | 最低版本 | 架构 |
+|----------|---------|------|
+| Windows | Windows 10 1809+ | x64、ARM64 |
+| macOS | macOS 10.13 High Sierra+（`minimumSystemVersion`） | x64（Intel）、ARM64（Apple Silicon） |
+| Linux | Release 包在 Ubuntu 22.04 上构建，需要不低于该版本的 glibc（Ubuntu 22.04+、Debian 12+、Fedora、Arch 等较新发行版） | x64、ARM64 |
 
 ### 运行时依赖
 
 | 平台 | 依赖 | 说明 |
 |------|------|------|
-| Windows | WebView2 Runtime | Windows 11 已内置，Windows 10 需单独安装 |
-| macOS | 无额外依赖 | 系统自带所需框架 |
-| Linux | libwebkit2gtk-4.1-0 | Web 渲染引擎 |
-| Linux | libgtk-3-0 | GTK3 图形库 |
-| Linux | libayatana-appindicator3-1 | 系统托盘图标 |
-| Linux | librsvg2 | SVG 图标渲染 |
+| Windows | WebView2 Runtime | 较新的 Windows 10/11 已预装；NSIS 安装器检测到缺失时会自动下载安装。便携版与 MSI 需系统已有 WebView2 |
+| macOS | 无 | 使用系统 WebKit |
+| Linux（deb） | `libwebkit2gtk-4.1-0`、`libgtk-3-0`、`libayatana-appindicator3-1` | 安装 .deb 时由包管理器自动解决 |
+| Linux（rpm） | `webkit2gtk4.1`、`gtk3`、`libayatana-appindicator-gtk3` | 安装 .rpm 时由包管理器自动解决 |
+| Linux（AppImage） | 内含 WebKitGTK 等运行库 | 需要宿主系统支持 FUSE |
 
-### 环境搭建流程
+---
 
-下图展示了从准备安装到完成安装的完整流程：
+## 下载与校验
 
-```mermaid
-%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
-flowchart TD
-    A["准备安装"] --> B{"操作系统?"}
+所有安装包均发布在 [GitHub Releases](https://github.com/Juwan-Hwang/Zephyr/releases)。
 
-    B -- "Windows" --> C["检查 WebView2 Runtime"]
-    C --> D{"已安装?"}
-    D -- "否" --> E["下载安装 WebView2"]
-    E --> F["下载 Zephyr 安装包"]
-    D -- "是" --> F
+| 平台 | 文件名（`<版本>` 如 `2.5.0`） |
+|------|------------------------------|
+| Windows 安装器 | `Zephyr_<版本>_x64-setup-full.exe` / `Zephyr_<版本>_x64-setup-lite.exe`（ARM64 将 `x64` 换为 `arm64`） |
+| Windows MSI | `Zephyr_<版本>_x64_zh-CN-full.msi` / `Zephyr_<版本>_x64_zh-CN-lite.msi`（ARM64 同上） |
+| Windows 便携版 | `Zephyr_x64-portable.zip` / `Zephyr_arm64-portable.zip` |
+| macOS | `Zephyr_<版本>_aarch64-full.dmg`（Apple Silicon）/ `Zephyr_<版本>_x64-full.dmg`（Intel），Lite 将 `full` 换为 `lite` |
+| Linux deb | `Zephyr_<版本>_amd64-full.deb` / `Zephyr_<版本>_arm64-full.deb`（Lite 同理） |
+| Linux rpm | `Zephyr-<版本>-1.x86_64-full.rpm` / `Zephyr-<版本>-1.aarch64-full.rpm`（Lite 同理） |
+| Linux AppImage | `Zephyr_<版本>_amd64-full.AppImage` / `Zephyr_<版本>_aarch64-full.AppImage`（Lite 同理） |
+| Linux 便携版 | `Zephyr-linux-x64-portable.tar.gz` / `Zephyr-linux-arm64-portable.tar.gz` |
 
-    B -- "macOS" --> G["检查 macOS 版本<br/>(>= 10.13 High Sierra)"]
-    G --> H["下载对应芯片 DMG<br/>Intel / Apple Silicon"]
+### 校验签名
 
-    B -- "Linux" --> I["检查发行版"]
-    I -- "Ubuntu / Debian" --> J["安装 libwebkit2gtk 等依赖<br/>apt install"]
-    I -- "Fedora" --> K["安装依赖<br/>dnf install"]
-    I -- "Arch Linux" --> L["安装依赖<br/>pacman -S"]
-    J --> M["下载对应格式包"]
-    K --> M
-    L --> M
+- **Minisign**：每个文件都附带同名 `.minisig` 签名文件，可用 [minisign](https://jedisct1.github.io/minisign/) 校验：
 
-    F --> N["运行安装程序"]
-    H --> N
-    M --> N
+  ```bash
+  minisign -Vm Zephyr_2.5.0_x64-setup-full.exe \
+    -P RWRkVQqGWolsGBbhZRpFQ3sPG/i4A2dGlf2E0NXJvZAviVd/I+sUzw1Z
+  ```
 
-    N --> O{"Windows Defender<br/>拦截?"}
-    O -- "是" --> P["添加白名单<br/>更多信息 → 仍要运行"]
-    P --> Q["安装完成"]
-    O -- "否" --> Q
+- **Windows Authenticode**：Windows 安装器、MSI 与便携版中的 `Zephyr.exe` 由 SignPath Foundation 证书签名，可在 PowerShell 中检查：
 
-    style A fill:#3498db,stroke:#2980b9,color:#fff
-    style Q fill:#2ecc71,stroke:#27ae60,color:#fff
-    style P fill:#f39c12,stroke:#e67e22,color:#fff
-    style E fill:#f39c12,stroke:#e67e22,color:#fff
-```
+  ```powershell
+  Get-AuthenticodeSignature .\Zephyr_*.exe, .\Zephyr_*.msi
+  ```
+
+  状态应为 **Valid**，签名者为 **SignPath Foundation**。详见仓库 `CODE_SIGNING_POLICY.md`。
+
+- **SBOM**：每个 Release 附带 CycloneDX 格式的软件物料清单 `v<版本>.cdx.json`。
 
 ---
 
 ## Windows 安装
 
-### 方式一：安装包安装 (.exe)
+### 方式一：NSIS 安装器（推荐）
 
-1. 前往 [GitHub Releases](https://github.com/Juwan-Hwang/Zephyr/releases) 页面
-2. 下载 `Zephyr_x.x.x_x64-setup-full.exe`（Full 版）或 `Zephyr_x.x.x_x64-lite-setup.exe`（Lite 版）
-3. 双击运行安装程序
-4. 如果 Windows Defender 弹出提示，点击"更多信息" → "仍要运行"
-5. 选择安装目录（默认 `C:\Program Files\Zephyr\`）
-6. 勾选"创建桌面快捷方式"（可选）
-7. 点击"安装"并等待完成
-8. 点击"完成"启动 Zephyr
+1. 下载 `Zephyr_<版本>_x64-setup-full.exe`（ARM64 设备选 `arm64`，需要 Lite 版选 `-setup-lite.exe`）
+2. 双击运行。安装器界面按系统语言显示简体中文或英文
+3. 默认**为当前用户安装**到 `%LOCALAPPDATA%\Zephyr`，不需要管理员权限；可在目录页修改安装位置
+4. 完成页可勾选"创建桌面快捷方式"，并直接启动 Zephyr；开始菜单快捷方式会自动创建
 
 ### 方式二：MSI 安装包
 
-1. 下载 `Zephyr_x.x.x_x64_en-US.msi`
-2. 双击运行 MSI 安装包
-3. 按照安装向导完成安装
+1. 下载 `Zephyr_<版本>_x64_zh-CN-full.msi`（或 `-lite.msi`、`arm64` 版本）
+2. 双击运行，按中文安装向导完成安装
 
-### 方式三：便携版
+MSI 适合需要通过组策略、Intune 等工具批量部署的场景。
 
-Zephyr 提供便携版（Portable），无需安装，解压即用，所有数据存储在程序所在目录。
+### 方式三：包管理器
 
-#### Windows 便携版
+```powershell
+# Winget
+winget install Juwan.Zephyr
+
+# Scoop（安装的是便携版，数据保存在 Scoop 的 persist 目录）
+scoop bucket add zephyr https://github.com/Juwan-Hwang/scoop-bucket
+scoop install zephyr
+```
+
+包管理器中的版本在 GitHub Release 发布后由工作流自动更新，可能略有延迟。
+
+---
+
+## macOS 安装
+
+### DMG 安装
+
+1. 前往 [GitHub Releases](https://github.com/Juwan-Hwang/Zephyr/releases) 下载：
+   - Apple Silicon（M 系列芯片）：`Zephyr_<版本>_aarch64-full.dmg`
+   - Intel：`Zephyr_<版本>_x64-full.dmg`
+2. 打开 DMG，将 Zephyr 拖入 Applications 文件夹
+3. Zephyr 的 macOS 版本**未经 Apple 开发者证书签名和公证**，首次打开可能提示"已损坏"或"无法验证开发者"。执行：
+
+   ```bash
+   xattr -cr /Applications/Zephyr.app
+   ```
+
+   或在"系统设置 → 隐私与安全性"中点击"仍要打开"。
+
+> Zephyr 目前未发布到 Homebrew。
+
+---
+
+## Linux 安装
+
+### Ubuntu / Debian（.deb）
+
+```bash
+# 以 x64 Full 版为例；ARM64 将 amd64 换为 arm64
+wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v2.5.0/Zephyr_2.5.0_amd64-full.deb
+sudo apt install ./Zephyr_2.5.0_amd64-full.deb
+```
+
+### Fedora / RHEL / openSUSE（.rpm）
+
+```bash
+# 以 x64 Full 版为例；ARM64 将 x86_64 换为 aarch64
+wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v2.5.0/Zephyr-2.5.0-1.x86_64-full.rpm
+sudo dnf install ./Zephyr-2.5.0-1.x86_64-full.rpm
+```
+
+### Arch Linux（AUR）
+
+```bash
+yay -S zephyr-clash-bin
+# 或
+paru -S zephyr-clash-bin
+```
+
+AUR 包 `zephyr-clash-bin` 基于 x64 Full 版 `.deb` 重新打包，仅支持 x86_64，在每次 Release 发布后自动更新。
+
+### AppImage（通用）
+
+```bash
+wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v2.5.0/Zephyr_2.5.0_amd64-full.AppImage
+chmod +x Zephyr_2.5.0_amd64-full.AppImage
+./Zephyr_2.5.0_amd64-full.AppImage
+```
+
+AppImage 内含 WebKitGTK 运行库，并已修补其辅助进程路径，可在不同发行版上运行；GPU/Mesa 驱动库不打包，使用宿主系统自带的版本。
+
+---
+
+## 便携版
+
+便携版无需安装，所有数据（设置、订阅、内核、Prism 数据）存放在程序所在目录，不写入系统用户数据目录。便携版内置内核与 Geo 数据，相当于 Full 版。
+
+### Windows 便携版
 
 1. 下载 `Zephyr_x64-portable.zip` 或 `Zephyr_arm64-portable.zip`
 2. 解压到任意目录（如 U 盘、桌面）
-3. **创建 `.portable` 标记文件**（必须存在才能启用便携模式）
-4. 运行 `Zephyr.exe`
+3. 运行 `Zephyr.exe`
 
-目录结构：
-```
-Zephyr/
-├── Zephyr.exe
-├── .portable          ← 便携模式标记（必须有）
-├── core/              ← mihomo 核心和 Geo 数据
-├── profiles/          ← 订阅配置文件
-├── prism/             ← Prism 规则数据
-├── settings.json      ← 应用设置
-└── .machine_key       ← 加密密钥
-```
-
-#### Linux 便携版
-
-1. 下载 `Zephyr-linux-x64-portable.tar.gz` 或 `Zephyr-linux-arm64-portable.tar.gz`
-2. 解压到任意目录
-3. **确保 `.portable` 文件与 `.AppImage` 在同一目录**
-4. 运行 `./Zephyr.AppImage`
+### Linux 便携版
 
 ```bash
 mkdir Zephyr && tar xzf Zephyr-linux-x64-portable.tar.gz -C Zephyr
@@ -184,275 +223,210 @@ chmod +x Zephyr.AppImage
 ./Zephyr.AppImage
 ```
 
-#### 便携版限制
+### 目录结构
 
-- ❌ 不支持开机自启
-- ❌ 不支持客户端内更新（需手动下载新版）
-- ✅ 支持系统代理
-- ✅ 支持 TUN 模式
+压缩包解压后即包含 `.portable` 标记文件和数据目录：
 
-> 注意：便携版不会自动创建快捷方式，也不会写入系统目录（Windows AppData / Linux ~/.config）。详见 [PORTABLE.md](https://github.com/Juwan-Hwang/Zephyr/blob/main/PORTABLE.md)。
+```
+Zephyr/
+├── Zephyr.exe / Zephyr.AppImage
+├── .portable                 ← 便携模式标记（压缩包已自带，必须保留）
+├── THIRD-PARTY-LICENSES.txt  ← 第三方许可证
+├── core/                     ← mihomo 内核（zephyr-mihomo）和 Geo 数据
+├── profiles/                 ← 订阅配置文件
+├── prism/                    ← Prism 规则与插件数据
+└── settings.json             ← 应用设置（首次运行后生成）
+```
 
-### Lite 版内核放置
+便携模式的判定方式：程序目录（Linux 下为 `.AppImage` 文件所在目录）存在 `.portable` 文件。删除该文件后，程序会回到安装版行为，把数据写入系统目录。
 
-如果使用 Lite 版，需要手动放置 Mihomo 内核：
+### 便携版限制
 
-1. 从 [Mihomo Releases](https://github.com/MetaCubeX/mihomo/releases) 下载对应平台的内核
-2. 将内核文件重命名为 `mihomo.exe`（Windows）
-3. 放置到 Zephyr 安装目录下
+- ❌ 不支持开机自启（设置中隐藏该选项）
+- ❌ 不支持客户端内更新（设置中隐藏"自动检查应用更新"，更新对话框会引导到发布页手动下载）
+- ✅ 可以在客户端内更新 Mihomo 内核
+- ✅ 支持系统代理与 TUN 模式
+- 系统 WebView 自身的缓存仍由 Tauri 按默认方式写入当前用户的本地数据目录
+
+### 从安装版迁移到便携版
+
+1. 下载便携版并解压
+2. 从安装版数据目录复制 `profiles/`、`prism/`、`settings.json` 到便携版目录（数据目录位置见[卸载](#卸载)一节）
+3. 确认 `.portable` 文件存在后运行
+
+> 若开启了"加密配置文件"，配置以本机密钥加密，只能在同一台电脑上使用。
+
+更多说明见仓库 [PORTABLE.md](https://github.com/Juwan-Hwang/Zephyr/blob/main/PORTABLE.md)。
 
 ---
 
-## macOS 安装
+## Lite 版内核放置
 
-### 方式一：DMG 安装（推荐）
+Lite 版不含内核，需要手动放置一次，之后即可在客户端内更新内核。
 
-1. 前往 [GitHub Releases](https://github.com/Juwan-Hwang/Zephyr/releases) 页面
-2. 根据芯片类型选择下载：
-   - Apple Silicon (M1/M2/M3/M4)：`Zephyr_x.x.x_aarch64-full.dmg`
-   - Intel：`Zephyr_x.x.x_x64-full.dmg`
-3. 双击打开 DMG 文件
-4. 将 Zephyr 图标拖入 Applications 文件夹
-5. 首次打开时，如果提示"已损坏"，执行以下命令：
+1. 从 [MetaCubeX/mihomo Releases](https://github.com/MetaCubeX/mihomo/releases) 下载与你系统和架构对应的内核（x64 推荐 `amd64-compatible` 版本）
+2. 解压后将内核重命名为 `zephyr-mihomo`（Windows 为 `zephyr-mihomo.exe`）
+3. 放入应用数据目录下的 `core/` 文件夹：
 
-```bash
-xattr -cr /Applications/Zephyr.app
-```
+| 平台 | 内核路径 |
+|------|---------|
+| Windows | `%APPDATA%\com.zephyr.desktop\core\zephyr-mihomo.exe` |
+| macOS | `~/Library/Application Support/com.zephyr.desktop/core/zephyr-mihomo` |
+| Linux | `~/.local/share/com.zephyr.desktop/core/zephyr-mihomo` |
 
-6. 在"系统设置 → 隐私与安全性"中点击"仍要打开"
+4. 重新启动 Zephyr。macOS / Linux 下应用会在启动内核前自动补上可执行权限
 
-### 方式二：Homebrew 安装
+说明：
 
-> **注意**：Zephyr 目前未发布到 Homebrew，以下命令暂不可用。请使用 DMG 方式安装。
-
-```bash
-# brew install --cask zephyr  # 暂不可用
-```
-
-### Lite 版内核放置
-
-1. 下载 Mihomo macOS 版本内核
-2. 将内核文件重命名为 `mihomo`（无扩展名）
-3. 放置到 `/Applications/Zephyr.app/Contents/MacOS/` 目录下
-4. 赋予执行权限：
-
-```bash
-chmod +x /Applications/Zephyr.app/Contents/MacOS/mihomo
-```
-
----
-
-## Linux 安装
-
-### Ubuntu / Debian (.deb)
-
-```bash
-# 下载 .deb 包
-wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v0.1.0/Zephyr_0.1.0_amd64.deb
-
-# 安装
-sudo dpkg -i Zephyr_0.1.0_amd64.deb
-
-# 如果提示缺少依赖，执行
-sudo apt-get install -f
-```
-
-### Fedora / RHEL (.rpm)
-
-```bash
-# 下载 .rpm 包
-wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v0.1.0/Zephyr-0.1.0.x86_64.rpm
-
-# 安装
-sudo dnf install Zephyr-0.1.0.x86_64.rpm
-```
-
-### Arch Linux (AUR)
-
-```bash
-# 使用 yay
-yay -S zephyr-bin
-
-# 或使用 paru
-paru -S zephyr-bin
-```
-
-### AppImage（通用）
-
-```bash
-# 下载 AppImage
-wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v0.1.0/Zephyr-0.1.0-x86_64.AppImage
-
-# 赋予执行权限
-chmod +x Zephyr-0.1.0-x86_64.AppImage
-
-# 运行
-./Zephyr-0.1.0-x86_64.AppImage
-```
-
-### 安装系统依赖
-
-在运行 Zephyr 之前，确保已安装所需的系统依赖：
-
-**Ubuntu / Debian:**
-```bash
-sudo apt update
-sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1 librsvg2-dev libssl-dev
-```
-
-**Fedora:**
-```bash
-sudo dnf install webkit2gtk4.1 gtk3 libappindicator-gtk3 librsvg2 openssl-devel
-```
-
-**Arch Linux:**
-```bash
-sudo pacman -S webkit2gtk-4.1 gtk3 libappindicator-gtk3 librsvg openssl
-```
-
-### Lite 版内核放置
-
-1. 下载 Mihomo Linux 版本内核
-2. 将内核文件重命名为 `mihomo`（无扩展名）
-3. 放置到 `/opt/zephyr/` 或 Zephyr 安装目录下
-4. 赋予执行权限：
-
-```bash
-chmod +x /opt/zephyr/mihomo
-```
+- 为兼容旧版本，`core/` 下名为 `mihomo` / `mihomo.exe` 的内核也能被识别。
+- Geo 数据（`geoip.dat`、`geosite.dat`、`Country.mmdb`）同样放在 `core/` 中；也可以在"系统设置 → 订阅与规则"中在线更新 Geo 数据。
+- 如果 Zephyr 尚未运行过，`com.zephyr.desktop` 目录可能还不存在，手动创建即可。
 
 ---
 
 ## 首次使用流程
 
-安装完成后，按照以下流程快速上手 Zephyr：
-
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
-    A[启动 Zephyr 应用] --> B[添加订阅链接<br/>点击「订阅管理」→「添加」]
-    B --> C[更新订阅<br/>点击「更新」按钮获取节点列表]
-    C --> D[选择代理节点<br/>在节点列表中选择一个节点]
-    D --> E[开启系统代理<br/>点击主界面的开关按钮]
-    E --> F{需要接管所有流量?}
-    F -->|是| G[开启 TUN 模式<br/>设置 → 网络设置 → TUN 模式]
-    F -->|否| H[使用系统代理模式<br/>已自动配置系统代理]
-    G --> I{Windows UWP 应用<br/>需要代理?}
-    H --> I
-    I -->|是| J[开启 UWP 免除<br/>设置 → 网络设置 → UWP 回环免除]
-    I -->|否| K[配置完成<br/>开始使用]
-    J --> K
+    A[启动 Zephyr] --> B{Full 版 / 便携版?}
+    B -->|是| C[内置内核与 Geo 数据<br/>已就绪]
+    B -->|Lite 版| C2[按上文放置内核]
+    C2 --> C
+    C --> D[订阅管理 → 添加订阅<br/>URL、本地文件或 clash:// 链接]
+    D --> E[代理节点页选择节点]
+    E --> F[首页开启「系统代理控制」<br/>默认端口 7890]
+    F --> G{需要接管所有流量?}
+    G -->|是| H[首页开启 TUN 模式<br/>按提示授权]
+    G -->|否| I[开始使用]
+    H --> J{Windows 商店应用<br/>需要走代理?}
+    I --> J
+    J -->|是| K[系统设置 → 网络<br/>UWP 环回免除]
+    J -->|否| L[配置完成]
+    K --> L
 ```
 
 ### 详细步骤
 
-#### 第 1 步：启动应用
+1. **启动应用**：从开始菜单、启动台或桌面快捷方式启动。未添加订阅时，内核以仅含 `DIRECT` 的最小配置运行，首页提示添加订阅。
+2. **添加订阅**：进入"订阅管理"，点击"添加订阅"，输入订阅 URL 或导入本地文件；也可以点击网页上的 `clash://` 链接直接导入。
+3. **选择节点**：在"代理节点"页浏览节点，可先测试延迟再选择。
+4. **开启系统代理**：在首页打开"系统代理控制"开关。默认混合端口为 `127.0.0.1:7890`（订阅配置或设置中指定的端口优先）。
+5. **（可选）开启 TUN 模式**：在首页打开 TUN 开关，用于接管不读取系统代理设置的程序（游戏、命令行工具等）。各平台的授权方式见下一节。
+6. **（可选，仅 Windows）UWP 环回免除**：在"系统设置 → 网络"中点击"免除全部 UWP"，让 Microsoft Store 应用可以访问本地代理。
 
-安装完成后，从桌面快捷方式或应用菜单启动 Zephyr。首次启动时会显示欢迎页面。
+其他默认行为：关闭窗口时默认最小化到系统托盘；可在"系统设置 → 通用"中开启开机自启动、静默启动、轻量模式等。
 
-#### 第 2 步：添加订阅
+---
 
-1. 点击左侧导航栏的"订阅管理"
-2. 点击"添加订阅"按钮
-3. 输入你的订阅链接 URL
-4. 可选：设置自动更新间隔（推荐 6 小时）
-5. 点击"保存"
+## TUN 模式的权限
 
-#### 第 3 步：更新订阅并选择节点
+TUN 需要创建虚拟网卡并修改路由，因此需要提升权限。Zephyr 不安装常驻后台服务，各平台的处理方式如下：
 
-1. 在订阅列表中点击"更新"按钮
-2. 等待节点列表加载完成
-3. 在"代理"页面中浏览可用节点
-4. 点击选择一个延迟较低的节点
-5. 可选：使用"延迟测试"功能批量测试节点
+| 平台 | 方式 |
+|------|------|
+| Windows | 内核继承应用的权限令牌。普通启动时开启 TUN，Zephyr 会询问"以管理员身份重新启动 Zephyr？"，确认后通过 UAC 以管理员身份重启整个应用，并在新实例中直接启用 TUN。仅当当前账户本身是管理员（UAC 拆分令牌）时提供此选项；标准用户账户会提示无法开启。之后以普通方式启动时，不会自动以管理员身份应用 TUN |
+| macOS | 通过系统密码对话框授权，仅以 root 身份重启内核（应用本身不提权）。TUN 运行日志写入 `/Library/Logs/Zephyr/` |
+| Linux | 开启 TUN 失败时，Zephyr 会询问是否授予权限；确认后通过 `pkexec` 授权一次：为内核授予 `cap_net_admin`、`cap_net_bind_service` 能力，并安装 PolicyKit 规则 `/etc/polkit-1/rules.d/50-zephyr-tun.rules`，使当前用户之后修改 DNS / 路由无需再次输入密码 |
 
-#### 第 4 步：开启系统代理
+> Linux 下的能力授权绑定在内核文件上。内核文件被替换（例如更新内核）后授权随之失效，再次开启 TUN 失败时按提示重新授权即可。
 
-1. 返回主界面
-2. 点击顶部的系统代理开关
-3. 确认系统代理已设置为 `127.0.0.1:7890`
-4. 打开浏览器测试连接
+---
 
-#### 第 5 步（可选）：开启 TUN 模式
+## 更新
 
-如果你需要代理不支持代理设置的应用（如游戏、命令行工具等）：
+### 客户端（Zephyr 本体）
 
-1. 进入"设置" → "网络设置"
-2. 开启"TUN 模式"开关
-3. 根据提示授予相应权限
-4. TUN 模式会创建虚拟网卡接管所有流量
+- **检查方式**：在"系统设置 → 关于"中点击"检查更新"，对话框同时显示客户端与内核的可用更新、版本号和发布说明。
+- **启动时自动检查**：在"系统设置 → 关于"中开启"自动检查应用更新"（默认关闭），启动约 5 秒后检查，有新版本时弹出通知。
+- **安装过程**：Zephyr 从 GitHub 最新 Release 下载本平台的安装包（Windows `.exe`/`.msi`、macOS `.dmg`、Linux `.AppImage`/`.deb`），依次校验 GitHub 提供的 SHA256 摘要和 Minisign 签名，任一失败都会删除下载文件并中止；校验通过后用系统默认程序打开安装包，由你完成安装。
+- **便携版**不能自我更新，请从发布页下载新版本后替换程序文件（保留数据目录和 `.portable`）。
+- **包管理器安装**的用户也可以直接使用 `winget upgrade Juwan.Zephyr`、`scoop update zephyr`、`yay -Syu` 等方式更新。
 
-#### 第 6 步（可选）：UWP 应用免除（仅 Windows）
+### Mihomo 内核与 Geo 数据
 
-如果你需要 Microsoft Store 应用走代理：
+- 内核更新同样在"检查更新"对话框中进行（可在"系统设置 → 关于"开启"自动检查内核更新"）。内核仅从 MetaCubeX/mihomo 官方 Release 下载并校验 SHA256；替换前备份旧内核，新内核启动失败时自动回滚。
+- 同时有客户端和内核更新时，先更新内核再安装客户端。安装新版客户端**不会覆盖**数据目录中已有的内核，内核始终通过客户端内更新。
+- Geo 数据可在"系统设置 → 订阅与规则"中在线更新，同样校验 SHA256。
 
-1. 进入"设置" → "网络设置"
-2. 开启"UWP 回环免除"
-3. 在弹出的列表中选择需要免除的应用
-4. 需要管理员权限
+---
+
+## 卸载
+
+### 卸载程序
+
+| 平台 | 卸载方式 |
+|------|----------|
+| Windows（NSIS） | 设置 → 应用 → 已安装的应用 → Zephyr → 卸载。卸载向导中可勾选"删除应用数据"，同时删除 `%APPDATA%\com.zephyr.desktop` 与 `%LOCALAPPDATA%\com.zephyr.desktop` |
+| Windows（MSI） | 设置 → 应用 → 已安装的应用 → Zephyr → 卸载 |
+| Windows（Winget / Scoop） | `winget uninstall Juwan.Zephyr` / `scoop uninstall zephyr` |
+| macOS | 退出 Zephyr 后，将 `/Applications/Zephyr.app` 移到废纸篓 |
+| Linux（deb） | `sudo apt remove zephyr`（包名可用 `dpkg -l \| grep -i zephyr` 确认） |
+| Linux（rpm） | `sudo dnf remove Zephyr`（包名可用 `rpm -qa \| grep -i zephyr` 确认） |
+| Linux（AUR） | `yay -R zephyr-clash-bin` |
+| AppImage / 便携版 | 直接删除文件或整个目录 |
+
+### 彻底清理数据
+
+除 NSIS 卸载时勾选"删除应用数据"外，卸载不会删除配置和日志。如需彻底清理，手动删除：
+
+| 平台 | 位置 |
+|------|------|
+| Windows | `%APPDATA%\com.zephyr.desktop\`（设置、订阅、内核、日志）、`%LOCALAPPDATA%\com.zephyr.desktop\`（WebView 缓存）；若存在，还有 `%APPDATA%\Zephyr\` |
+| macOS | `~/Library/Application Support/com.zephyr.desktop/`、`~/Library/Caches/com.zephyr.desktop/`；用过 TUN 时还有 `/Library/Logs/Zephyr/`（需管理员权限删除）；若存在，还有 `~/Library/Application Support/Zephyr/` |
+| Linux | `~/.local/share/com.zephyr.desktop/`；若存在，还有 `~/.config/Zephyr/`；用过 TUN 时删除 `/etc/polkit-1/rules.d/50-zephyr-tun.rules`；应用过网络优化时删除 `/etc/sysctl.d/99-zephyr-tcp-tuning.conf`（或先在应用内"Revert"） |
+
+> 建议卸载前先在应用内关闭系统代理和 TUN。若卸载后系统代理仍指向 `127.0.0.1:7890` 导致无法上网，请在系统网络设置中手动关闭代理。
 
 ---
 
 ## 常见安装问题
 
-### Q: Windows 安装时提示"缺少 WebView2 Runtime"
+### Q: Windows 提示"缺少 WebView2 Runtime"或程序无法启动
 
-**A:** Zephyr 依赖 Microsoft Edge WebView2 Runtime。Windows 11 已内置，Windows 10 需要手动安装：
+**A:** NSIS 安装器会自动下载 WebView2；使用 MSI 或便携版时需要系统已安装。访问 [WebView2 下载页面](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)，下载并安装 "Evergreen Standalone Installer" 后重试。
 
-1. 访问 [WebView2 下载页面](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)
-2. 下载并安装"Evergreen Standalone Installer"
-3. 重新运行 Zephyr 安装程序
+### Q: Windows SmartScreen 提示"已保护你的电脑"
 
-### Q: macOS 提示"无法验证开发者"
+**A:** 正式发布的 Windows 安装器已由 SignPath Foundation 证书签名。新证书或新版本在积累足够信誉前仍可能触发 SmartScreen，确认签名有效（见[校验签名](#校验签名)）后点击"更多信息" → "仍要运行"。
 
-**A:** 由于 Zephyr 未购买 Apple 开发者签名证书，需要手动允许：
+### Q: macOS 提示"已损坏，无法打开"或"无法验证开发者"
 
-1. 双击应用后提示"无法打开"
-2. 进入"系统设置" → "隐私与安全性"
-3. 在底部找到"仍要打开"按钮，点击确认
-4. 或使用终端命令：`xattr -cr /Applications/Zephyr.app`
+**A:** macOS 版本未经 Apple 签名和公证。执行 `xattr -cr /Applications/Zephyr.app`，或在"系统设置 → 隐私与安全性"中点击"仍要打开"。
 
-### Q: Linux 启动时提示缺少共享库 (.so)
+### Q: 下载了错误架构的安装包
 
-**A:** 请安装对应的系统依赖。参见上方"安装系统依赖"章节中针对你发行版的安装命令。
+**A:** Windows ARM64 设备选择文件名含 `arm64` 的包；Apple Silicon Mac 选择 `aarch64` 的 DMG，Intel Mac 选择 `x64`；Linux ARM64 选择 `arm64`（deb）或 `aarch64`（rpm / AppImage）。
 
-你也可以使用以下命令诊断缺少的库：
+### Q: Linux 启动时提示缺少共享库（.so）或 AppImage 无法运行
 
-```bash
-ldd /opt/zephyr/zephyr | grep "not found"
-```
+**A:**
+- deb / rpm 请使用 `apt install ./文件.deb`、`dnf install ./文件.rpm` 安装，以便自动安装依赖。
+- AppImage 需要 FUSE 支持（如 Ubuntu 22.04+ 安装 `libfuse2`），并确认文件有执行权限。
+- 如提示 glibc 版本过低，说明发行版早于构建环境（Ubuntu 22.04），请升级系统。
+- 诊断缺失的库：`ldd /usr/bin/Zephyr | grep "not found"`。
+
+### Q: Lite 版启动后内核无法运行
+
+**A:** 检查内核是否已按[Lite 版内核放置](#lite-版内核放置)放到数据目录的 `core/` 下，文件名是否为 `zephyr-mihomo(.exe)`，架构是否与系统一致。也可以改用 Full 版。
+
+### Q: Windows 开启 TUN 时提示需要管理员权限
+
+**A:** 选择"以管理员身份重新启动"并在 UAC 中确认即可。若提示"当前 Windows 账户不是管理员"，说明使用的是标准用户账户，无法以本人身份提权，TUN 不可用，可改用系统代理模式。
+
+### Q: 便携版数据仍写入系统目录
+
+**A:** 确认 `.portable` 文件与 `Zephyr.exe`（或 `Zephyr.AppImage`）位于同一目录；Linux 下还要确认是直接运行该 AppImage 文件。
 
 ### Q: 安装后无法连接网络
 
 **A:** 请检查：
 
-1. 确认已添加订阅并更新了节点列表
-2. 确认已选择一个可用节点
-3. 测试节点延迟，排除不可用节点
-4. 检查防火墙是否阻止了 Zephyr
-5. 尝试切换代理模式
-
-### Q: 如何卸载 Zephyr？
-
-**A:**
-
-| 平台 | 卸载方式 |
-|------|----------|
-| Windows | 设置 → 应用 → 已安装的应用 → 找到 Zephyr → 卸载 |
-| macOS | 将 /Applications/Zephyr.app 拖入废纸篓 |
-| Linux (deb) | `sudo dpkg -r zephyr` |
-| Linux (rpm) | `sudo dnf remove zephyr` |
-| Linux (AUR) | `yay -R zephyr-bin` |
-
-配置文件和日志不会被自动删除，如需彻底清理请手动删除配置目录（参见 FAQ.md 中的配置文件路径）。
-
-### Q: 如何更新 Zephyr？
-
-**A:**
-
-- **Windows**：Zephyr 支持自动更新，启动时会检查新版本并提示下载安装
-- **macOS**：支持自动更新，或重新下载最新 DMG 覆盖安装
-- **Linux**：通过包管理器更新（`apt upgrade` / `dnf upgrade` / `yay -Su`）或重新下载安装
+1. 已添加订阅并成功更新节点列表
+2. 已选择可用节点（可先测试延迟）
+3. 首页系统代理或 TUN 已开启
+4. 防火墙未阻止 Zephyr 或 `zephyr-mihomo`
+5. 端口 7890 / 9090 未被其他程序占用
 
 ---
 

@@ -1,479 +1,465 @@
 # 功能特性
 
-> Zephyr 提供了一套完整的代理管理功能集，涵盖实时流量监控、智能节点选择、高级安全防护与跨平台适配。本文档对每一项核心功能进行详细的技术说明，并通过 Mermaid 图表直观展示数据流与处理逻辑。
+> Zephyr 提供了一套完整的代理管理功能集，涵盖实时流量监控、智能节点选择、高级安全防护与跨平台适配。本文档描述 **v2.5.0** 的功能实现，并通过 Mermaid 图表直观展示数据流与处理逻辑。标注 `(v2.5.0)` 的章节为该版本新增功能。
 
 ---
 
 ## 目录
 
 - [实时流量监控](#实时流量监控)
+- [Core 生命周期](#core-生命周期)
+- [首页 (v2.5.0)](#首页-v250)
 - [智能节点选择](#智能节点选择)
-- [订阅下载三级回退](#订阅下载三级回退)
+- [订阅管理](#订阅管理)
 - [TUN 虚拟网卡](#tun-虚拟网卡)
 - [安全设计](#安全设计)
 - [配置热重载](#配置热重载)
 - [快速延迟测试](#快速延迟测试)
+- [自动切换与定时测速 (v2.5.0)](#自动切换与定时测速-v250)
 - [多种运行模式](#多种运行模式)
 - [跨平台支持](#跨平台支持)
 - [高级功能](#高级功能)
+- [规则库 (v2.5.0)](#规则库-v250)
 - [连接监控](#连接监控)
-- [日志查看](#日志查看)
-- [无障碍访问](#无障碍访问)
+- [日志查看 (v2.5.0)](#日志查看-v250)
+- [键盘操作与无障碍 (v2.5.0)](#键盘操作与无障碍-v250)
 - [Deep Link](#deep-link)
 - [全局快捷键](#全局快捷键)
-- [系统通知](#系统通知)
-- [客户端自动更新](#客户端自动更新)
+- [通知与提示](#通知与提示)
+- [更新 (v2.5.0)](#更新-v250)
 - [Prism Engine](#prism-engine)
+- [覆写系统 (v2.3.0)](#覆写系统-v230)
+- [全局用户偏好 (v2.3.0)](#全局用户偏好-v230)
+- [后端事件系统 (v2.3.1)](#后端事件系统-v231)
+- [设置页 (v2.5.0)](#设置页-v250)
+- [国际化与 RTL (v2.4.3)](#国际化与-rtl-v243)
 - [界面与体验](#界面与体验)
 
 ---
 
 ## 实时流量监控
 
-Zephyr 内置了一套完全自研的实时流量可视化引擎，**零第三方图表库依赖**，基于原生 Canvas 2D API 从零构建双色面积图，提供流畅、低开销的实时网络流量展示。
+Zephyr 内置了一套完全自研的实时流量可视化引擎，**零第三方图表库依赖**，基于原生 Canvas 2D API 构建双色面积图，提供流畅、低开销的实时网络流量展示。
 
 ### 数据流架构
 
-流量数据从 Mihomo 内核出发，经过 HTTP Streaming 传输、逐行解析、滑动窗口缓冲，最终由 Canvas 2D 渲染引擎绘制为贝塞尔曲线面积图。以下时序图展示了完整的数据流转过程：
+流量数据从 Mihomo 内核出发，经过 HTTP Streaming 传输、逐行解析、滑动窗口缓冲，最终由 Canvas 2D 渲染引擎绘制为平滑曲线面积图：
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '10px', 'actorTextColor': '#ccc', 'signalColor': '#666', 'labelTextColor': '#999', 'labelBoxBkgColor': '#333', 'labelBoxBorderColor': '#555', 'lineColor': '#666', 'actorBkg': '#333', 'actorBorder': '#555', 'actorTextColor': '#ccc', 'signalTextColor': '#ccc', 'noteBkgColor': '#333', 'noteTextColor': '#ccc', 'noteBorderColor': '#555'}}}%%
+%%{init: {'themeVariables': {'fontSize': '10px', 'actorTextColor': '#ccc', 'signalColor': '#666', 'labelTextColor': '#999', 'labelBoxBkgColor': '#333', 'labelBoxBorderColor': '#555', 'lineColor': '#666', 'actorBkg': '#333', 'actorBorder': '#555', 'signalTextColor': '#ccc', 'noteBkgColor': '#333', 'noteTextColor': '#ccc', 'noteBorderColor': '#555'}}}%%
 sequenceDiagram
     participant MC as Mihomo Core
     participant HS as HTTP Stream<br/>(/traffic)
     participant WS as websocket.js<br/>(ReadableStream)
     participant SW as 滑动窗口<br/>(60 数据点)
     participant TC as modules/traffic-chart.js<br/>(渲染引擎)
-    participant CV as Canvas 2D<br/>(贝塞尔面积图)
+    participant CV as Canvas 2D
 
     MC->>HS: GET /traffic (chunked JSON)
-    activate HS
-
-    loop 持续推送 (每秒约 1 次)
+    loop 持续推送 (约每秒 1 次)
         HS-->>WS: {"up": 1024, "down": 51200}
-        WS->>WS: TextDecoder 解码
-        WS->>WS: 按换行符分割
-        WS->>SW: JSON.parse(data)
-        SW->>SW: pushToSlidingWindow()
-        SW->>SW: 移除最旧数据点 (窗口 > 60)
+        WS->>WS: TextDecoder 解码 + 按换行分割
+        WS->>SW: JSON.parse(line)
+        SW->>SW: 超过 60 点时移除最旧数据
         SW->>TC: 通知数据更新
         TC->>TC: requestAnimationFrame 调度
-        TC->>CV: 清除画布
-        TC->>CV: 绘制下载面积图 (紫色)
-        TC->>CV: 绘制上传面积图 (蓝色)
-        CV-->>TC: 渲染完成
+        TC->>CV: 绘制下载面积图 (蓝 #0A84FF)
+        TC->>CV: 绘制上传面积图 (珊瑚红 #FF6B6B)
     end
-
-    Note over HS,WS: 连接断开时触发指数退避重连
-    WS->>HS: 自动重连 (delay = min(1s * 2^attempt, 30s))
+    Note over HS,WS: 断开时指数退避重连
+    WS->>HS: 重连 (delay = min(1s × 2^attempt, 30s))
 ```
 
 ### 数据采集
 
-流量数据通过 HTTP Streaming（**非 WebSocket**）从 Mihomo 内核的 `/traffic` 端点获取。与 WebSocket 方案相比，HTTP Streaming 具备更低的协议开销和更简洁的断线重连逻辑。
-
-```javascript
-// 伪代码：HTTP Streaming 数据采集流程
-const response = await fetch("http://127.0.0.1:9090/traffic");
-const reader = response.body.getReader();
-const decoder = new TextDecoder();
-
-while (true) {
-  const { done, value } = await reader.read();
-  if (done) break;
-
-  const text = decoder.decode(value, { stream: true });
-  const lines = text.split("\n").filter(Boolean);
-
-  for (const line of lines) {
-    const data = JSON.parse(line);
-    // data.up -> 上传速度 (bytes/s)
-    // data.down -> 下载速度 (bytes/s)
-    pushToSlidingWindow(data);
-  }
-}
-```
+流量数据通过 HTTP Streaming（**非 WebSocket**）从 Mihomo 内核的 `/traffic` 端点获取，前端使用 `fetch` + `ReadableStream` 逐块读取，`TextDecoder` 解码后按换行拆分为 JSON 行，每行包含 `up` / `down`（bytes/s）。
 
 ### 可视化渲染
 
 | 特性 | 说明 |
 |------|------|
-| **双通道面积图** | 紫色表示下载流量，蓝色表示上传流量，半透明填充叠加 |
-| **贝塞尔曲线平滑** | 数据点之间使用贝塞尔曲线插值，避免折线的视觉生硬感 |
-| **60 点滑动窗口** | 保留最近 60 个采样点，旧数据自动移出视口 |
+| **双通道面积图** | 下载为蓝色 `#0A84FF`，上传为珊瑚红 `#FF6B6B`，半透明填充叠加 |
+| **曲线平滑** | 相邻点之间以中点为终点的二次贝塞尔曲线（`quadraticCurveTo`）连接 |
+| **60 点滑动窗口** | `MAX_DATA_POINTS = 60`，旧数据自动移出视口 |
 | **`requestAnimationFrame` 节流** | 渲染频率与显示器刷新率同步，避免无效重绘 |
 | **DPR 适配** | Canvas 物理像素按 `devicePixelRatio` 缩放，高分屏下保持锐利 |
+| **窗口隐藏暂停** | 窗口隐藏或最小化时暂停渲染，可见时恢复 |
+
+曲线绘制核心（`modules/traffic-chart.js`）：
 
 ```javascript
-// 伪代码：DPR 适配与 Canvas 初始化
-const canvas = document.getElementById("traffic-chart");
-const ctx = canvas.getContext("2d");
-const rect = canvas.getBoundingClientRect();
-const dpr = window.devicePixelRatio || 1;
-
-canvas.width = rect.width * dpr;
-canvas.height = rect.height * dpr;
-ctx.scale(dpr, dpr);
-// 后续绘制使用 CSS 像素坐标，Canvas 自动映射到物理像素
+target.quadraticCurveTo(prev.x, prev.y, (prev.x + cur.x) / 2, (prev.y + cur.y) / 2);
 ```
 
 ### 速度格式化
 
-自动根据数值大小切换显示单位，保持界面简洁：
+`formatBytes` / `formatSpeed` 采用**十进制（base-1000）**单位，从 B 到 TB 自动切换，保留 2 位小数：
 
 | 速度范围 | 显示格式 | 示例 |
 |---------|---------|------|
-| < 1024 B/s | `XXX B/s` | `512 B/s` |
-| < 1024 KB/s | `X.XX KB/s` | `86.42 KB/s` |
-| >= 1024 KB/s | `X.XX MB/s` | `3.14 MB/s` |
-
-以下决策树展示了速度值从原始字节到格式化显示的完整转换逻辑：
+| < 1000 B/s | `XXX B/s` | `512 B/s` |
+| < 1000 KB/s | `X.XX KB/s` | `86.42 KB/s` |
+| < 1000 MB/s | `X.XX MB/s` | `3.14 MB/s` |
+| < 1000 GB/s | `X.XX GB/s` | `1.20 GB/s` |
+| 更大 | `X.XX TB/s` | — |
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
-    A[输入：速度值<br/>bytes/s] --> B{值 < 1024?}
-    B -->|是| C[显示为 B/s<br/>格式：XXX B/s]
-    B -->|否| D[值除以 1024<br/>转为 KB/s]
-    D --> E{值 < 1024?}
-    E -->|是| F[显示为 KB/s<br/>保留 2 位小数<br/>格式：X.XX KB/s]
-    E -->|否| G[值再除以 1024<br/>转为 MB/s]
-    G --> H[显示为 MB/s<br/>保留 2 位小数<br/>格式：X.XX MB/s]
+    A[输入：bytes/s] --> B{值 < 1000?}
+    B -->|是| C[显示 B/s]
+    B -->|否| D[除以 1000，单位升一级<br/>KB → MB → GB → TB]
+    D --> E{值 < 1000 或已到 TB?}
+    E -->|否| D
+    E -->|是| F[保留 2 位小数显示]
 
-    style A fill:#8B5CF6,stroke:#7C3AED,color:#fff
-    style B fill:#3B82F6,stroke:#2563EB,color:#fff
-    style E fill:#3B82F6,stroke:#2563EB,color:#fff
+    style A fill:#0A84FF,stroke:#0060DF,color:#fff
     style C fill:#10B981,stroke:#059669,color:#fff
     style F fill:#10B981,stroke:#059669,color:#fff
-    style H fill:#10B981,stroke:#059669,color:#fff
 ```
 
 ### 断线重连
 
-采用**指数退避重连策略**，在连接中断时自动恢复，同时避免对内核造成请求风暴：
+采用**指数退避重连策略**（`websocket.js`），在连接中断时自动恢复，同时避免对内核造成请求风暴：
 
 | 参数 | 值 | 说明 |
 |------|---|------|
-| 初始延迟 | 1 秒 | 首次重连等待时间 |
-| 最大延迟 | 30 秒 | 退避上限 |
-| 最大重试次数 | 15 次 | 超过后停止重连并提示用户 |
-| 解析错误阈值 | 连续 10 次 | 触发强制重连（应对流格式异常） |
-
-退避公式：`delay = min(initial * 2^attempt, max_delay)`
-
-以下流程图展示了 HTTP Streaming 连接建立、数据接收循环及断线重连的完整处理逻辑：
+| 初始延迟 | 1 秒 | `BASE_DELAY = 1000` |
+| 最大延迟 | 30 秒 | `MAX_DELAY = 30000` |
+| 最大重试次数 | 15 次 | 超过后停止重连 |
+| 内核未运行时 | 3 次 | 连接被拒绝（core 未启动）时 `MAX_RETRIES_REFUSED = 3` |
+| 心跳超时 | 30 秒 | 30 秒无数据视为断流，主动重连 |
+| 解析错误阈值 | 连续超过 10 次 | 触发强制重连（应对流格式异常） |
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
-    A[构造 Streaming URL<br/>http://127.0.0.1:9090/traffic] --> B[调用 fetch 发起请求]
-    B --> C[获取 Response.body<br/>ReadableStream]
-    C --> D[创建 TextDecoder]
-    D --> E[进入数据读取循环]
+    A[fetch /traffic] --> B[读取 chunk]
+    B --> C{stream done 或<br/>30s 无数据?}
+    C -->|是| H[指数退避等待]
+    H --> I{超过重试上限?<br/>15 次 / 内核未运行 3 次}
+    I -->|是| J[停止重连]
+    I -->|否| A
+    C -->|否| K[解码 + 按行 JSON.parse]
+    K --> N{解析成功?}
+    N -->|否| P{连续错误 > 10?}
+    P -->|是| A
+    P -->|否| B
+    N -->|是| R[推入 60 点窗口并通知渲染]
+    R --> B
 
-    E --> F[reader.read 读取 chunk]
-    F --> G{stream done?}
-    G -->|是| H[触发指数退避重连<br/>delay = min 1s * 2^attempt, 30s]
-    H --> I{重试次数 > 15?}
-    I -->|是| J[停止重连<br/>提示用户连接中断]
-    I -->|否| B
-
-    G -->|否| K[TextDecoder 解码 chunk]
-    K --> L[按换行符分割文本]
-    L --> M[逐行 JSON.parse]
-    M --> N{解析成功?}
-    N -->|否| O[错误计数 +1]
-    O --> P{连续错误 > 10?}
-    P -->|是| Q[强制重连<br/>重置错误计数]
-    Q --> B
-    P -->|否| E
-
-    N -->|是| R[pushToSlidingWindow]
-    R --> S[移除最旧数据点<br/>窗口保持 60 个]
-    S --> T[通知渲染引擎更新]
-    T --> U[requestAnimationFrame 调度绘制]
-    U --> E
-
-    style A fill:#8B5CF6,stroke:#7C3AED,color:#fff
-    style B fill:#3B82F6,stroke:#2563EB,color:#fff
-    style E fill:#3B82F6,stroke:#2563EB,color:#fff
+    style A fill:#3B82F6,stroke:#2563EB,color:#fff
     style H fill:#F59E0B,stroke:#D97706,color:#fff
-    style Q fill:#EF4444,stroke:#DC2626,color:#fff
     style J fill:#EF4444,stroke:#DC2626,color:#fff
     style R fill:#10B981,stroke:#059669,color:#fff
-    style T fill:#10B981,stroke:#059669,color:#fff
 ```
 
 ---
 
-## Core 生命周期优化 (v2.2.3)
+## Core 生命周期
 
-v2.2.3 对 Mihomo Core 的启动、健康检查和终止流程进行了全面优化，提升启动速度并确保优雅退出。
+Zephyr 对 Mihomo Core 的启动、健康检查和终止流程做了针对性设计，兼顾启动速度与优雅退出。
 
-### 健康检查指数退避
+### 认证健康检查
 
-| 优化前 | 优化后 | 效果 |
-|--------|--------|------|
-| 固定 1s 轮询，最多 20 次 | **指数退避** 50ms → 1s | 启动等待从最坏 20s 降低到约 2s |
-| 同步 I/O | **异步 I/O** (`tokio::net::TcpStream`) | 非阻塞，响应更快 |
+启动内核后，后端以带 `Authorization: Bearer <secret>` 的 `GET /version` 进行健康检查（`core/core_process.rs`）：
+
+| 参数 | 值 | 说明 |
+|------|---|------|
+| 退避间隔 | 50ms 起步，每次翻倍，上限 1s | `HEALTH_CHECK_INITIAL_INTERVAL_MS` / `HEALTH_CHECK_MAX_INTERVAL_MS` |
+| 最大重试 | 20 次 | `HEALTH_CHECK_MAX_RETRIES = 20` |
+| 单次超时 | 500ms | 异步 I/O，不阻塞运行时 |
+| 密钥校验 | 正确 token 须返回 200，错误 token 须返回 401 | 区分自家内核与同端口上未设密钥的其他内核 |
+
+### 配置预检
+
+启动前运行 `mihomo -t -f` 验证配置有效性，防止无效配置导致崩溃重启循环。
 
 ### 连接排空 (Connection Draining)
 
-终止 Core 前主动排空活跃连接：
-- 调用 `DELETE /connections` 通知内核关闭所有连接
-- 2s 超时保护，避免阻塞
-- 帮助 Mihomo 在繁忙时更快、更干净地退出
+终止 Core 前先调用 `DELETE /connections` 关闭所有活跃连接（2 秒超时），帮助 Mihomo 在繁忙时更快、更干净地退出。
 
 ### 优雅终止
 
+Unix 平台对内核所在进程组发送 `SIGTERM`，最多等待约 500ms（5 × 100ms 轮询），仍未退出再发送 `SIGKILL`：
+
 ```
-SIGTERM → 等待 2s → SIGKILL
+SIGTERM（进程组）→ 最多等待 500ms → SIGKILL
 ```
 
-替代之前的直接 `SIGKILL`，给予进程清理资源的机会。
+### 孤儿进程防护
+
+- **Windows**：Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），Zephyr 退出（包括从任务管理器强制结束）时自动终止内核
+- **Linux**：`PR_SET_PDEATHSIG` 使 mihomo 在父进程退出时收到 SIGTERM；独立 process group 防止误杀主进程
+- **macOS**：独立 process group + 父进程 PID 监控
+
+### 系统休眠恢复
+
+系统从睡眠唤醒后（`RunEvent::Resumed`），后端以 3 次 TCP 探测（每次 2s 超时、间隔 1s）检查内核 API；探测失败则以最近一次配置与自定义参数重启内核，并发出 `core-restarted-after-resume` 事件通知前端刷新。
+
+---
+
+## 首页 (v2.5.0)
+
+首页有两种视图，由设置项 `home_page_mode` 控制：`minimal`（默认）与 `console`。
+
+### 精简首页统计条
+
+精简首页顶部为一条极简统计条（`ui/home-stats.js`，每 2 秒轮询）：
+
+| 指标 | 说明 |
+|------|------|
+| 总流量 | 本次运行累计的下载/上传总量 |
+| 活跃连接 | 当前连接数，附 TCP / UDP 拆分 |
+| 节点延迟 | 当前所选节点的延迟 |
+
+### Console 控制台首页
+
+信息密集的控制台风格仪表盘（`ui/console-home.js`）：
+
+- **KPI 卡片**：下载/上传速度（含峰值）、总流量（↓↑ 明细）、活跃连接数（TCP/UDP 拆分）、节点延迟（快/中/慢徽章）
+- **实时流量趋势图**与**实时连接列表**（可排序，显示进程图标、进程名与目标）
+- **节点卡片 + 快捷控制**：模式切换（规则/全局/直连）、节点选择器、点击复制主机
+- **订阅用量面板 + 最近日志面板**
+- **头部**：显示内核真实运行时长与版本号
+- **缓存延迟优先**：进入页面时先显示已缓存的延迟，再异步刷新，避免空白闪烁
+
+### 进程图标
+
+连接行显示发起连接的进程图标（后端 `process_icon.rs`，前端 `ui/process-icon.js`）：
+
+| 平台 | 图标来源 |
+|------|---------|
+| Windows | 从 exe 中提取图标（`SHDefExtractIconW`，64px） |
+| macOS | 定位所属 `.app`，读取 `Info.plist` 指定的 `.icns` |
+| Linux | 通过 `.desktop` 文件（含 Flatpak）在 hicolor 主题与 `pixmaps` 中查找 |
+
+- **安全与性能**：跳过网络挂载路径（读取挂载表判断）；符号链接逐跳解析；单个图标上限 512 KB
+- **缓存**：最多 256 条；查找失败的条目 5 分钟后才会重试
+
+### 无订阅空状态
+
+尚未添加任何订阅时，首页显示引导式空状态（`ui/no-subscription.js`），直接提供添加订阅入口，而不是空白仪表盘。
+
+### 内核错误卡片
+
+内核启动失败时，首页内嵌错误卡片（`ui/core-error.js`）展示错误原因与重试入口，而不仅仅依赖一次性提示。
 
 ---
 
 ## 智能节点选择
 
-Zephyr 提供了直观、高效的节点选择体验，结合响应式布局、延迟可视化与 3D 交互效果，让用户在海量节点中快速定位最优选择。
+Zephyr 提供直观、高效的节点选择体验，结合自适应网格、延迟可视化与 3D 交互效果，让用户在大量节点中快速定位最优选择。
 
 ### 节点选择流程
 
-从加载节点列表到最终切换代理，整个交互流程涉及前端 UI 渲染、Mihomo API 调用和界面状态同步。以下流程图展示了完整的节点选择链路：
-
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
-    A[加载节点列表] --> B[GET /proxies API]
-    B --> C[解析代理组与节点数据]
+    A[加载节点列表] --> B[GET /proxies]
+    B --> C[解析代理组与节点]
     C --> D[渲染节点卡片网格]
     D --> E{用户操作}
-
-    E -->|点击节点卡片| F[调用 switchProxy API]
-    E -->|鼠标悬停 300ms| G[展开节点列表]
-    E -->|滚轮滚动| H[切换当前选中节点]
-
+    E -->|点击节点卡片| F[切换节点]
+    E -->|悬停 300ms / 点击 / Enter| G[打开节点轮盘]
+    G --> F
     F --> I[PUT /proxies/group_name]
-    I --> J[Mihomo 内核切换代理]
-    J --> K[返回切换结果]
-    K --> L[更新 UI 状态]
-    L --> M[刷新延迟标签颜色编码]
-    M --> N[同步托盘菜单状态]
+    I --> J[关闭该组现有连接]
+    J --> L[更新 UI 状态与延迟标签]
+    L --> N[同步托盘菜单]
 
-    G --> O[显示完整节点列表]
-    O --> P[展示延迟标签与节点名称]
-
-    H --> Q[更新首页节点选择器显示]
-    Q --> N
-
-    style A fill:#8B5CF6,stroke:#7C3AED,color:#fff
+    style A fill:#0A84FF,stroke:#0060DF,color:#fff
     style F fill:#3B82F6,stroke:#2563EB,color:#fff
-    style J fill:#10B981,stroke:#059669,color:#fff
-    style N fill:#F59E0B,stroke:#D97706,color:#fff
+    style J fill:#F59E0B,stroke:#D97706,color:#fff
+    style N fill:#10B981,stroke:#059669,color:#fff
 ```
 
-### 响应式网格布局
+### 自适应网格布局
 
-节点列表采用 1-4 列自适应网格，根据窗口宽度与屏幕分辨率动态调整列数：
+节点列表使用 CSS Grid 自动填充，列数随可用宽度自然变化，无固定断点：
 
-| 窗口宽度 | 列数 | 适用场景 |
-|---------|------|---------|
-| < 640px | 1 列 | 窄窗口 / 小屏显示器 |
-| 640px - 1024px | 2 列 | 标准窗口 |
-| 1024px - 1536px | 3 列 | 大屏显示器 |
-| > 1536px | 4 列 | 超宽屏 / 4K 显示器 |
+```css
+grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+```
 
 ### 延迟颜色编码
 
-节点卡片上的延迟标签通过颜色直观反映连接质量：
-
-| 延迟范围 | 颜色 | 含义 |
+| 延迟范围 | 等级 | 含义 |
 |---------|------|------|
-| < 200ms | 绿色 | 体验优良，适合实时应用 |
-| 200ms - 500ms | 黄色 | 可用，可能有轻微延迟 |
-| > 500ms | 红色 | 延迟较高，不适合实时应用 |
-| 测试中 | 灰色 + 加载动画 | 正在测量延迟 |
-| 不可达 | 红色 + 超时标记 | 节点无法连接 |
+| < 200ms | good（绿色） | 体验优良 |
+| 200ms - 500ms | ok（黄色） | 可用，可能有轻微延迟 |
+| ≥ 500ms | 慢（红色） | 延迟较高 |
+| 测试中 | 加载动画 | 正在测量延迟 |
+| 不可达 | 超时标记 | 延迟 ≤ 0 或 ≥ 999999 |
 
 ### 传输层协议指示器
 
-节点卡片上显示实际的传输层协议（TCP / QUIC / UDP / TLS），替代之前固定的 "UDP" 标签。协议信息从 Mihomo 连接数据的 `chains` 中提取，反映节点真实使用的底层传输方式。
+节点卡片显示由代理类型映射而来的协议与传输标签（`TRANSPORT_MAP`），例如 `SS · TCP`，帮助快速识别节点类型。
 
 ### 排序模式
 
-支持三种排序方式，通过节点面板顶部的排序按钮一键循环切换：
+节点面板顶部的下拉菜单提供以下排序方式：
 
-1. **默认排序** -- 按 Mihomo 内核返回的原始顺序
-2. **按延迟排序** -- 延迟从低到高，不可达节点排末尾
-3. **按名称排序** -- 按节点名称的字典序排列
+1. **默认** -- 按 Mihomo 返回的原始顺序
+2. **名称** -- 按名称排序，同一地区的节点归为一组
+3. **延迟** -- 从低到高，不可达节点排末尾
+4. **智能** -- 基于节点评分排序，仅在开启「节点评分」时可选
 
 ### 3D 悬浮效果
 
-节点卡片在鼠标悬停时呈现 3D 透视旋转效果，通过 CSS `perspective` + `rotateX/Y` 实现，`requestAnimationFrame` 节流确保流畅：
-
-```css
-/* 伪代码：3D 悬浮效果核心样式 */
-.node-card {
-  perspective: 1000px;
-  transform-style: preserve-3d;
-  transition: transform 0.15s ease-out;
-}
-```
+节点卡片悬停时呈现 3D 透视倾斜（`ui/3d-effect.js`）：`mouseenter` 时缓存 `getBoundingClientRect()`，之后在 `requestAnimationFrame` 中按指针相对卡片中心的偏移计算变换，避免每帧强制 reflow：
 
 ```javascript
-// 伪代码：鼠标跟踪 3D 旋转
-card.addEventListener("mousemove", (e) => {
-  requestAnimationFrame(() => {
-    const rect = card.getBoundingClientRect();
-    const x = (e.clientX - rect.left) / rect.width - 0.5;
-    const y = (e.clientY - rect.top) / rect.height - 0.5;
-    card.style.transform =
-      `rotateY(${x * 15}deg) rotateX(${-y * 15}deg) scale(1.02)`;
-  });
-});
+`perspective(1000px) rotateX(${-y / 40}deg) rotateY(${x / 40}deg) translateY(-3px)`
 ```
 
-### 节点轮盘选择
+所有动效在 `prefers-reduced-motion: reduce` 时禁用。
 
-首页顶部的节点胶囊显示当前实际使用的出口节点名（而非代理组名），宽度从 180px 扩展到 280px以容纳长名称。点击胶囊展开轮盘（Roulette）选择器：
+### 节点名称滚动
 
-- **竞态条件防护**：使用 session 计数器防止快速连续点击导致的 race condition
-- **非阻塞更新**：节点切换后通过 `syncCoreConfig()` 异步更新显示，避免 UI 卡顿
-- **自动同步**：切换成功后自动同步到托盘菜单和代理列表页
+名称超出卡片宽度时，`.node-name` 添加 `is-marquee` 类，播放 `node-marquee` 关键帧水平滚动，两端以渐变遮罩淡出。
 
-以下时序图展示了节点轮盘选择的完整交互流程：
+### 节点轮盘 (v2.5.0)
+
+首页顶部的节点胶囊显示当前实际使用的出口节点名，点击、按 Enter 或悬停 300ms 即可展开轮盘（`ui/node-wheel.js`）：
+
+| 操作 | 说明 |
+|------|------|
+| 打开 | 悬停 300ms、点击或 Enter |
+| 键盘导航 | ↑ / ↓ 移动，Home / End 跳到首尾，Enter 确认，Escape 关闭 |
+| 组行信息 | 代理组行显示该组当前所选节点的延迟 |
+| 切换行为 | 切换节点后关闭现有连接，使新节点立即生效 |
+| 加载中 | Provider 尚在加载时显示加载提示，而非空白列表 |
+
+- **竞态防护**：session 计数器防止快速连续操作导致的状态错乱
+- **自动同步**：切换成功后同步到托盘菜单和代理列表页
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '10px', 'actorTextColor': '#ccc', 'signalColor': '#666', 'labelTextColor': '#999', 'labelBoxBkgColor': '#333', 'labelBoxBorderColor': '#555', 'lineColor': '#666', 'actorBkg': '#333', 'actorBorder': '#555', 'actorTextColor': '#ccc', 'signalTextColor': '#ccc', 'noteBkgColor': '#333', 'noteTextColor': '#ccc', 'noteBorderColor': '#555'}}}%%
+%%{init: {'themeVariables': {'fontSize': '10px', 'actorTextColor': '#ccc', 'signalColor': '#666', 'lineColor': '#666', 'actorBkg': '#333', 'actorBorder': '#555', 'signalTextColor': '#ccc', 'noteBkgColor': '#333', 'noteTextColor': '#ccc', 'noteBorderColor': '#555'}}}%%
 sequenceDiagram
     participant U as 用户
-    participant UI as 前端 UI
-    participant RO as 轮盘组件<br/>(Roulette)
+    participant RO as 节点轮盘
     participant API as Mihomo API
     participant TM as 托盘菜单
 
-    U->>UI: 点击代理胶囊
-    activate UI
-    UI->>RO: 渲染轮盘遮罩层
-    activate RO
-    RO->>API: GET /proxies/{group_name}
-    activate API
-    API-->>RO: 返回节点列表
-    deactivate API
-    RO->>RO: 渲染可滚动节点列表
-    RO-->>U: 展示轮盘界面
-
-    U->>RO: 点击目标节点
-    activate RO
-    RO->>UI: 调用 switchProxy(group, node)
-    activate UI
-    UI->>API: PUT /proxies/{group_name}
-    activate API
-    API->>API: Mihomo 切换代理节点
-    API-->>UI: 返回切换结果
-    deactivate API
-    UI-->>RO: 切换成功
-    deactivate UI
-
-    RO->>RO: 更新当前激活节点显示
-    RO->>RO: 关闭轮盘遮罩层
-    RO-->>U: 显示切换成功反馈
-    deactivate RO
-
-    UI->>TM: 同步托盘菜单节点状态
-    deactivate UI
+    U->>RO: 悬停 300ms / 点击 / Enter
+    RO->>API: GET /proxies
+    API-->>RO: 组与节点列表
+    U->>RO: ↑↓ 选择 + Enter
+    RO->>API: PUT /proxies/{group}
+    API-->>RO: 切换成功
+    RO->>API: 关闭现有连接
+    RO-->>U: 更新胶囊并关闭轮盘
+    RO->>TM: 同步托盘节点状态
 ```
 
-### 渲染优化
+### 隐藏超时节点
 
-- **滚动动画节流**：所有滚动相关动画均通过 `requestAnimationFrame` 节流
+- **过滤逻辑**：延迟 ≤ 0 或 ≥ 999999 视为超时并隐藏
+- **保留当前节点**：当前选中节点始终显示
+- **安全阀**：若某组过滤后为空，则保留原始列表
+- **GLOBAL 组**：作为 include-all 处理，不参与过滤
+- **持久化**：`settings.json` 的 `hide_timeout_nodes` 字段
+
+### Provider 加载轮询
+
+代理组从 Provider 异步加载时，前端以 1.5 秒间隔轮询；每轮携带代际 token 防止陈旧请求，同一时间仅一个请求在途；连续 20 次（约 30 秒）仍无节点则显示重试按钮；离开代理页时自动清理。
+
+### 代理节点记忆（v2）
+
+Zephyr 记住每个配置文件的「代理组 + 节点」选择，切换配置时自动恢复：
+
+- **v2 格式**：同时保存 `group` + `node`；`parseSelection` 兼容旧版纯字符串格式
+- **主组偏好**：`savePrimaryGroupPreference` / `getPrimaryGroupPreference` 独立保存用户选择的主组
+- **恢复优先链**：主组偏好 > 已保存组 > 当前 UI 组
+- **重命名迁移**：重命名配置时自动迁移相关记录
+
+### 主组 Resolver
+
+确定性的 7 级优先链解析主代理组：
+
+| 优先级 | 来源 | 说明 |
+|--------|------|------|
+| 1 | `preferredGroupName`（UI 显式选择） | 必须是可写组 |
+| 2 | `primaryGroupPreference`（持久化偏好） | 通过 `savePrimaryGroupPreference` 保存 |
+| 3 | `effectiveGroup`（FINAL/MATCH 规则） | 从 `run_config.yaml` 的 rules 中提取 |
+| 4 | `orderedGroups[0]`（YAML 定义顺序） | `proxy-groups` 中第一个可写组 |
+| 5 | `topLevelGroups[0]`（GLOBAL.all） | GLOBAL 成员中第一个可写组 |
+| 6 | 关键词评分最佳匹配 | proxy/节点/选/代理 加分；auto/url-test 减分 |
+| 7 | 第一个可写组 | 按名称排序的绝对回退 |
+
+辅助模块 `run-config-cache.js` 提供 5 秒 TTL 缓存、请求合并与代际计数器。
+
+### observedGroup 观察器
+
+后台根据连接数据检测用户实际使用的代理组和节点（`ui/observed-group.js`）：
+
+- **采样**：取最近 30 条连接，遍历 chains 找第一个可写组
+- **阈值**：频率 ≥ 3 且比率 ≥ 0.3 才视为有效
+- **连续确认**：连续 3 次一致结果后才更新
+- **轮询间隔**：2 秒
+- **特殊组排除**：DIRECT、REJECT、PASS 等不参与检测
 
 ---
 
-## 订阅下载三级回退
+## 订阅管理
 
-Zephyr 提供功能完善的订阅管理系统，支持多种订阅格式、客户端伪装与灵活的下载策略。订阅下载采用三级回退策略，确保在各种网络环境下都能成功获取订阅。
+Zephyr 提供完善的订阅管理系统，支持多种订阅格式、客户端伪装与三级下载回退，确保在各种网络环境下都能获取订阅。
 
-### 下载流程
+### 下载三级回退
 
-从 URL 验证到最终写入文件，订阅下载涵盖 SSRF 防护、多策略回退、内容解析、安全清理和加密存储等多个环节。以下流程图展示了完整的处理链路：
+订阅下载**从不使用系统代理或环境变量代理**，而是依次尝试以下三级：
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
-    A[用户输入订阅 URL] --> B[SSRF 防护验证]
+    A[订阅 URL] --> B[SSRF 防护验证]
     B --> C{URL 合法?}
     C -->|否| ERR1[拒绝请求]
-
-    C -->|是| D[第一优先级：直连下载]
-    D --> E{下载成功?}
+    C -->|是| D[第一级：直连下载]
+    D --> E{成功?}
     E -->|是| K
-
-    E -->|否| F[第二优先级：Mihomo 代理下载]
-    F --> G{下载成功?}
+    E -->|否| F[第二级：经内核 mixed 端口下载]
+    F --> G{成功?}
     G -->|是| K
-
-    G -->|否| H[第三优先级：临时切换 Global 模式下载]
-    H --> I{下载成功?}
+    G -->|否| H[第三级：写入恢复标记<br/>临时切换 GLOBAL 模式下载]
+    H --> I{成功?}
     I -->|是| J[恢复原模式] --> K
-    I -->|否| J2[恢复原模式] --> ERR2[返回下载失败错误]
-
-    K[Base64 检测] --> L{内容为 Base64?}
-    L -->|是| M[Base64 解码]
-    L -->|否| N[直接使用原始内容]
-    M --> O
-    N --> O[YAML 解析]
-
+    I -->|否| J2[恢复原模式] --> ERR2[返回下载失败]
+    K[Base64 检测与解码] --> O[YAML 解析]
     O --> P{解析成功?}
     P -->|否| ERR3[返回解析错误]
-    P -->|是| Q[清除危险键]
-    Q --> R[移除 script / script-path]
-    Q --> S[移除 provider.path]
-
-    R --> T[加密存储元数据]
-    S --> T
-    T --> U[get_machine_key 获取密钥]
-    U --> V[obfuscate_string AES-256-GCM 加密 URL]
-    V --> W[写入配置文件]
-    W --> X[write_file_secure 设置 0o600 权限]
-    X --> Y[返回配置信息]
+    P -->|是| Q[安全清洗<br/>危险键 + 控制面键]
+    Q --> T[AES-256-GCM 加密元数据]
+    T --> W[write_file_secure 写入<br/>0600 权限]
 
     style B fill:#EF4444,stroke:#DC2626,color:#fff
     style D fill:#3B82F6,stroke:#2563EB,color:#fff
-    style F fill:#8B5CF6,stroke:#7C3AED,color:#fff
+    style F fill:#0A84FF,stroke:#0060DF,color:#fff
     style H fill:#F59E0B,stroke:#D97706,color:#fff
     style Q fill:#EF4444,stroke:#DC2626,color:#fff
-    style T fill:#10B981,stroke:#059669,color:#fff
+    style W fill:#10B981,stroke:#059669,color:#fff
     style ERR1 fill:#991B1B,color:#fff
     style ERR2 fill:#991B1B,color:#fff
     style ERR3 fill:#991B1B,color:#fff
 ```
+
+第三级在切换前写入恢复标记，即使下载过程中应用异常退出，下次启动也能把模式恢复为原值。
 
 ### 多格式兼容
 
 | 格式 | 处理方式 | 说明 |
 |------|---------|------|
 | Clash YAML | 直接解析 | 标准 Mihomo / Clash 配置格式 |
-| Base64 编码 | 自动检测并解码 | 兼容 V2Ray / Shadowrocket 等分享链接格式 |
-
-自动检测逻辑：当响应内容不包含 YAML 关键标识（`proxies:` 和 `port:`）时，尝试 Base64 解码。解码后还会验证结果是否为包含 `proxies:` 的有效 YAML。
+| Base64 编码 | 自动检测并解码 | 兼容分享链接格式；解码后须为包含 `proxies:` 的有效 YAML |
 
 ### 客户端伪装
 
-支持自定义 User-Agent 请求头，内置多个流行客户端的版本信息查询：
-
-| 客户端 | 说明 |
-|--------|------|
-| Clash Verge | 模拟 Clash Verge 客户端请求 |
-| Mihomo Party | 模拟 Mihomo Party 客户端请求 |
-| FlClash | 模拟 FlClash 客户端请求 |
-| Shadowrocket | 模拟 Shadowrocket 客户端请求 |
-| 自定义 | 用户可输入任意 UA 字符串 |
+支持自定义 User-Agent，内置 Clash Verge Rev、mihomo-party、FlClash、Shadowrocket 等预设，也可输入任意 UA。每个订阅可单独设置 UA（覆盖全局 `subscription_user_agent`），长度上限 512 字符，仅允许 ASCII 可见字符；自动更新调度器同样优先使用订阅级 UA。
 
 ### 流量信息解析
 
-自动解析订阅响应中的 `subscription-userinfo` 头部字段，展示流量使用进度：
+自动解析 `subscription-userinfo` 响应头，展示流量使用进度与到期时间：
 
 ```
 subscription-userinfo: upload=1073741824; download=3221225472; total=107374182400; expire=1735689600
@@ -481,146 +467,123 @@ subscription-userinfo: upload=1073741824; download=3221225472; total=10737418240
 
 | 字段 | 说明 |
 |------|------|
-| `upload` | 已用上传流量（字节） |
-| `download` | 已用下载流量（字节） |
+| `upload` / `download` | 已用上传 / 下载流量（字节） |
 | `total` | 总流量额度（字节） |
 | `expire` | 到期时间（Unix 时间戳） |
 
+### 订阅链接对话框 (v2.5.0)
+
+添加订阅使用独立的链接对话框（`ui/link-dialog.js`），输入时实时校验 URL（仅 http/https、长度与格式），不合法时即时提示并禁用确认按钮。导入远程覆写也复用同一对话框。
+
+### 列表操作 (v2.5.0)
+
+| 功能 | 说明 |
+|------|------|
+| **拖拽排序** | 通过拖拽手柄调整顺序，结果自动持久化 |
+| **键盘排序** | 焦点在订阅行时按 `Alt + ↑ / ↓` 移动 |
+| **下次更新时间** | 开启自动更新的订阅显示下次计划更新时间 |
+| **更新失败徽章** | 最近一次更新失败的订阅显示失败徽章，便于排查 |
+| **下载排队** | 后端 `download_sub` 有 5 秒限流；手动下载超出时排队等待共享下载槽位，而不是直接报错 |
+| **重命名** | 自动同步 `last_config` 与代理节点记忆 |
+| **编辑面板** | 内联编辑 URL、名称、UA 与更新间隔，保留用户自定义名称 |
+| **批量更新** | 一键更新所有订阅 |
+
+### 自动更新调度
+
+每个订阅可独立设置自动更新间隔：**关闭 / 12 小时 / 1 天 / 3 天**。若订阅已有不在预设中的旧值，则保留该值。后台 tokio 定时任务（`subscription_scheduler.rs`）负责执行。
+
 ### 其他功能
 
-- **智能订阅命名**：优先使用 Content-Disposition 头部文件名，其次提取策略组名称
-- **重复名称自动后缀**：新增订阅时若文件名已存在，自动追加递增数字后缀
-- **订阅重命名**：右键菜单重命名配置文件，自动同步 `last_config` 和 `last_proxy_selection`
-- **订阅编辑面板**：内联编辑订阅 URL、名称和更新间隔，实时验证，保留用户自定义名称
-- **订阅自动更新调度器**：每个订阅可配置独立更新间隔（30 分钟 ~ 24 小时），后台 tokio 定时任务自动执行，支持手动触发全部更新
-- **批量更新**：一键更新所有已添加的订阅（绕过单次速率限制）
-- **拖拽导入**：支持将 `.yaml` / `.yml` 文件直接拖拽到订阅页面导入
-- **拖拽排序**：订阅列表支持拖拽重新排序，排序结果自动持久化
-
-### 代理节点记忆（v2）
-
-Zephyr 自动记住每个配置文件的代理组 + 节点选择，切换配置时自动恢复：
-
-- **v2 三元组**：同时保存 `group` + `node`（v1 仅保存节点名）
-- **主组偏好**：`savePrimaryGroupPreference` / `getPrimaryGroupPreference` 独立保存用户选择的主组
-- **恢复优先链**：primary preference > saved group > current UI group
-- **v1 兼容迁移**：`parseSelection` 自动识别 v1 纯字符串和 v2 JSON 格式
-- **原子更新**：使用后端原子操作更新，避免竞态条件
-- **迁移兼容**：重命名配置时自动迁移 `last_proxy_selection` 和 `primary_group_preference` key
-
-### 主组 Resolver
-
-Zephyr 使用确定性的 7 级优先链解析主代理组，替代旧的关键词猜测逻辑：
-
-| 优先级 | 来源 | 说明 |
-|--------|------|------|
-| 1 | `preferredGroupName`（UI 显式选择） | 用户在界面上手动切换的组，必须是 writable |
-| 2 | `primaryGroupPreference`（持久化偏好） | 通过 `savePrimaryGroupPreference` 保存 |
-| 3 | `effectiveGroup`（FINAL/MATCH 规则） | 从 `run_config.yaml` 的 rules 中提取 |
-| 4 | `orderedGroups[0]`（YAML 定义顺序） | `proxy-groups` 数组中第一个 writable 组 |
-| 5 | `topLevelGroups[0]`（GLOBAL.all） | GLOBAL 组的所有成员中第一个 writable 组 |
-| 6 | 关键词评分最佳匹配 | proxy/节点/选/代理 = +5；auto/url-test = -10 |
-| 7 | 第一个 writable 组（绝对回退） | 按名称排序 |
-
-**辅助模块**：
-- `run-config-cache.js`：TTL 缓存（5 秒）+ 请求合并 + 代际计数器防陈旧
-- `buildOrderedGroups`：从 `run_config.yaml` 的 `proxy-groups` 按 YAML 顺序构建有序组列表
-
-### observedGroup 观察器
-
-后台轮询连接数据，自动检测用户实际使用的代理组和节点：
-
-- **采样**：取最近 30 条连接，遍历 chains 找第一个 writable group
-- **节点追踪**：提取每个组内最频繁的实际出口节点，写入 `observedNodeName`
-- **阈值**：频率 ≥ 3 且比率 ≥ 0.3 才视为有效
-- **连续确认**：连续 3 次（K=3）一致结果后才更新（组变化 info 级别日志，节点变化 debug 级别）
-- **轮询间隔**：5 秒
-- **特殊组排除**：DIRECT、REJECT、PASS 等特殊组不参与检测
-- **用途**：辅助 Resolver 确定用户实际偏好，提升主组解析准确度
+- **智能命名**：优先使用 `Content-Disposition` 文件名，其次提取策略组名称
+- **重复名称自动后缀**：文件名已存在时追加递增数字
+- **拖拽导入本地配置**：把 `.yaml` / `.yml` 文件拖入窗口即导入 `profiles/`，文件名经净化与目录边界校验，内容经过与订阅相同的危险字段清洗
 
 ---
 
 ## TUN 虚拟网卡
 
-Zephyr 支持通过 TUN 虚拟网卡实现系统级透明代理，接管所有网络流量，无需手动配置系统代理。macOS 平台由于权限模型限制，需要通过 `osascript` 进行提权操作。
-
-### macOS TUN 提权流程
-
-以下流程图展示了 macOS 平台上 TUN 模式从检查状态到最终激活的完整提权与启动过程：
-
-```mermaid
-%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
-flowchart TD
-    A[用户请求启用 TUN] --> B[检查 CORE_STARTING 状态]
-    B --> C{内核正在启动?}
-    C -->|是| ERR1[返回：内核启动中，请稍后]
-    C -->|否| D[检查 TUN_MODE_ACTIVE 状态]
-
-    D --> E{TUN 已激活?}
-    E -->|是| F[执行关闭 TUN 流程]
-    E -->|否| G[停止当前 Mihomo 进程]
-
-    G --> K[构造 osascript 提权命令]
-    K --> L[弹出系统授权对话框]
-    L --> M{用户确认授权?}
-    M -->|取消| N[返回：用户取消]
-    M -->|确认| O[以 root 权限启动 Mihomo]
-
-    O --> P[轮询等待 root 进程启动]
-    P --> Q{检测到 root 进程?}
-    Q -->|否 - 超过 30s| R[返回：提权超时]
-    Q -->|是| S[HTTP 健康检查 API 端口]
-
-    S --> T{端口可达?}
-    T -->|否 - 重试 10 次| U[等待 300ms 后重试]
-    U --> S
-    T -->|是| V[设置 TUN_MODE_ACTIVE = true]
-    V --> W[更新托盘图标为红色]
-    W --> X[通知前端 TUN 状态已更新]
-    X --> Y[TUN 模式激活完成]
-
-    style A fill:#8B5CF6,stroke:#7C3AED,color:#fff
-    style K fill:#F59E0B,stroke:#D97706,color:#fff
-    style O fill:#EF4444,stroke:#DC2626,color:#fff
-    style V fill:#10B981,stroke:#059669,color:#fff
-    style Y fill:#10B981,stroke:#059669,color:#fff
-    style ERR1 fill:#991B1B,color:#fff
-    style ERR2 fill:#991B1B,color:#fff
-```
+Zephyr 支持通过 TUN 虚拟网卡实现系统级透明代理，接管所有网络流量。TUN 需要提升权限，各平台的提权方式不同。TUN 开关位于首页 / 模式控制区域。
 
 ### 跨平台权限管理
 
 | 平台 | 权限获取方式 | 说明 |
 |------|------------|------|
-| macOS | `osascript` 提权 | 通过 AppleScript 弹出授权对话框，用户确认后以 root 身份启动 |
-| Windows | 标准权限 | 直接调用系统 API 创建 TUN 接口 |
-| Linux | pkexec 授权 | 通过 `pkexec` 弹窗授权，为 mihomo 二进制授予 `CAP_NET_ADMIN` capability 并安装 polkit 规则，后续无需重复授权 |
+| macOS | `osascript` 提权 | 弹出系统授权对话框，确认后以 root 身份启动内核 |
+| Windows | UAC 以管理员身份重启 (v2.5.0) | 需要管理员权限，见下文 |
+| Linux | `pkexec` 授权 | 为 mihomo 授予 `CAP_NET_ADMIN` 并安装 polkit 规则，后续无需重复授权 |
+
+### macOS TUN 提权流程
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+flowchart TD
+    A[用户启用 TUN] --> B{内核正在启动?}
+    B -->|是| ERR1[返回：内核启动中]
+    B -->|否| G[停止当前 Mihomo]
+    G --> K[构造 osascript 提权命令]
+    K --> L[系统授权对话框]
+    L --> M{用户确认?}
+    M -->|取消| N[返回：用户取消]
+    M -->|确认| O[以 root 启动 Mihomo]
+    O --> S[认证健康检查]
+    S --> T{通过?}
+    T -->|否| R[清理并返回错误]
+    T -->|是| V[标记 TUN 激活]
+    V --> W[托盘切换为 TUN 图标]
+    W --> X[通知前端]
+
+    style A fill:#0A84FF,stroke:#0060DF,color:#fff
+    style K fill:#F59E0B,stroke:#D97706,color:#fff
+    style O fill:#EF4444,stroke:#DC2626,color:#fff
+    style V fill:#10B981,stroke:#059669,color:#fff
+    style ERR1 fill:#991B1B,color:#fff
+    style R fill:#991B1B,color:#fff
+```
+
+### Windows UAC 提权 (v2.5.0)
+
+Windows 上 TUN 需要管理员权限。Zephyr 通过 `elevation.rs` 以 `ShellExecuteExW`（`runas` 动词）请求 UAC，以管理员身份重新启动自身：
+
+- **按需提供**：仅当当前用户属于拆分令牌的管理员（可以提升为自身）时才提供「以管理员身份重启」；相关命令为 `is_process_elevated`、`can_elevate_as_self`、`restart_as_admin_cmd`
+- **交接**：新实例等待旧实例完全退出后再接管
+- **后续启动转发**：提权实例运行期间，普通方式再次启动 Zephyr 会被转发给已提权实例
+- **安全默认**：未提权的普通启动一律以 TUN 关闭状态启动，避免无权限时启动失败
+- **错误码**：提权重启相关错误为 6025–6026
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+flowchart TD
+    A[用户开启 TUN] --> B{进程已提权?}
+    B -->|是| C[直接启用 TUN]
+    B -->|否| D{可提升为自身?<br/>拆分令牌管理员}
+    D -->|否| E[提示需要管理员权限]
+    D -->|是| F[确认后 ShellExecuteExW runas]
+    F --> G{UAC 同意?}
+    G -->|否| H[保持当前实例，TUN 关闭]
+    G -->|是| I[新实例等待旧实例退出]
+    I --> J[以管理员身份启动并启用 TUN]
+
+    style C fill:#10B981,stroke:#059669,color:#fff
+    style J fill:#10B981,stroke:#059669,color:#fff
+    style F fill:#F59E0B,stroke:#D97706,color:#fff
+    style E fill:#6B7280,stroke:#4B5563,color:#fff
+    style H fill:#6B7280,stroke:#4B5563,color:#fff
+```
 
 ### 托盘图标状态同步
 
-系统托盘图标实时反映当前网络状态：
+| 状态 | 图标 | 说明 |
+|------|------|------|
+| TUN 激活 | 红橙色（`tray-tun.png`） | 系统级透明代理已启用 |
+| 系统代理 | 绿色（`tray-proxy.png`） | 系统代理模式运行 |
+| 空闲 | 平台默认 | macOS 为模板图像；Windows 按任务栏主题（注册表）显示浅色/深色字形；Linux 使用应用图标 |
 
-| 状态 | 图标颜色 | 说明 |
-|------|---------|------|
-| TUN 激活 | 红色 | 系统级透明代理已启用 |
-| 系统代理 | 黄色 | 仅系统代理模式运行 |
-| 直连 / 未启用 | 默认色 | 无代理或直连模式 |
+托盘菜单还提供「复制环境变量」，以及代理子菜单（最多 15 个节点，取自主组；全局模式下取自 GLOBAL）。
 
 ### DNS 防泄漏
 
-启用 TUN 模式时，Zephyr 自动注入 `dns-hijack` 配置，劫持所有 DNS 流量到 Mihomo 内核，防止应用绕过代理直接查询系统 DNS。
+启用 TUN 时，Zephyr 确保 `dns-hijack` 同时包含 UDP 与 TCP 两项，劫持所有 53 端口的 DNS 流量到 Mihomo：
 
-**自动注入逻辑**：
-```rust
-// 确保 dns-hijack 包含 UDP 和 TCP 两项
-const ANY_UDP: &str = "any:53";
-const ANY_TCP: &str = "tcp://any:53";
-
-// 如果配置中已存在 dns-hijack，补充缺失项
-// 如果不存在，创建新的 dns-hijack 列表
-```
-
-**生成的配置**：
 ```yaml
 tun:
   enable: true
@@ -629,1103 +592,691 @@ tun:
     - tcp://any:53  # TCP DNS 劫持
 ```
 
-**防护原理**：
-- 劫持所有 53 端口的 DNS 流量（UDP 和 TCP）
-- 强制所有 DNS 查询经过 Mihomo 内核处理
-- 防止应用使用硬编码 DNS 服务器绕过代理
-- 与 Fake-IP 模式配合，实现零泄漏 DNS 解析
-
-**单元测试**：新增 5 个测试用例覆盖各种配置场景：
-- 无 TUN 配置时自动创建 dns-hijack
-- 已有 dns-hijack 时补充缺失项
-- 非序列类型 dns-hijack 时替换为正确格式
+- 已存在 `dns-hijack` 时补充缺失项；类型不正确时替换为正确格式
+- DNS 防泄漏设置**仅通过内核 API 应用**，不会写回用户的 profile 文件
+- 与 Fake-IP 模式配合，防止应用使用硬编码 DNS 绕过代理
 
 ---
 
 ## 安全设计
 
-Zephyr 实现了一套多层纵深防御体系，覆盖网络请求安全、供应链安全、数据加密存储、文件系统防护等多个维度。其中 SSRF（服务端请求伪造）防护是网络请求安全的核心组件。
+Zephyr 实现了多层纵深防御体系，覆盖网络请求、供应链、数据加密存储、文件系统与前端渲染等维度。
 
 ### SSRF 防护链
 
-针对 SSRF 攻击，Zephyr 实现了从 URL 解析到重定向跟踪的完整防护链。每次网络请求（包括重定向跳转）都经过严格的校验，最多跟踪 5 次重定向。以下流程图展示了完整的 SSRF 防护决策链：
+每次网络请求（包括重定向的每一跳）都经过严格校验，最多跟踪 5 次重定向：
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
-    A[解析目标 URL] --> B{协议为<br/>HTTP/HTTPS?}
-    B -->|否| ERR1[拒绝：<br/>仅允许 HTTP 和 HTTPS]
-    B -->|是| C[提取主机名]
-
-    C --> D{主机名为<br/>私有地址?}
-    D -->|是| ERR2[拒绝：<br/>localhost / .local / .test 等]
+    A[解析目标 URL] --> B{HTTP/HTTPS?}
+    B -->|否| ERR1[拒绝：非法协议]
+    B -->|是| D{主机名为私有地址?<br/>localhost / .local 等}
+    D -->|是| ERR2[拒绝]
     D -->|否| E[DNS 预解析]
-
-    E --> F{解析结果为<br/>私有 IP?}
-    F -->|是| ERR3[拒绝：<br/>RFC 1918 / 环回 / 链路本地]
-    F -->|否| G[DNS Pinning<br/>固定解析结果]
-
-    G --> H[发起 HTTP 请求]
+    E --> F{解析结果为私有 IP?}
+    F -->|是| ERR3[拒绝]
+    F -->|否| G[DNS Pinning 固定解析结果]
+    G --> H[发起请求]
     H --> I{收到重定向?}
-    I -->|否| J[返回响应内容]
-    I -->|是| K{重定向次数<br/>≤ 5?}
+    I -->|否| J[返回响应]
+    I -->|是| K{次数 ≤ 5?}
+    K -->|否| ERR4[拒绝：重定向过多]
+    K -->|是| A
 
-    K -->|否| ERR4[拒绝：<br/>重定向次数超过上限]
-    K -->|是| L[验证重定向目标 URL]
-
-    L --> M{重定向协议<br/>合法?}
-    M -->|否| ERR5[拒绝：<br/>非法重定向协议]
-    M -->|是| N{重定向主机名<br/>为私有地址?}
-    N -->|是| ERR6[拒绝：<br/>重定向到私有主机]
-    N -->|否| O[DNS 预解析重定向目标]
-
-    O --> P{重定向 IP<br/>为私有?}
-    P -->|是| ERR7[拒绝：<br/>重定向到私有 IP]
-    P -->|否| H
-
-    style A fill:#8B5CF6,stroke:#7C3AED,color:#fff
     style E fill:#F59E0B,stroke:#D97706,color:#fff
     style G fill:#3B82F6,stroke:#2563EB,color:#fff
-    style H fill:#10B981,stroke:#059669,color:#fff
     style J fill:#10B981,stroke:#059669,color:#fff
     style ERR1 fill:#991B1B,color:#fff
     style ERR2 fill:#991B1B,color:#fff
     style ERR3 fill:#991B1B,color:#fff
     style ERR4 fill:#991B1B,color:#fff
-    style ERR5 fill:#991B1B,color:#fff
-    style ERR6 fill:#991B1B,color:#fff
-    style ERR7 fill:#991B1B,color:#fff
 ```
-
-### 防护层说明
 
 | 防护层 | 机制 | 说明 |
 |--------|------|------|
-| DNS 解析验证 | 预解析 + IP 校验 | 在发起请求前先解析域名，验证目标 IP |
-| 私有 IP 拦截 | CIDR 匹配 | 拦截指向 RFC 1918 / 环回 / 链路本地地址的请求 |
-| 重定向链校验 | 最多 5 次跟踪 | 跟踪 HTTP 重定向链，每跳均执行 IP 校验 |
-| 协议白名单 | HTTP/HTTPS only | 仅允许 `http` 和 `https` 协议 |
-| DNS Pinning | `reqwest::resolve` 固定 IP | 防止 DNS Rebinding（TOCTOU）攻击 |
+| DNS 解析验证 | 预解析 + IP 校验 | 请求前解析域名并校验目标 IP |
+| 私有 IP 拦截 | CIDR 匹配 | 拦截 RFC 1918 / 环回 / 链路本地等地址 |
+| 重定向链校验 | 最多 5 跳 | 每跳重新执行全部校验 |
+| 协议白名单 | HTTP/HTTPS only | 仅允许 `http` / `https` |
+| DNS Pinning | `reqwest::resolve` 固定 IP | 防止 DNS Rebinding（TOCTOU） |
 
 ### 私有 IP 检测范围
 
-**IPv4 检测范围：**
+**IPv4：**
 
 | 范围 | CIDR | 说明 |
 |------|------|------|
-| 私有地址 | 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 | RFC 1918 私有网络 |
+| 私有地址 | 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 | RFC 1918 |
 | 环回地址 | 127.0.0.0/8 | 本机回环 |
 | 链路本地 | 169.254.0.0/16 | 自动分配地址 |
-| 广播地址 | 255.255.255.255 | 网络广播 |
-| 未指定 | 0.0.0.0 | 通配绑定地址 |
-| 文档用途地址 | 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24 | RFC 5737 文档与示例用途（TEST-NET-1/2/3） |
+| 广播 / 未指定 | 255.255.255.255, 0.0.0.0 | — |
+| 文档用途 | 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24 | RFC 5737 |
 
-**IPv6 检测范围：**
+**IPv6：**
 
 | 范围 | CIDR | 说明 |
 |------|------|------|
-| 环回地址 | ::1 | 本机回环 |
-| 未指定 | :: | 通配绑定 |
-| 唯一本地地址 | fc00::/7 | IPv6 私有网络（ULA） |
-| 链路本地 | fe80::/10 | IPv6 链路本地 |
+| 环回 / 未指定 | ::1, :: | — |
+| 唯一本地地址 | fc00::/7 | ULA |
+| 链路本地 | fe80::/10 | — |
 
 ### 供应链安全
 
-订阅下载环节实施多层校验，防止恶意配置注入：
-
 | 校验项 | 策略 | 说明 |
 |--------|------|------|
-| SHA256 校验 | 哈希比对 | 验证下载文件的完整性 |
-| 可信域名白名单 | 域名匹配 | 仅允许从已知可信域名下载内核更新（updater.rs TRUSTED_HOSTS），订阅下载使用 IP 级别 SSRF 防护 |
-| 大小限制 | 10MB | 超过限制的文件直接丢弃 |
-| 路径遍历防护 | 5 轮 URL 解码 + 文件名净化 | 防止目录穿越攻击 |
+| SHA-256 校验 | 哈希比对 | 内核与客户端更新包完整性 |
+| Minisign 签名 | Ed25519 | 客户端更新包必须同时通过 SHA-256 与 Minisign 签名验证 |
+| 可信域名白名单 | 域名匹配 | 内核更新仅从 `updater.rs` 的 `TRUSTED_HOSTS` 下载；订阅下载使用 IP 级 SSRF 防护 |
+| 大小限制 | 10MB | 超限订阅直接丢弃 |
+| 路径遍历防护 | 多轮 URL 解码 + 文件名净化 | 防止目录穿越 |
 
 ### 数据加密存储
 
-订阅元数据（`metadata.json` 中的订阅 URL、流量信息）使用 AES-256-GCM 加密存储：
+订阅元数据（`metadata.json` 中的订阅 URL、流量信息）使用 AES-256-GCM 加密：
 
 | 参数 | 值 | 说明 |
 |------|---|------|
-| 加密算法 | AES-256-GCM | 认证加密，同时保证机密性与完整性 |
-| 密钥派生 | PBKDF2-HMAC-SHA256 | 从机器硬件指纹派生加密密钥 |
-| 迭代次数 | 100,000 次 | 有效抵御暴力破解 |
-| 密钥绑定 | 机器标识 | 密钥与当前设备绑定，防止元数据文件迁移泄露 |
+| 加密算法 | AES-256-GCM | 认证加密 |
+| 密钥派生 | PBKDF2-HMAC-SHA256 | 从机器标识派生 |
+| 迭代次数 | 100,000 次 | 抵御暴力破解 |
+| 密钥绑定 | 机器标识 | 元数据文件迁移到其他设备后无法解密 |
 
-> ⚠️ **注意**：代理配置文件（`.yaml`）默认明文存储，但支持可选的机器绑定加密（v2.3.7+）。启用后，配置文件使用与订阅元数据相同的 AES-256-GCM 加密，密文以 `djI6`（`v2:` 的 base64）前缀标识。`run_config.yaml` 始终明文。
+> ⚠️ **注意**：代理配置文件（`.yaml`）默认明文存储，支持可选的机器绑定加密；启用后使用相同的 AES-256-GCM 方案，密文以 `djI6`（`v2:` 的 base64）前缀标识。`run_config.yaml` 始终明文。
 
 ### 文件权限控制
 
 | 平台 | 权限设置 | 说明 |
 |------|---------|------|
 | Unix (macOS/Linux) | `0600` | 仅文件所有者可读写 |
-| Windows | DACL | 通过 Windows 自由访问控制列表限制访问 |
+| Windows | DACL | 通过访问控制列表限制访问 |
 
 ### 命令限流
-
-为防止命令被滥用或误操作，关键命令均设有频率限制：
 
 | 命令 | 限流间隔 | 说明 |
 |------|---------|------|
 | `start_core` | 3 秒 | 防止内核频繁启停 |
-| `download_sub` | 5 秒 | 防止订阅下载过于频繁 |
-| `exempt_uwp_apps` | 5 分钟 | UWP 环回免除操作较重，需较长冷却 |
+| `download_sub` | 5 秒 | 手动下载超限时在前端排队 |
+| `exempt_uwp_apps` | 5 分钟 | UWP 环回免除操作较重 |
+| `send_notification` | 1 秒 | 防止系统通知轰炸 |
 
-### 危险配置清除
+限流器基于 `DashMap<String, Arc<Mutex<Bucket>>>`，不同 key 之间无锁竞争。Prism 命令另有一套滑动窗口限流（见 [Prism Engine](#prism-engine)）。
 
-加载外部配置时，自动清除以下危险字段，防止代码注入：
+### 配置清洗 (v2.5.0)
 
-- `script` / `script-path` -- 可能导致任意代码执行
-- `provider` 中的 `path` 字段 -- 可能导致路径遍历
+加载外部配置（订阅、规则库导入、Prism YAML 覆写）时，`crates/core` 的 sanitizer 会移除可能导致代码执行、路径遍历或暴露控制面的字段：
+
+| 类别 | 被移除的键 |
+|------|-----------|
+| 代码执行 | `script`、`script-path` |
+| 路径遍历 | provider 中的 `path` |
+| 客户端私有字段 | `cfw-*` |
+| 控制面（`CONTROL_PLANE_KEYS`） | `external-controller-unix`、`external-controller-pipe`、`external-controller-tls`、`external-controller-cors`、`external-doh-server`、`external-ui`、`external-ui-url`、`external-ui-name` |
+
+控制面键的移除会**沿 YAML `<<` 合并键继续追踪**：mihomo 会把合并源展平到同一映射，因此藏在合并源里的键同样会被清除。
+
+### 前端渲染安全
+
+- **`escapeHtml`**：对 `&` `<` `>` `"` `'` 做纯字符串映射转义，无需转义时走快速路径直接返回
+- **`sanitizeHtml`**：入口执行 NFKC 规范化，并循环剥离标签直到结果稳定，防止 `<<script>>` 重组
+- **原型污染防护**：`deepMerge()` 使用 `hasOwnProperty` + `Object.defineProperty`
+- **外链限制**：`openUrl` 只接受 `http(s)` 链接
+- **长度上限**：Prism 中的名称最长 1,024 字节
 
 ---
 
 ## 配置热重载
 
-Zephyr 的所有配置修改均支持热重载，无需重启 Mihomo 内核即可即时生效。配置更新通过 Tauri IPC 从前端传递到 Rust 后端，经过安全键保护、YAML 递归合并后写入文件，并通过 PATCH API 通知内核重新加载。
+配置修改无需重启 Mihomo 即可生效。前端通过 Tauri IPC 传递变更，后端完成安全键保护与 YAML 递归合并后写入 `run_config.yaml`，再通知内核从该文件重新加载。
 
 ### 热重载流程
 
-以下时序图展示了从用户在前端修改配置到最终生效的完整交互过程，涵盖 Tauri IPC 调用、安全键保护机制和 Mihomo API 通知：
-
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '10px', 'actorTextColor': '#ccc', 'signalColor': '#666', 'labelTextColor': '#999', 'labelBoxBkgColor': '#333', 'labelBoxBorderColor': '#555', 'lineColor': '#666', 'actorBkg': '#333', 'actorBorder': '#555', 'actorTextColor': '#ccc', 'signalTextColor': '#ccc', 'noteBkgColor': '#333', 'noteTextColor': '#ccc', 'noteBorderColor': '#555'}}}%%
+%%{init: {'themeVariables': {'fontSize': '10px', 'actorTextColor': '#ccc', 'signalColor': '#666', 'lineColor': '#666', 'actorBkg': '#333', 'actorBorder': '#555', 'signalTextColor': '#ccc', 'noteBkgColor': '#333', 'noteTextColor': '#ccc', 'noteBorderColor': '#555'}}}%%
 sequenceDiagram
     participant UI as 前端 UI
-    participant IPC as Tauri IPC
-    participant CM as config_manager<br/>(Rust 后端)
+    participant CM as config_manager<br/>(Rust)
     participant FS as 文件系统
-    participant API as Mihomo API<br/>(PATCH /configs)
+    participant API as Mihomo API
 
-    UI->>IPC: invoke("update_config", {patch})
-    IPC->>CM: update_config(patch) 调用
-
-    Note over CM: Step 1: JSON 转 YAML
-    CM->>CM: serde_json::Value<br/>转为 serde_yaml::Value
-
-    Note over CM: Step 2: 保存安全键
-    CM->>CM: 备份 external-controller
-    CM->>CM: 备份 secret
-
-    Note over CM: Step 3: 递归合并
-    CM->>CM: merge_yaml(existing, new, depth=0)
-    Note over CM: 深度限制 50 层<br/>null 值表示删除键
-
-    Note over CM: Step 4: 恢复安全键
-    CM->>CM: 写回 external-controller
-    CM->>CM: 写回 secret
-
-    Note over CM: Step 5: 写入文件
-    CM->>FS: 序列化为 YAML
+    UI->>CM: invoke("update_config", {patch})
+    Note over CM: JSON 转 YAML
+    CM->>CM: 备份 external-controller / secret
+    CM->>CM: merge_yaml(existing, patch, 0)
+    Note over CM: 深度上限 50<br/>null 值表示删除键
+    CM->>CM: 恢复安全键
     CM->>FS: 写入 run_config.yaml
-    CM->>FS: 同步到订阅配置文件
-
-    Note over CM: Step 6: PATCH 热重载
-    CM->>API: PATCH /configs?force=true
-    API-->>CM: 200 OK
-
-    CM-->>IPC: Ok(())
-    IPC-->>UI: resolve
-
-    Note over UI: UI 刷新配置显示
+    CM->>API: PUT /configs?force=true<br/>{"path": run_config.yaml}
+    API-->>CM: 204 / 200
+    CM-->>UI: Ok(())
 ```
 
 ### 递归合并算法
 
-`merge_yaml` 函数实现了深度递归合并，支持嵌套结构的精确更新和键值删除：
+`crates/core/src/config/merge.rs` 中的 `merge_yaml`：
 
 ```rust
-// 伪代码：merge_yaml 递归合并实现
-fn merge_yaml(base: &mut Value, overlay: &Value, depth: u32) {
-    // 深度限制：防止栈溢出攻击
+pub fn merge_yaml(base: &mut YamlValue, patch: &YamlValue, depth: usize) -> Result<(), String> {
     if depth > 50 {
-        return;
+        return Err("YAML nesting depth exceeded limit".to_owned());
     }
-
-    if let (Value::Mapping(base_map), Value::Mapping(overlay_map)) = (base, overlay) {
-        for (key, value) in overlay_map {
-            if value.is_null() {
-                // null 值表示删除该键
-                base_map.remove(key);
-            } else if let Some(existing) = base_map.get_mut(key) {
-                // 递归合并嵌套结构
-                merge_yaml(existing, value, depth + 1);
-            } else {
-                // 新增键值对
-                base_map.insert(key.clone(), value.clone());
+    match (base, patch) {
+        (YamlValue::Mapping(a), YamlValue::Mapping(b)) => {
+            for (k, v) in b {
+                if v.is_null() {
+                    a.remove(k);
+                } else if let Some(a_v) = a.get_mut(k) {
+                    merge_yaml(a_v, v, depth + 1)?;
+                } else {
+                    a.insert(k.clone(), v.clone());
+                }
             }
         }
-    } else {
-        // 非映射类型：直接覆盖
-        *base = overlay.clone();
+        (a, b) => {
+            *a = b.clone();
+        }
     }
+    Ok(())
 }
 ```
 
 ### 安全键保护机制
 
-配置更新过程中，`external-controller` 和 `secret` 等安全关键字段会被临时备份并在合并后恢复，防止用户配置意外覆盖安全设置：
-
 | 安全键 | 保护原因 | 恢复值 |
 |--------|---------|--------|
 | `external-controller` | 防止 API 绑定到非 loopback 地址 | `127.0.0.1:{port}` |
-| `secret` | 防止移除 API 认证 | 随机生成的 32 个字母数字字符（Alphanumeric）；如果原配置中无 secret，则不会自动添加新 secret |
+| `secret` | 防止移除 API 认证 | 保留原值；原配置无 secret 时不会自动添加 |
 
-### PATCH API 调用
+### 重载 API 调用
 
 ```
-PATCH /configs?force=true
+PUT /configs?force=true
 Content-Type: application/json
 
-{
-  "dns": {
-    "enable": true,
-    "fake-ip": true,
-    "nameserver": ["8.8.8.8", "1.1.1.1"]
-  }
-}
+{"path": "<run_config.yaml 绝对路径>"}
 ```
 
-`force=true` 参数确保配置被强制重载，绕过内部缓存。
+内核从指定文件完整重载配置，`force=true` 确保强制生效。
 
 ---
 
 ## 快速延迟测试
 
-Zephyr 支持对代理节点进行快速延迟测试，帮助用户评估各节点的连接质量。
-
 ### 测试机制
 
-通过 Mihomo RESTful API 对指定节点发起延迟探测：
+通过 Mihomo RESTful API 对节点发起延迟探测：
 
 ```
-GET /proxies/{proxy_name}/delay?url=http://www.gstatic.com/generate_204&timeout=5000
+GET /proxies/{proxy_name}/delay?timeout=5000&url=https://www.gstatic.com/generate_204
 ```
 
 | 参数 | 值 | 说明 |
 |------|---|------|
-| 测试 URL | `http://www.gstatic.com/generate_204` | Google 204 端点，轻量可靠 |
-| 超时时间 | 5000ms | 单次测试超时阈值 |
-| 并发策略 | 并行请求 | 多节点同时测试，缩短总耗时 |
-
-以下流程图展示了并发延迟测试的完整调度过程，从用户触发到结果展示的全链路：
+| 测试 URL | `https://www.gstatic.com/generate_204` | 轻量 204 端点 |
+| 超时时间 | 默认 5000ms | 可自定义；前端额外留 1s 余量后中止请求 |
+| 并发策略 | 并行请求 | 多节点同时测试 |
+| 统一中止 | 共享 AbortController | 重置测试时一次性取消所有在途请求 |
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
-    A[用户触发延迟测试] --> B[UI 进入乐观加载状态]
-    B --> C[显示加载动画<br/>所有节点标签置灰]
-
-    C --> D[收集待测节点列表]
-    D --> E[并行发起 API 调用]
+    A[触发延迟测试] --> B[乐观 UI：标签进入测试中]
+    B --> E[并行发起请求]
     E --> F1[GET /proxies/node_1/delay]
     E --> F2[GET /proxies/node_2/delay]
     E --> F3[GET /proxies/node_N/delay]
+    F1 --> H[逐个更新延迟标签]
+    F2 --> H
+    F3 --> H
+    H --> J[颜色编码刷新]
+    J --> K{按延迟排序中?}
+    K -->|是| L[重新排序]
+    K -->|否| N[完成]
+    L --> N
 
-    F1 --> G1[返回延迟结果]
-    F2 --> G2[返回延迟结果]
-    F3 --> G3[返回延迟结果]
-
-    G1 --> H[异步汇总结果]
-    G2 --> H
-    G3 --> H
-
-    H --> I[逐个更新延迟标签]
-    I --> J[颜色编码刷新<br/>绿色 < 200ms / 黄色 < 500ms / 红色 > 500ms]
-    J --> K{用户已启用排序?}
-    K -->|是| L[按延迟重新排序节点]
-    K -->|否| M[保持当前顺序]
-    L --> N[测试完成]
-    M --> N
-
-    style A fill:#8B5CF6,stroke:#7C3AED,color:#fff
-    style B fill:#3B82F6,stroke:#2563EB,color:#fff
+    style A fill:#0A84FF,stroke:#0060DF,color:#fff
     style E fill:#3B82F6,stroke:#2563EB,color:#fff
-    style H fill:#F59E0B,stroke:#D97706,color:#fff
-    style J fill:#10B981,stroke:#059669,color:#fff
     style N fill:#10B981,stroke:#059669,color:#fff
 ```
 
 ### 乐观 UI
 
-延迟测试采用**乐观 UI** 模式 -- 用户触发测试后，界面立即进入"测试中"状态并展示加载动画，无需等待首个结果返回。这种设计消除了请求延迟带来的感知等待时间。
+触发测试后界面立即进入「测试中」状态，结果逐个到达逐个更新，无需等待全部完成。开启「隐藏超时节点」时，单节点测试超时会立即移除该节点。
 
-### 结果展示
+---
 
-测试完成后，延迟数值实时更新至节点卡片，并同步触发颜色编码刷新（绿/黄/红）。
+## 自动切换与定时测速 (v2.5.0)
+
+设置中的自动切换区域（`ui/settings/auto-switch.js`）提供三个相互独立的开关：
+
+| 开关 | 作用 | 依赖 |
+|------|------|------|
+| **故障转移** | 当前节点连续测试失败时自动切换到最优候选节点 | 无 |
+| **节点评分** | 基于测试历史（延迟、稳定性）为节点打分，启用「智能」排序 | 无 |
+| **定时测速** | 后台按计划测试节点并更新评分 | 需开启节点评分 |
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+flowchart LR
+    S[节点评分] -->|前置条件| T[定时测速]
+    T -->|更新| S
+    S -->|提供| R[智能排序]
+    F[故障转移] -->|独立工作| X[切换最优节点]
+```
+
+故障转移集成在代理测试流水线中，具备并发锁防重入、嵌套组解析与中止信号感知。
 
 ---
 
 ## 多种运行模式
 
-Zephyr 提供三种代理运行模式，通过三段式滑块控件一键切换，适配不同的使用场景。
-
-### 模式说明
-
 | 模式 | 说明 | 适用场景 |
 |------|------|---------|
-| Rule（规则分流） | 根据 Mihomo 配置中的规则集进行智能分流 | 日常使用，推荐模式 |
-| Global（全局代理） | 所有流量均通过代理服务器转发 | 需要全部流量走代理的场景 |
-| Direct（直连） | 所有流量直接发送，不经过代理 | 排查问题、访问本地服务 |
+| Rule（规则分流） | 按配置中的规则分流 | 日常使用，推荐 |
+| Global（全局代理） | 所有流量经 GLOBAL 组转发 | 需要全部走代理 |
+| Direct（直连） | 所有流量直连 | 排查问题、访问本地服务 |
 
 ### 切换方式
 
-通过 Mihomo RESTful API 实时切换：
+前端调用 `switch_mode` 命令，由后端向内核发送：
 
 ```
 PATCH /configs
 Content-Type: application/json
 
-{
-  "mode": "rule"
-}
+{"mode": "rule"}
 ```
+
+内核接受后才记录并持久化该模式；内核未运行时只记录设置，下次启动生效。全局模式下切换节点使用 `switch_global_node` 命令。
 
 ### UI 交互
 
-三段式滑块控件带有平滑动画过渡效果，当前激活模式高亮显示。切换操作即时生效，无需重启内核。
+三段式分段控件带平滑滑块动画，当前模式高亮，切换即时生效。
 
 ---
 
 ## 跨平台支持
 
-Zephyr 基于 Tauri v2 的跨平台能力，在 Windows、macOS 和 Linux 上提供一致的功能体验，同时针对各平台特性进行深度适配。
+Zephyr 基于 Tauri v2，在 Windows、macOS 和 Linux 上提供一致的功能体验，并针对各平台特性深度适配。
 
-### 安装包格式
+### 平台与安装包
 
-| 平台 | 格式 | 说明 |
+| 平台 | 架构 | 格式 |
 |------|------|------|
-| Windows | NSIS (.exe) + MSI (.msi) | NSIS 为主推格式，MSI 适合企业部署 |
-| macOS | DMG | Apple Silicon + Intel 通用二进制（Universal Binary） |
-| Linux | DEB + AppImage + RPM | 覆盖 Debian/Ubuntu、Fedora/RHEL 及通用发行版 |
+| Windows | x64 / ARM64 | NSIS (.exe) + MSI (.msi)，另有便携版 zip |
+| macOS | Intel / Apple Silicon | DMG |
+| Linux | x64 / ARM64 | DEB + AppImage + RPM，另有便携版 tar.gz |
+
+每个平台提供 **Full** 与 **Lite** 两种构建：Full 内置 mihomo 内核与 Geo 数据，Lite 不内置，需在应用内下载内核。
 
 ### Windows 特性
 
-- **系统代理设置**：通过注册表原子写入配置系统代理，确保写入的原子性与一致性
-- **UWP 环回免除**：自动为 UWP 应用添加环回免除规则，使 UWP 应用也能走代理
-  - 5 分钟限流防止频繁操作
-  - 操作前弹出用户确认对话框
-
-以下流程图展示了 UWP 环回豁免的完整操作流程，从用户触发到规则生效的全链路：
+- **系统代理**：通过注册表写入系统代理
+- **TUN 提权**：UAC 以管理员身份重启（见 [Windows UAC 提权](#windows-uac-提权-v250)）
+- **WebView2 崩溃恢复**：监听 `ProcessFailed`；Render 进程崩溃时限流 `reload()`，5 分钟内 3 次则升级为完整窗口重建；Browser 进程退出时立即重建窗口
+- **UWP 环回免除**：为非框架 UWP 应用添加环回免除，使其可以走代理；操作前确认，5 分钟限流
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
-    A[用户点击 UWP 环回豁免] --> B{限流检查<br/>距上次操作 > 5 分钟?}
-    B -->|否| C[提示操作过于频繁<br/>请稍后再试]
-    B -->|是| D[弹出确认对话框<br/>提示将执行 PowerShell 命令]
-
+    A[用户点击 UWP 环回豁免] --> B{距上次操作 > 5 分钟?}
+    B -->|否| C[提示操作过于频繁]
+    B -->|是| D[确认对话框]
     D --> E{用户确认?}
     E -->|取消| F[操作取消]
-    E -->|确认| G[执行 PowerShell<br/>CheckNetIsolation 命令]
+    E -->|确认| G[枚举非框架 UWP 应用]
+    G --> K[CheckNetIsolation LoopbackExempt -a]
+    K --> L{全部成功?}
+    L -->|否| M[报告失败的应用]
+    L -->|是| N[完成]
 
-    G --> H[自动豁免所有非框架 UWP 应用<br/>Get-AppxPackage &#124; IsFramework -eq $false]
-
-    H --> K[逐个添加环回豁免规则<br/>CheckNetIsolation LoopbackExempt -a]
-    K --> L{所有规则添加成功?}
-    L -->|否| M[报告部分失败的应用]
-    L -->|是| N[全部豁免规则添加成功]
-
-    M --> O[刷新系统代理设置]
-    N --> O
-    O --> P[更新限流时间戳]
-    P --> Q[操作完成<br/>UWP 应用可正常走代理]
-
-    style A fill:#8B5CF6,stroke:#7C3AED,color:#fff
-    style B fill:#F59E0B,stroke:#D97706,color:#fff
     style G fill:#3B82F6,stroke:#2563EB,color:#fff
-    style K fill:#3B82F6,stroke:#2563EB,color:#fff
-    style Q fill:#10B981,stroke:#059669,color:#fff
+    style N fill:#10B981,stroke:#059669,color:#fff
     style C fill:#6B7280,stroke:#4B5563,color:#fff
     style F fill:#6B7280,stroke:#4B5563,color:#fff
 ```
 
 ### macOS 特性
 
-- **通用二进制**：单一代形同时支持 Apple Silicon (ARM64) 和 Intel (x86_64) 架构
-- **TUN 提权**：通过 `osascript` 调用 AppleScript 弹出系统授权对话框
+- **TUN 提权**：通过 `osascript` 弹出系统授权对话框
+- **托盘模板图像**：空闲状态使用模板图像，随菜单栏明暗自动适配
 
 ### Linux 特性
 
-- **桌面环境检测**：自动识别当前桌面环境并调用对应的代理配置工具：
+- **多桌面环境系统代理**：同时应用到所有检测到的桌面环境：
 
-| 桌面环境 | 配置工具 | 命令示例 |
-|---------|---------|---------|
-| GNOME | `gsettings` | `gsettings set org.gnome.system.proxy mode 'manual'` |
-| KDE Plasma | `kwriteconfig6` | `kwriteconfig6 --file kioslaverc --group "Proxy Settings" --key "ProxyType" 1` |
-| XFCE | `xfconf-query` | `xfconf-query -c xfce4-proxy -p /mode -s manual` |
+| 桌面环境 | 配置工具 |
+|---------|---------|
+| GNOME | `gsettings` |
+| KDE Plasma | `kwriteconfig6` |
+| XFCE | `xfconf-query` |
 
-- **GPU 加速**：启用 WebKitGTK GPU compositing，支持 Wayland 会话下的硬件加速渲染
-- **AppImage 打包**：使用 linuxdeploy-plugin-gtk 脚本打包，提升 GTK/WebKitGTK 兼容性
-- **自定义标题栏**：与其他平台统一使用无边框窗口 + 自定义标题栏（关闭/最小化/最大化按钮）
-- **AUR 自动更新**：Release 发布时自动更新 Arch User Repository 包（`zephyr-clash-bin`）
+- **托盘剪贴板**：WebKit2GTK 下托盘点击无法保证窗口焦点，剪贴板写入改由 Rust `arboard`（启用 `wayland-data-control`）在 `spawn_blocking` 中完成
+- **AppImage 打包**：使用 linuxdeploy-plugin-gtk 提升 GTK/WebKitGTK 兼容性
+- **AUR**：Release 发布时自动更新 `zephyr-clash-bin`
+
+### 窗口
+
+所有平台均为**无边框透明窗口** + 自定义标题栏。窗口位置、大小与最大化状态通过 `tauri-plugin-window-state` 跨会话持久化；窗口创建时先隐藏、恢复状态后再显示，避免位置闪烁。
 
 ---
 
 ## 高级功能
 
-### 自定义规则编辑器
-
-Zephyr 内置了可视化的自定义规则编辑器，无需手动编辑 YAML 即可管理代理规则。
-
-- **14 种规则类型**：DOMAIN、DOMAIN-SUFFIX、DOMAIN-KEYWORD、IP-CIDR、IP-CIDR6、GEOIP、GEOSITE、PROCESS-NAME、MATCH、SRC-IP-CIDR、SRC-PORT、DST-PORT、RULE-SET、USER-AGENT
-- **Shadowrocket 规则导入**：支持从 Shadowrocket 格式的规则列表一键导入
-- **可视化编辑**：通过表单控件添加、编辑、删除、排序规则
-- **热重载**：规则修改后通过 `PATCH /configs?force=true` 实时生效，无需重启内核
-
 ### 端口转发
 
-支持创建 TCP/UDP 端口转发隧道，将本地端口流量转发到指定代理节点：
-
-| 参数 | 说明 |
-|------|------|
-| 协议 | TCP / UDP |
-| 监听地址 | 本地绑定的 IP 地址 |
-| 监听端口 | 本地监听端口号 |
-| 目标地址 | 转发目标的 IP 或域名 |
-| 目标端口 | 转发目标的端口号 |
-| 代理节点 | 使用的代理节点名称 |
+支持创建 TCP/UDP 端口转发隧道，将本地端口流量经指定代理节点转发到目标地址（协议、监听地址/端口、目标地址/端口、代理节点）。
 
 ### DNS 覆写
 
-提供独立的 DNS 配置面板，支持覆盖 Mihomo 内核的默认 DNS 设置：
-
-- **Fake-IP 模式**：启用后使用 Fake-IP 加速 DNS 解析
-- **自定义 DNS 服务器**：可配置独立的 nameserver 列表
-- **DNS 规则**：支持按域名指定解析服务器
+独立的 DNS 配置面板，可覆盖内核默认 DNS：Fake-IP 模式、自定义 nameserver、按域名指定解析服务器。
 
 ### 动态配置引擎
 
-Zephyr 实现了一套递归渲染的动态配置引擎，用于管理 Mihomo 内核的复杂配置结构：
+高级配置页（`ui/advanced.js`）根据配置的嵌套结构递归生成编辑控件，按值类型（字符串、数字、布尔、数组、对象）自动选择输入控件，修改经热重载流程生效。
 
-- **递归渲染**：根据配置的嵌套结构自动生成对应的编辑控件
-- **类型感知**：根据值的类型（字符串、数字、布尔、数组、对象）自动选择合适的输入控件
-- **实时 PATCH**：配置修改通过 HTTP PATCH 请求实时推送至内核
+### 端口配置面板
 
-```
-PATCH /configs?force=true
-Content-Type: application/json
+可视化编辑 `mixed-port`、`socks-port`、`redir-port`、`tproxy-port`：
 
-{
-  "dns": {
-    "enable": true,
-    "fake-ip": true,
-    "nameserver": ["8.8.8.8", "1.1.1.1"]
-  }
-}
-```
+- 范围 0–65535（0 表示禁用），仅接受纯数字
+- `mixed-port` 与 `socks-port` 不能同时为 0
+- 所有启用的端口不得重复
+- 保存时将旧版 `port` 置 0
 
 ### 轻量模式
 
-关闭窗口时销毁 WebView 实例以释放内存，仅保留系统托盘图标。点击托盘图标恢复窗口。
-
-- **设置入口**：Settings → General → Lightweight Mode
-- **联动逻辑**：关闭"最小化到托盘"时自动禁用轻量模式
-- **内存节省**：关闭后 WebView 内存完全释放，适合低内存设备
-
-### Minisign 签名验证
-
-客户端更新下载完成后，使用 Minisign Ed25519 签名验证安装包完整性。
-
-- 签名公钥硬编码在 `minisign_verify.rs` 中
-- 下载 `.minisig` 签名文件（限制 4KB）
-- 验证失败则删除安装包并报错，防止篡改
-- CI 签名流程：GitHub Actions 中使用 Minisign 私钥签名 release 产物
-
-### 日志持久化
-
-后端日志（Mihomo 内核输出 + 结构化事件）支持持久化存储到磁盘。
-
-- **每日轮转**：按日期自动分割日志文件
-- **严重级别过滤**：可配置最低记录级别（Info/Warn/Error）
-- **导出功能**：UI 中一键导出日志文件
-- **Mihomo 日志**：内核 stdout/stderr 增量读取并写入持久化文件
-- 新增 6 个日志管理 IPC 命令
-
-### zephyr-core Crate
-
-共享业务逻辑提取为独立的 `core/` crate（rlib），支持可选的 UniFFI 绑定。
-
-- **目的**：为未来移动端（iOS/Android）复用核心逻辑做准备
-- **包含**：配置合并/清洗、订阅下载/SSRF 防护、RateLimiter、状态管理等
-- **UniFFI**：通过 feature flag 启用，生成 Swift/Kotlin 绑定
-- **monorepo 结构标准化**：`apps/desktop` + `packages/shared` + `packages/tokens` + `crates/core`
-
-### DashMap 限流器
-
-RateLimiter 从 `Arc<Mutex<HashMap>>` 重构为 `DashMap<String, Arc<Mutex<Bucket>>>`。
-
-- 不同 key 的限流检查完全无锁竞争
-- 修复 `Bucket::check` 中 `checked_sub` 溢出 bug
-- 修复 `retry_after` 计算中 `checked_add` + `checked_duration_since` 溢出
-
-### mihomo -t 配置预检
-
-启动核心前运行 `mihomo -t -f` 验证配置有效性，防止无效配置导致崩溃重启循环。
-
-### 孤儿进程防护
-
-防止 mihomo 在 Zephyr 意外退出后成为孤儿进程。
-
-- **Windows**：使用 Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），Tauri 进程退出时（包括从任务管理器强制结束）自动终止 Job 内所有进程
-- **Linux**：`PR_SET_PDEATHSIG` 使 mihomo 在父进程退出时收到 SIGTERM；独立 process group 防止误杀 Tauri 主进程
-- **macOS**：独立 process group + 父进程 PID 监控
-
-### 系统代理所有权守卫
-
-防止外部程序篡改 Zephyr 设置的系统代理。
-
-- 启用系统代理时写入 `.sys-proxy-ownership` 标记文件（含代理地址）
-- 每 10 秒检测：若标记存在但系统代理被外部禁用，自动重新启用
-- 正常退出时删除标记；崩溃后标记持久化，下次启动自动恢复代理
-- 新增 `restore_sys_proxy` IPC 命令
-
-### 代理环境变量复制
-
-一键复制当前代理的环境变量到剪贴板，方便在终端中使用。
-
-- 支持 5 种 Shell 格式：Bash/Zsh、Fish、CMD、PowerShell、Nushell
-- 所有格式统一输出大小写变量（`http_proxy` + `HTTP_PROXY` 等），兼容 curl/wget（读取小写）和 Go（读取大写）
-- 前端 `resolveEnvFormat` 大小写不敏感，后端 `resolve_proxy_format` 提供平台默认值（Windows→powershell，其他→bash）
-- 设置页面和托盘菜单均可触发
-- 自动读取当前 `mixed-port` / `socks-port`
-- **Linux 托盘剪贴板**：WebKit2GTK 要求窗口焦点才能使用 `navigator.clipboard`，托盘菜单点击时无法保证焦点。剪贴板写入通过 Rust `arboard` crate（Linux 启用 `wayland-data-control` feature 支持 Wayland），`spawn_blocking` 避免阻塞 UI 线程
-
-### 每订阅 User-Agent 覆盖
-
-每个订阅可单独设置 User-Agent，覆盖全局 `subscription_user_agent`。
-
-- `ConfigMetadata` 新增 `user_agent` 字段
-- 新增 `update_subscription_ua` IPC 命令
-- 自动更新调度器（`subscription_scheduler.rs`）在后台更新时也使用 per-sub UA 优先于全局 UA
-- 订阅编辑面板新增 UA 下拉选择（Use Global / Clash Verge Rev / mihomo-party / Flclash / Shadowrocket）
-- UA 值长度限制 512 字符，仅允许 ASCII 可见字符
-
-### 窗口隐藏时暂停渲染
-
-窗口隐藏或最小化时暂停连接列表轮询和流量图表渲染，可见时自动恢复。
-
-### 配置备份与恢复
-
-事务性配置导出/导入系统，支持完整配置迁移。
-
-- **导出**：将 `settings.json`、`run_config.yaml`、所有 profile YAML 打包为 ZIP，内含 `manifest.json`（SHA-256 校验 + 版本号 + 时间戳）
-- **导入**：三阶段事务流程——验证（manifest + 校验和 + zip bomb 检测 + 路径遍历防护）→ 暂存 → 原子提交（失败自动回滚）
-- **安全**：最大 200MB 解压、200:1 压缩比限制（与 updater 共用逻辑）、拒绝 `..` / 绝对路径 / 符号链接
-- 新增 2 个 IPC 命令：`export_backup`、`import_backup`
-
-### WebView 崩溃恢复
-
-Windows 平台 WebView2 进程崩溃时自动恢复。
-
-- 监听 `ProcessFailed` 事件（browser/render/GPU/utility 进程）
-- Render 进程崩溃：rate-limited `reload()`，5 分钟内 3 次则升级为完整窗口重建
-- Browser 进程退出：立即完整窗口重建
-- 崩溃恢复通过 `AtomicI64` 心跳检测实现（无锁、纳秒级开销）
-- 新增 `webview_recovery.rs` 模块（288 行）
-
-### 系统休眠恢复
-
-系统从睡眠/休眠唤醒后自动检查 mihomo 核心健康状态。
-
-- 监听 `RunEvent::Resumed` 事件
-- 3 次 TCP 探测核心 API（每次 2s 超时，间隔 1s）
-- 探测失败则使用 last-known config + custom args 重启核心
-- 通过 `AtomicBool` 防止并发 resume handler 竞争
-- 新增 3 个错误码：6019-6021
+关闭窗口时销毁 WebView 以释放内存，仅保留托盘图标；点击托盘恢复窗口。关闭「最小化到托盘」时自动禁用轻量模式。更新进行中会持有页面（update hold），避免安装过程中页面被销毁。
 
 ### 静默启动
 
-启动时主窗口保持隐藏，仅显示托盘图标。
-
-- 设置入口：Settings → General → Silent Start
-- 点击托盘图标显示窗口
-- 与轻量模式互补（静默启动控制启动时可见性，轻量模式控制关闭时内存）
-
-### Settings Schema 迁移系统
-
-`settings.json` 新增 `schema_version` 字段，支持自动迁移。
-
-- 版本化 schema：`CURRENT_SCHEMA_VERSION = 1`
-- v0→v1 迁移：`last_proxy_selection` 旧格式（纯字符串）自动包装为 v2 JSON 格式
-- 损坏文件处理：JSON 解析失败时备份为 `settings.corrupt.<timestamp>.json`，写入默认值
-- 迁移失败处理：备份原文件为 `.pre-migration.<timestamp>`，重置为默认值
-
-### ARM64 原生支持
-
-全平台 ARM64 架构支持，覆盖构建、打包、发布全链路。
-
-- **Linux ARM64 原生构建**：新增 `ubuntu-22.04-arm` GitHub Actions 原生 runner，编译 deb/AppImage/portable
-- **Windows ARM64 交叉编译**：`windows-latest` + `--target aarch64-pc-windows-msvc`，生成 NSIS/MSI 安装包
-- **mihomo 二进制适配**：`download-core.sh` 重构为接收 `arch` 第 4 参数，三平台分别选择 `mihomo-{os}-arm64` 资产
-- **CI 安全检查**：security.yml 新增 Job 12「Windows Build Check」，在 `windows-latest` runner 上 `cargo check --target aarch64-pc-windows-msvc`，检查 `#[cfg(target_os = "windows")]` 代码
-- **deny.toml 更新**：新增 RUSTSEC 公告过滤
-
-### CPU v3 指令集检测
-
-运行时检测 x86_64-v3 指令集支持（AVX2、BMI1/2、FMA），选择最优 mihomo 二进制。
-
-- 三分支 asset 选择：v3 优化版 → 兼容回退版 → 通用版
-- 检测失败时自动回退到兼容版
-- ARM64 架构直接使用通用版（无 v3 变体）
-
-### catch_unwind 守卫
-
-关键函数（`start_core`、`write_config_file`、`update_core`）包装 `AssertUnwindSafe` + `catch_unwind`。
-
-- Cargo.toml `panic = "abort"` → `panic = "unwind"`（仅在 catch_unwind 路径）
-- panic 转换为用户友好的错误字符串，防止整个应用崩溃
-
-### 双源竞速更新检查
-
-同时请求 GitHub REST API 和 Atom Feed，首个成功响应获胜。
-
-- `tokio::select!` 竞速，失败源被 abort
-- 版本一致性检查（两源返回不同版本时警告）
-- Atom Feed 解析作为 REST API 限流时的回退
-
-### 窗口状态持久化
-
-窗口位置、大小、最大化状态跨会话持久化。
-
-- 使用 `tauri-plugin-window-state`
-- 持久化 SIZE + POSITION + MAXIMIZED（不包括 FULLSCREEN 和 DECORATIONS）
-- 窗口创建时先 `visible(false)` → `restore_state()` → `show()`，避免位置闪烁
-
-### Design Token 4 级 Radius 系统
-
-Radius 从 sm/md/lg 三级收敛为 4 级语义化系统。
-
-| 级别 | Token | 值 | 用途 |
-|------|-------|-----|------|
-| Control | `--radius-control` | 8px | 按钮、输入框、标签 |
-| Surface | `--radius-surface` | 12px | 卡片、面板 |
-| Overlay | `--radius-overlay` | 16px | 模态框、下拉菜单 |
-| Full | `--radius-full` | 9999px | 圆形元素 |
-
-同时消除 15+ 文件中的硬编码颜色（`bg-indigo-600`、`text-emerald-400` 等），统一使用 semantic token 类名（`bg-danger`、`text-success` 等）。新增 surface 三层定义（`page` / `raised` / `elevated` / `input` / `overlay`）。
-
-### UnoCSS presetWind4 迁移
-
-前端 CSS 引擎从 Tailwind CSS v4 全面迁移到 UnoCSS presetWind4。
-
-- 替换 `@tailwindcss/cli` + `tailwindcss` 为 `unocss` + `@unocss/preset-wind4`
-- 新增 `uno.config.js`（presetWind4，dark: class mode，preflights: reset）
-- `@theme` block → `:root` CSS 自定义属性
-- 新增 `copy-tokens` 脚本（Style Dictionary CSS → Tauri sandbox）
-- 删除 `tailwind.css` 和 `tailwind.config.js`
-
-### 导航栏微动效系统
-
-侧边栏导航图标新增完整的微动效系统，每个页面有独特的动画语言。
-
-- **Draw-On 引擎**：`pathLength=1` 归一化 + `stroke-dashoffset` 描绘，零漂移
-- **逐页动画**：Home（屋顶错峰落笔）、Proxies（箭杆→箭头弹性释放）、Subscriptions（折角翻开→对勾描绘）、Connections（节点弹入+数据流）、Rule Library（一笔勾勒）、Logs（提示符+光标闪烁）、Settings（表冠上弦旋转）
-- **状态管理**：`is-active`（弹出+发光）/ `is-leaving`（呼气收缩），WeakMap timeout 防竞态
-- 所有动画在 `prefers-reduced-motion: reduce` 时禁用
-
-### 3D 悬停效果优化
-
-代理卡片 3D 透视悬停效果重构，消除布局抖动。
-
-- `mouseenter` 时缓存 `getBoundingClientRect()`，避免 RAF 内每帧强制 reflow
-- 使用 `pageX` / `pageY` 代替 `clientX` / `clientY`，免疫滚动偏移
-- `WeakMap` 管理 leave timeout
-
-### 组件系统
-
-- **Button State Matrix**：disabled（opacity 0.4 + cursor not-allowed）、loading（`aria-busy="true"` + spinner 伪元素）
-- **Form Control System**：收敛 `input-common` / `input-modal` / `input-mono` / `textarea-common` 为统一的 `.form-control`，支持 `sm` / `md` / `lg` 尺寸变体 + `mono` 字体变体
-- **Status Dot**：在线 / 离线 / 错误 / 警告状态点
-- **Latency Badge**：快 / 中 / 慢延迟徽章（颜色编码）
-- **Danger Zone**：危险操作区域样式
-- **Status Ring**：圆形进度指示器（SVG `stroke-dashoffset` 动画），用于 Geo 数据库更新、核心更新等操作
-
-### 无障碍增强
-
-- **Disabled 状态统一**：扩展到 `:is(button, input, select, textarea, .btn, .form-control, .select-common, .dropdown-item, [role="button"]):is(:disabled, [disabled], [aria-disabled="true"])`
-- **Hover 禁用保护**：所有 `btn-*:hover` 添加 `:not(:disabled, [disabled], [aria-disabled="true"], .active)`
-- **Collapsible ARIA**：`role="button"` + `tabindex="0"` + `aria-expanded` + `aria-controls` + keyboard（Enter/Space）
-- **Dropdown disabled 守卫**：hover / click / option click 全部检查 disabled
-- **Proxies reduced-motion**：检测 `prefers-reduced-motion`，滚动文本添加 `tabindex` + `role` + `aria-label`
-- **Focus ring adapter**：`--zephyr-focus-ring` 通过 `color-mix` 实现主题感知
-- **Transition tokens**：`--zephyr-time-standard` / `--zephyr-easing-ease-out` 替代硬编码值
-
-### Override 脚本失败指示
-
-Override 脚本执行失败时，状态指示器从绿色变为红色，显示"失败"状态文本。
+启动时主窗口保持隐藏，仅显示托盘图标。与轻量模式互补：前者控制启动时的可见性，后者控制关闭后的内存占用。
 
 ### 开机自启
 
-基于 Tauri `autostart` 插件实现开机自动启动，支持 Windows、macOS 和 Linux 三平台。
+基于 Tauri `autostart` 插件，支持三平台（便携版不支持）。
+
+### 系统代理所有权守卫
+
+- 启用系统代理时写入所有权标记（含代理地址）
+- 每 10 秒检测：若标记存在但系统代理被外部关闭，自动重新启用
+- 正常退出时删除标记；崩溃后标记保留，下次启动自动恢复（`restore_sys_proxy`）
+
+### 代理环境变量复制
+
+一键复制代理环境变量到剪贴板，设置页与托盘菜单均可触发：
+
+- 支持 Bash/Zsh、Fish、CMD、PowerShell、Nushell
+- 同时输出大小写变量（`http_proxy` + `HTTP_PROXY` 等）
+- 平台默认格式：Windows 为 PowerShell，其他为 Bash
+- 自动读取当前 `mixed-port` / `socks-port`
+
+### 日志持久化
+
+后端日志（内核输出 + 结构化事件）可持久化到磁盘：按日轮转、可配置最低级别、UI 中一键导出。
+
+### 配置备份与恢复
+
+- **导出**：将 `settings.json`、`run_config.yaml` 与全部 profile 打包为 ZIP，内含 `manifest.json`（SHA-256 校验 + 版本 + 时间戳）
+- **导入**：验证（manifest + 校验和 + zip bomb 检测 + 路径遍历防护）→ 暂存 → 原子提交，失败自动回滚
+- **限制**：最大 200MB 解压、200:1 压缩比；拒绝 `..`、绝对路径与符号链接
+
+### Settings Schema 迁移
+
+`settings.json` 带 `schema_version`，启动时自动迁移；JSON 损坏时备份为 `settings.corrupt.<timestamp>.json` 并写入默认值；迁移失败时备份原文件并重置。
 
 ### 便携版模式
 
-Zephyr 支持便携版（Portable）运行模式，无需安装，解压即用，适合 U 盘携带或多设备使用。
+程序目录存在 `.portable` 标记文件时，所有数据（配置、订阅、内核、缓存）存放在程序目录，否则使用系统标准目录。
 
-**工作原理**：
-- 程序启动时检测是否存在 `.portable` 标记文件
-- 如果存在，所有数据（配置、订阅、核心、缓存）存储在程序所在目录
-- 如果不存在，使用系统标准目录（Windows AppData / Linux ~/.config / macOS ~/Library）
-
-**目录结构**（便携模式）：
 ```
 Zephyr/
 ├── Zephyr.exe / Zephyr.AppImage
-├── .portable          ← 便携模式标记文件
-├── core/              ← mihomo 核心和 Geo 数据
-├── profiles/          ← 订阅配置文件
-├── prism/             ← Prism 规则数据
+├── .portable          ← 便携模式标记
+├── core/              ← mihomo 内核与 Geo 数据
+├── profiles/          ← 订阅配置
+├── prism/             ← Prism 数据
 ├── settings.json      ← 应用设置
 └── .machine_key       ← 加密密钥
 ```
 
-**功能对比**：
-
 | 特性 | 便携版 | 安装版 |
 |------|--------|--------|
-| 安装步骤 | 解压即用 | 需要安装程序 |
+| 安装步骤 | 解压即用 | 需要安装 |
 | 数据位置 | 程序目录 | 系统目录 |
-| 开机自启 | ❌ 不支持 | ✅ 支持 |
-| 客户端更新 | ❌ 不支持（需手动下载） | ✅ 支持 |
-| 系统代理 | ✅ 支持 | ✅ 支持 |
-| TUN 模式 | ✅ 支持 | ✅ 支持 |
-| 多实例 | ✅ 支持 | ❌ 不支持 |
-
-**CI 构建产物**（v2.4.1+，复用 Full build 二进制，无需第三次编译）：
-- Windows x64: `Zephyr_x64-portable.zip`（含 SignPath 签名的 exe）
-- Windows ARM64: `Zephyr_arm64-portable.zip`（含 SignPath 签名的 exe）
-- Linux x64: `Zephyr-linux-x64-portable.tar.gz`（AppImage + 数据目录）
-- Linux ARM64: `Zephyr-linux-arm64-portable.tar.gz`（AppImage + 数据目录）
+| 开机自启 | ❌ | ✅ |
+| 客户端更新 | 跳转 Releases 页面手动下载 | ✅ 应用内安装 |
+| 内核更新 | ✅ | ✅ |
+| 系统代理 / TUN | ✅ | ✅ |
+| 多实例 | ❌（单实例插件同样生效） | ❌ |
 
 ### UI 缩放
 
-Zephyr 提供用户可控的界面缩放功能，支持 0.5x - 2.0x 范围调节，适配不同分辨率和视力需求。
-
-**功能特性**：
-- **设置入口**：Settings → Appearance → UI Scale
-- **调节范围**：0.5x - 2.0x，步进 0.1x
-- **持久化**：缩放偏好保存到 `settings.json`，下次启动自动应用
-- **实现方式**：CSS `transform: scale()` 应用到应用根元素，确保所有 UI 组件统一缩放
-- **i18n**：所有支持语言的翻译已添加
-- **Dropdown 修复**：下拉菜单和右键菜单在缩放后正确计算位置（`getBoundingClientRect` 返回视觉坐标，需除以 scale）
-
-**技术实现**：
-```javascript
-// 应用缩放
-const scale = settings.ui_scale || 1.0;
-document.documentElement.style.transform = `scale(${scale})`;
-document.documentElement.style.transformOrigin = 'top left';
-document.documentElement.style.width = `${100 / scale}%`;
-document.documentElement.style.height = `${100 / scale}%`;
-
-// Dropdown 定位修复（transform 容器内 fixed 定位需除以 scale）
-const rect = trigger.getBoundingClientRect();
-const uiScale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1;
-menu.style.left = `${rect.left / uiScale}px`;
-menu.style.top = `${(rect.bottom + 6) / uiScale}px`;
-```
-
-### 隐藏超时节点
-
-代理列表支持自动隐藏不可用的节点：
-
-- **设置入口**：Settings → Proxy → Hide Timeout
-- **过滤逻辑**：延迟 ≤ 0 或 ≥ 999999 视为超时，从列表中隐藏
-- **保留当前节点**：当前选中的代理节点始终显示，即使超时
-- **安全阀**：如果过滤后某个组的可用节点为 0（所有节点都被隐藏），则保留该组的原始节点列表，避免用户看到空白代理组
-- **GLOBAL 组处理**：GLOBAL 组作为 include-all 处理，直接展示所有节点，不参与 hide_timeout 过滤
-- **延迟测试联动**：单节点测试超时时立即移除；批量测试后重新渲染
-- **持久化**：设置保存到 `settings.json` 的 `hide_timeout_nodes` 字段
-
-### Provider 加载轮询
-
-代理组从 Provider（订阅源）异步加载时，前端自动启动轮询机制确保 UI 及时更新：
-
-- **轮询策略**：1.5 秒间隔轮询 Mihomo API，检测 Provider 是否完成加载
-- **代际取消**：每次轮询携带 generation token，旧的轮询请求在新轮询启动时自动取消，避免竞态
-- **在途追踪**：in-flight tracking 防止重复请求，同一时间只有一个轮询请求在途
-- **终端耗尽状态**：连续 20 次轮询（约 30 秒）后仍未获取到节点，进入「终端耗尽」状态，显示 Retry 按钮供用户手动重试
-- **生命周期清理**：离开代理页面（`onLeaveProxies`）时自动调用 `stopProviderPoll`，清理所有定时器和在途请求
-- **空列表保护**：Provider 加载中但节点列表为空时，`node-wheel.js` 显示加载提示而非空白
-
-### 端口配置面板
-
-设置页面新增端口配置模态框，支持可视化编辑 Mihomo 监听端口：
-
-**管理的端口**：
-| 端口 | 说明 |
-|------|------|
-| `mixed-port` | 混合端口（HTTP + SOCKS5） |
-| `socks-port` | SOCKS5 代理端口 |
-| `redir-port` | 透明代理端口 |
-| `tproxy-port` | TProxy 代理端口 |
-
-**验证规则**：
-- **范围**：0 - 65535（0 表示禁用）
-- **全禁用阻止**：`mixed-port` 和 `socks-port` 不能同时为 0（至少一个代理端口必须启用）
-- **重复检查**：所有启用的端口（> 0）不能重复
-- **格式验证**：仅接受纯数字（正则 `/^\d+$/`）
-
-**实现细节**：
-- 模态框带焦点陷阱和 Escape 关闭
-- 异步保存期间禁用保存按钮
-- 保存时自动将 legacy `port` 设为 0（Mihomo 推荐使用 `mixed-port`）
+外观设置中的四档分段控件：**100% / 110% / 125% / 150%**。缩放值通过 `--ui-scale` 变量应用在 `body` 上，下拉菜单与右键菜单定位会按缩放比例换算；后端接受 0.5–2.0 范围内的值并持久化到 `settings.json`。
 
 ### 网络优化
 
-Zephyr 实现了三层网络性能优化体系，遵循 Google Cloud TCP 最佳实践文档。
+三层网络性能优化，遵循 Google Cloud TCP 最佳实践：
 
 #### 第一层：Mihomo 配置默认值（跨平台，无需特权）
 
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
-| `tcp-concurrent` | `true` | 并行 TCP 连接所有解析 IP，选最快 |
+| `tcp-concurrent` | `true` | 并行连接所有解析 IP，选最快 |
 | `keep-alive-interval` | `30` | 防止中间设备断开空闲连接 |
-| `keep-alive-idle` | `600` | 保持持久连接，减少 TLS 握手 |
-| `find-process-mode` | `always` | TUN 模式下精确进程路由 |
-| `profile.store-fake-ip` | `true` | 持久化 fake-ip 映射，重启免 DNS 重解析 |
+| `keep-alive-idle` | `600` | 保持持久连接 |
+| `find-process-mode` | `always` | 精确进程路由 |
+| `profile.store-fake-ip` | `true` | 持久化 fake-ip 映射 |
 | `default-nameserver` | `223.5.5.5, 119.29.29.29` | 避免 DoH 解析循环依赖 |
 
-所有默认值尊重订阅/用户已有配置（`contains_key` 检查）。
+所有默认值都尊重订阅/用户已有配置（仅在键不存在时写入）。
 
-#### 第二层：OS TCP 调优（TUN 授权时应用）
+#### 第二层：OS TCP 调优（手动应用，需授权）
 
-| 平台 | 参数 | 说明 |
-|------|------|------|
-| Linux | `tcp_slow_start_after_idle=0` | 禁用空闲后慢启动 |
-| Linux | `tcp_rto_min_us=5000` | 最小 RTO 5ms |
-| Linux | `tcp_fastopen=3` | TCP Fast Open（客户端+服务端） |
-| Linux | `tcp_ecn=1` | 显式拥塞通知 |
-| Linux | `hystart_detect=2` | 禁用不可靠的 ACK train 检测 |
-| Linux | `rmem_max/wmem_max=4MB` | 提升高 RTT 路径吞吐 |
-| Linux | `tcp_rmem: 4K/256K/16MB` | 自动调优接收缓冲区 |
-| Linux | `tcp_wmem: 4K/256K/32MB` | 自动调优发送缓冲区 |
-| macOS | `tcp.fastopen=3` | TCP Fast Open |
-| macOS | `tcp.ecn.enable=1` | 显式拥塞通知 |
-| Windows | `autotuninglevel=normal` | TCP 窗口自动调优 |
-| Windows | `initialRto=300` | 初始 RTO 300ms |
-| Windows | `fastopen=enabled` | TCP Fast Open |
+| 平台 | 参数 |
+|------|------|
+| Linux | `tcp_slow_start_after_idle=0`、`tcp_rto_min_us=5000`、`tcp_fastopen=3`、`tcp_ecn=1`、`hystart_detect=2`、`rmem_max/wmem_max=4MB`、`tcp_rmem 4K/256K/16MB`、`tcp_wmem 4K/256K/32MB` |
+| macOS | `tcp.fastopen=3`、`tcp.ecn.enable=1` |
+| Windows | `autotuninglevel=normal`、`initialRto=300`、`fastopen=enabled` |
 
-#### 第三层：DNS 优化（跨平台）
+#### 第三层：DNS 优化
 
-- fake-ip-filter 从 2 条扩展到 13 条（覆盖 captive portal、游戏主机、STUN、LAN 发现等）
-- 新增 `default-nameserver` 避免 DoH 解析循环依赖
+扩展 `fake-ip-filter`（覆盖 captive portal、游戏主机、STUN、LAN 发现等），并添加 `default-nameserver`。
 
-#### 独立网络优化 UI
+#### 网络优化 UI
 
-设置页面新增 **Network Optimization** 行，提供手动 apply/revert 控制：
+设置中的网络优化行提供 Apply（显示变更详情与警告）/ Revert（从备份恢复原值）/ 状态指示。Linux 写入 `/etc/sysctl.d/`（重启保留）；macOS 重启后失效；Windows 为系统级持久设置。
 
-- **Apply**：显示变更详情 + 警告，支持自动启动选项
-- **Revert**：从备份恢复优化前的系统值（非硬编码默认值）
-- **Status**：绿色圆点 = 已应用，灰色 = 未应用
-- **持久化**：Linux 写入 `/etc/sysctl.d/`（重启保留）；macOS 重启丢失；Windows 系统级持久
+### CPU v3 指令集检测
 
-### 内核更新机制
+运行时检测 x86_64-v3（AVX2、BMI1/2、FMA），按「v3 优化版 → 兼容版 → 通用版」选择 mihomo 资产；检测失败回退兼容版；ARM64 直接使用通用版。
 
-Zephyr 内置了 Mihomo 内核版本检测与更新功能。当用户开启 `auto_update` 设置时，应用启动 5 秒后自动检查新版本；用户也可随时通过"检查更新"按钮手动触发。检测到新版本后，**会弹出确认对话框，经用户确认后才执行下载与安装**。
+### catch_unwind 守卫
 
-> **注意**：不存在自动下载行为，所有更新均需用户手动确认。
+`start_core`、`write_config_file`、`update_core` 等关键函数以 `AssertUnwindSafe` + `catch_unwind` 包裹，panic 转换为友好的错误字符串，避免整个应用崩溃。
 
-以下流程图展示了完整的更新链路（`ui.js:performCoreUpdate` + `updater.rs:update_core`）：
+### zephyr-core Crate
+
+共享业务逻辑位于独立的 `crates/core`（配置合并/清洗、订阅下载/SSRF 防护、限流器、状态管理等），可选启用 UniFFI 生成 Swift/Kotlin 绑定，为移动端复用做准备。
+
+---
+
+## 规则库 (v2.5.0)
+
+规则库（`ui/rule-library.js` + `ui/rule-library/`）集中管理 Prism 规则文件，也是 Zephyr 的自定义规则编辑入口。
+
+| 功能 | 说明 |
+|------|------|
+| **插入规则表单** | 通过表单添加规则，支持 12 种规则类型 |
+| **内联编辑器** | 基于 CodeMirror 6 直接编辑规则文件 |
+| **启用 / 禁用** | 停用的文件以 `.disabled` 后缀保存，不参与编译，可随时恢复 |
+| **从订阅提取** | 从某个 profile 中提取其规则，生成规则库文件 |
+| **导入** | 支持从文本、本地文件或 URL 导入 |
+| **安全保存** | 保存前经过清洗：无法解析的 YAML 直接拒绝；若没有任何内容被移除，则保留用户原始文本（含注释与格式） |
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
-    A[触发更新检查<br/>自动 5s 后 / 手动点击] --> B[调用 get_latest_version]
-    B --> C{网络请求成功?}
-    C -->|否| D[提示检查失败]
-    C -->|是| E[获取最新版本号]
+    A[文本 / 文件 / URL / 从订阅提取] --> B[YAML 解析]
+    B --> C{可解析?}
+    C -->|否| ERR[拒绝保存]
+    C -->|是| D[清洗危险键与控制面键]
+    D --> E{有内容被移除?}
+    E -->|否| F[保存原始文本]
+    E -->|是| G[保存清洗后的 YAML]
+    F --> H[规则库文件]
+    G --> H
+    H --> I{启用?}
+    I -->|是| J[参与 Prism 编译并热重载]
+    I -->|否| K[以 .disabled 保存]
 
-    E --> F{版本一致?}
-    F -->|是| G[提示已是最新版本]
-    F -->|否| H[弹出确认对话框<br/>showConfirmModal]
-
-    H --> I{用户确认?}
-    I -->|否| J[取消更新]
-    I -->|是| K[下载新版本二进制文件]
-
-    K --> L{下载成功?}
-    L -->|否| M[提示下载失败]
-    L -->|是| N[计算 SHA256 校验值]
-
-    N --> O{校验通过?}
-    O -->|否| P[删除损坏文件<br/>提示校验失败]
-    O -->|是| Q[解压二进制文件]
-
-    Q --> R[停止当前 Mihomo 进程]
-    R --> S[替换旧版二进制文件]
-    S --> T{替换成功?}
-    T -->|否| U[重试替换<br/>最多 5 次] --> V{重试成功?}
-    V -->|否| W[提示更新失败]
-    V -->|是| X
-    T -->|是| X[启动新版 Mihomo 内核]
-
-    X --> Y{内核健康检查通过?}
-    Y -->|是| Z[更新 UI 显示新版本号<br/>提示更新成功]
-    Y -->|否| W
-
-    style A fill:#8B5CF6,stroke:#7C3AED,color:#fff
-    style H fill:#F59E0B,stroke:#D97706,color:#fff
-    style K fill:#3B82F6,stroke:#2563EB,color:#fff
-    style N fill:#F59E0B,stroke:#D97706,color:#fff
-    style R fill:#EF4444,stroke:#DC2626,color:#fff
-    style X fill:#10B981,stroke:#059669,color:#fff
-    style Z fill:#10B981,stroke:#059669,color:#fff
-    style D fill:#6B7280,stroke:#4B5563,color:#fff
-    style G fill:#6B7280,stroke:#4B5563,color:#fff
-    style J fill:#6B7280,stroke:#4B5563,color:#fff
-    style M fill:#6B7280,stroke:#4B5563,color:#fff
-    style P fill:#6B7280,stroke:#4B5563,color:#fff
-    style W fill:#6B7280,stroke:#4B5563,color:#fff
+    style D fill:#EF4444,stroke:#DC2626,color:#fff
+    style J fill:#10B981,stroke:#059669,color:#fff
+    style ERR fill:#991B1B,color:#fff
 ```
+
+URL 导入经过与订阅相同的 SSRF 防护，并受 Prism 限流约束（`rule_import_url` 5 次 / 10 秒）。
 
 ---
 
 ## 连接监控
 
-Zephyr 内置了实时连接监控页面，提供对 Mihomo 内核所有活跃连接的细粒度可视化管理。
+Zephyr 内置实时连接监控页面（`modules/connections.js`），对 Mihomo 的所有活跃连接进行细粒度管理。
 
 ### 数据采集架构
 
-连接数据通过轮询 Mihomo RESTful API 的 `/connections` 端点获取，采用 **delta 累积追踪算法**精确计算每个连接的实时速率和累计流量：
-
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'sequence': {'messageAlign': 'center'}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px'}, 'sequence': {'messageAlign': 'center'}}}%%
 sequenceDiagram
-    participant Timer as 轮询定时器<br/>(2s 间隔)
-    participant API as api.js<br/>getConnections()
+    participant Timer as 轮询定时器<br/>(2s)
+    participant API as api.js
     participant Mihomo as Mihomo Core<br/>/connections
     participant Acc as 累积器<br/>(connAccumulators)
-    participant UI as connections.js<br/>渲染引擎
+    participant UI as 渲染
 
-    Timer->>API: 页面可见时触发
-    API->>Mihomo: GET /connections<br/>(Bearer secret)
-    Mihomo-->>API: 连接列表 JSON<br/>(download/upload 为累计值)
-    API-->>Acc: Phase 1: 检测死亡连接<br/>→ 归档到 closedConnections
-    Acc-->>Acc: Phase 2: delta 计算<br/>dlDelta = max(0, curDl - prevDl)<br/>speed = delta / deltaTime
-    Acc-->>UI: Phase 3: 更新统计栏<br/>+ 渲染连接列表
-    Note over UI: 详情面板打开时<br/>仅更新数值 span<br/>不重建 DOM
+    Timer->>API: 页面可见且未暂停时触发
+    API->>Mihomo: GET /connections (Bearer secret)
+    Mihomo-->>API: 连接列表 (累计字节数)
+    API-->>Acc: 检测消失的连接 → 归档到关闭历史
+    Acc-->>Acc: delta 计算与速率
+    Acc-->>UI: 更新统计栏与列表
 ```
 
 ### Delta 累积追踪
 
-Mihomo API 返回的 `download` / `upload` 字段是连接建立以来的**累计字节数**，而非瞬时速率。Zephyr 通过以下算法精确追踪：
+Mihomo 返回的 `download` / `upload` 为累计字节数。Zephyr 每次轮询计算增量：
 
 ```javascript
-// 每次轮询时更新累积器
-const dt = (now - acc.prevTs) / 1000;  // 距上次轮询的秒数
-const dlDelta = Math.max(0, curDl - acc.prevDl);  // 正向 delta 防护
-acc.dl += dlDelta;          // 累积总下载量
-acc.dlSpeed = dlDelta / dt; // 瞬时下载速率 (bytes/sec)
-acc.prevDl = curDl;         // 记录本次基线
-acc.prevTs = now;
+const dlDelta = Math.max(0, curDl - acc.prevDl);
+acc.dl += dlDelta;
+if (dt > 0.05) {
+    acc.dlSpeed = dlDelta / dt;
+}
+acc.prevDl = curDl;
 ```
 
-- **正向 delta 防护**：`Math.max(0, ...)` 防御 Mihomo 计数器重置或 API 异常导致的负值
-- **边界保护**：`dt > 0.05` 防止轮询过快导致速率计算失真
-- **死亡连接归档**：当连接从 API 响应中消失时，自动归档到关闭历史（上限 200 条）
+- **正向 delta 防护**：`Math.max(0, …)` 防御计数器重置导致的负值
+- **边界保护**：`dt > 0.05` 防止轮询过快导致速率失真
+- **关闭历史**：消失的连接归档，上限 200 条（`MAX_CLOSED_CONNS`）
 
 ### 功能特性
 
 | 功能 | 说明 |
 |------|------|
-| **实时轮询** | 2 秒间隔轮询，仅页面可见时触发，离开自动暂停 |
-| **Active / Closed 标签** | 活跃连接与关闭历史分页展示，一键切换 |
-| **搜索过滤** | 支持按主机名、目标 IP、端口、规则、链路、进程名搜索 |
-| **多列排序** | 7 列可排序（Host / Rule / Chains / ↓Speed / ↓Total / ↑Speed / ↑Total），三态循环（降序 → 升序 → 关闭） |
-| **连接详情面板** | 点击连接行弹出详情浮层，显示完整元数据（进程、类型、来源、网络、持续时间） |
-| **详情面板实时刷新** | 活跃连接的详情面板在每次轮询时仅更新数值 span，不重建 DOM |
-| **批量关闭** | 一键关闭所有活跃连接 |
-| **清除历史** | 一键清空关闭连接历史记录 |
-| **统计栏** | 顶部 4 格统计：总连接数 / 总下载量 / 总上传量 / 活跃连接数 |
+| **实时轮询** | 2 秒间隔，仅页面可见时运行 |
+| **暂停** | 一键暂停刷新，便于查看 |
+| **Active / Closed 标签** | 活跃连接与关闭历史分页 |
+| **进程图标** | 连接行显示进程图标（见 [进程图标](#进程图标)） |
+| **搜索过滤** | 按主机名、目标 IP、端口、规则、链路、进程名搜索 |
+| **多列排序** | 三态循环（降序 → 升序 → 关闭） |
+| **连接详情面板** | 显示完整元数据；活跃连接只更新数值，不重建 DOM |
+| **关闭匹配连接** | 关闭当前过滤结果中的连接，或关闭全部 |
+| **清除历史** | 清空关闭历史 |
+| **统计栏** | 3 项汇总：连接总数、↓ 总量、↑ 总量 |
 
-### XSS 防护
-
-连接监控页面中所有来自 Mihomo API 的动态数据均通过 `escapeHtml()` 函数转义后插入 DOM，包括连接行、详情面板、搜索过滤等场景。`escapeHtml()` 采用 `textContent → innerHTML` 模式，并内置 LRU 缓存（上限 500 条）优化高频轮询场景下的性能。
+所有来自 API 的动态数据均经 `escapeHtml()` 转义后插入 DOM。
 
 ---
 
-## 日志查看
+## 日志查看 (v2.5.0)
 
-Zephyr 内置了 Mihomo 内核日志实时查看页面，支持日志流式读取、搜索过滤和自动滚动。
+日志页（`ui/logs.js`）统一展示**应用日志**与**内核日志**，二者共用同一过滤栏。
 
 ### 数据流架构
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'sequence': {'messageAlign': 'center'}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px'}, 'sequence': {'messageAlign': 'center'}}}%%
 sequenceDiagram
-    participant Timer as 轮询定时器<br/>(1s 间隔)
-    participant API as api.js<br/>readCoreLog()
+    participant Timer as 轮询定时器<br/>(1s)
     participant Rust as Rust 后端<br/>read_core_log
-    participant File as 日志文件<br/>(mihomo-*.log)
-    participant UI as logs.js<br/>渲染引擎
+    participant File as 内核日志文件
+    participant UI as logs.js
 
-    Timer->>API: 页面可见时触发
-    API->>Rust: invoke("read_core_log", offset, limit)
-    Rust->>File: seek(offset) + read(500行)
-    File-->>Rust: 日志文本行
-    Rust-->>API: { lines, rotated, offset }
-    API-->>UI: Phase 1: rotated? → 重置缓冲区
-    UI-->>UI: Phase 2: 追加新行到环形缓冲区<br/>(上限 2000 行)
-    UI-->>UI: Phase 3: 渲染到 DOM<br/>(仅增量更新)
+    Timer->>Rust: invoke("read_core_log", offset, limit)
+    Rust->>File: 从 offset 增量读取
+    File-->>Rust: 新日志行
+    Rust-->>UI: { lines, rotated, offset }
+    UI->>UI: rotated 时重置缓冲区
+    UI->>UI: 追加到环形缓冲区 (2,000 行)
+    UI->>UI: 按过滤条件增量渲染
 ```
 
 ### 功能特性
 
 | 功能 | 说明 |
 |------|------|
-| **实时轮询** | 1 秒间隔轮询，仅页面可见时触发，离开自动暂停 |
-| **增量读取** | 通过 `offset` 参数实现增量读取，避免重复传输已读日志 |
-| **日志轮转检测** | 当 `offset > file_size` 时自动检测日志轮转，重置缓冲区 |
-| **搜索过滤** | 支持实时搜索高亮，匹配文本用 `<mark>` 标签标记 |
-| **自动滚动** | 默认自动滚动到底部，用户手动上滚时暂停自动滚动 |
-| **环形缓冲区** | 内存中最多保留 2000 行，超限自动截断旧日志 |
-| **懒加载** | 通过动态 `import()` 按需加载，离开页面时 `destroyLogsPage()` 清理资源 |
-| **行数限制** | 后端硬性上限 2000 行/次请求，防止内存溢出 |
+| **统一过滤栏** | 应用日志与内核日志共用 |
+| **级别过滤** | 全部 / Info 及以上 / Warn 及以上 / 仅错误 |
+| **行数显示** | 显示当前匹配行数 |
+| **暂停** | 暂停追加新行 |
+| **跳到最新** | 向上滚动后出现「跳到最新」胶囊，并显示新增行数 |
+| **结构化行** | 每条日志按字段结构化渲染，而非原始文本 |
+| **搜索高亮** | `ui/log-highlight.js` 在已转义文本上标记匹配项 |
+| **增量读取** | `offset` 增量读取，自动检测日志轮转 |
+| **环形缓冲区** | 内存中最多 2,000 行；轮询间隔 1 秒 |
 
 ### 安全设计
 
-- **无路径遍历风险**：日志路径由后端 `MihomoState.last_log_path` 自动生成（系统临时目录 + 固定前缀），不接受任何用户路径输入
-- **XSS 防护**：日志文本通过独立的轻量级 `escapeHtml` 函数转义（字符串映射表，零 DOM 分配），搜索高亮的 `<mark>` 标签基于已转义文本插入
-- **信息隔离**：日志仅在本地 Tauri 窗口中显示，不写入外部存储、不发送到远程服务器
+- **无路径遍历风险**：日志路径由后端生成，不接受用户路径输入
+- **XSS 防护**：日志文本先经 `escapeHtml` 转义，再在转义结果上插入高亮标记
+- **本地显示**：日志仅在本地窗口展示，不发送到远程服务器
 
 ---
 
-## 无障碍访问
+## 键盘操作与无障碍 (v2.5.0)
 
-Zephyr 实现了完整的键盘导航和屏幕阅读器支持，确保所有核心功能无需鼠标即可操作。
+Zephyr 的核心功能均可仅用键盘完成，并为屏幕阅读器提供完整语义。
+
+### 实现模块
+
+| 模块 | 职责 |
+|------|------|
+| `utils/focus-trap.js` | 模态框内 Tab 循环，Escape 关闭 |
+| `utils/roving-tabindex.js` | 代理列表方向键导航 + Enter/Space 激活 |
+| `ui/tablist-keys.js` | 标签页列表的方向键 / Home / End 切换 |
+| `ui/input-modality.js` | 仅在键盘操作时显示焦点环，鼠标点击不显示 |
+| `ui/nav-tooltip.js` | 侧边导航图标的悬停 / 聚焦提示 |
+| `ui/header-fit.js` | 页面头部在窄窗口下自适应，避免内容被截断 |
+| `ui/seg-control.js` | 分段控件的键盘与 ARIA 支持 |
+| `utils/page-visibility.js` | 页面不可见时暂停轮询与动画 |
 
 ### 功能特性
 
 | 功能 | 说明 |
 |------|------|
-| **Focus Trap** | 模态框内 Tab 循环，焦点不会泄漏到背景内容；Escape 键关闭模态框 |
-| **Roving Tabindex** | 代理列表支持 Arrow keys 导航 + Enter/Space 激活，模拟原生 listbox 行为 |
-| **ARIA 属性** | `role="listbox"` / `role="option"` / `role="dialog"` / `role="status"` / `aria-live="polite"` / `aria-modal` / `aria-selected` |
-| **页面可见性守卫** | 页面不可见时自动暂停轮询（连接监控、日志）和动画（3D 效果），可见时恢复 |
-| **排序标签同步** | 切换语言后排序标签自动更新为对应语言的文本 |
-
-### 实现模块
-
-| 模块 | 文件 | 行数 | 职责 |
-|------|------|------|------|
-| **focus-trap.js** | `apps/desktop/src/utils/` | ~115 行 | 模态框焦点陷阱，Tab 循环 + Escape 关闭 |
-| **roving-tabindex.js** | `apps/desktop/src/utils/` | ~221 行 | 代理列表键盘导航，Arrow keys + Enter 激活 |
-| **page-visibility.js** | `apps/desktop/src/utils/` | ~135 行 | 页面可见性检测，不可见时暂停轮询/动画 |
-
-### 安全关联
-
-无障碍功能与安全设计紧密关联：
-
-- **NFKC 规范化**：`escapeHtml()` 和 `sanitizeHtml()` 入口处执行 `str.normalize('NFKC')`，防止 Unicode 同形字符绕过 XSS 防护
-- **原型污染防护**：`deepMerge()` 使用 `hasOwnProperty` + `Object.defineProperty` 多层防护，修复了 CodeQL 安全告警
-- **循环替换防重组**：`sanitizeHtml()` 的 SSR fallback 循环执行标签剥离直到稳定，防止 `<<script>>` → `<script>` 重组攻击
+| **ARIA 语义** | `listbox` / `option` / `dialog` / `tablist` / `status`、`aria-live="polite"`、`aria-modal`、`aria-selected` |
+| **键盘排序** | 订阅列表 `Alt + ↑ / ↓` |
+| **节点轮盘** | ↑↓ / Home / End / Enter / Escape |
+| **折叠面板** | `role="button"` + `aria-expanded` + `aria-controls`，Enter/Space 切换 |
+| **统一禁用态** | 按钮、表单控件与下拉项的禁用态及 hover 保护统一处理 |
+| **减少动效** | 遵循 `prefers-reduced-motion`，禁用 3D、导航与滚动动画 |
+| **主题感知焦点环** | `--zephyr-focus-ring` 通过 `color-mix` 跟随主题色 |
 
 ---
 
 ## Deep Link
 
-Zephyr 注册了 `clash://` 自定义 URL 协议，支持从浏览器或其他应用一键导入订阅配置。
+Zephyr 注册了 `clash://` 自定义 URL 协议，支持从浏览器或其他应用一键导入订阅。
 
 ### 使用方式
 
@@ -1736,145 +1287,202 @@ clash://install-config?url=https://example.com/subscribe&name=myconfig
 | 参数 | 说明 | 限制 |
 |------|------|------|
 | `url` | 订阅 URL | 仅 `http://` / `https://`，最大 2048 字符 |
-| `name` | 配置名称 | 拒绝 `.` `/` `\` `\0` `<` `>` `:` `"` `|` `?` `*` 等危险字符，Windows 保留设备名（CON/PRN/AUX/NUL/COM1-9/LPT1-9）加 `_` 前缀，尾部空格清理，最大 128 字符 |
+| `name` | 配置名称 | 拒绝路径分隔符与危险字符；Windows 保留设备名加 `_` 前缀；清理尾部空格；最大 128 字符 |
+
+### 待处理队列
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '10px', 'actorTextColor': '#ccc', 'signalColor': '#666', 'lineColor': '#666', 'actorBkg': '#333', 'actorBorder': '#555', 'signalTextColor': '#ccc', 'noteBkgColor': '#333', 'noteTextColor': '#ccc', 'noteBorderColor': '#555'}}}%%
+sequenceDiagram
+    participant OS as 操作系统
+    participant BE as Rust 后端
+    participant FE as 前端页面
+    participant U as 用户
+
+    OS->>BE: clash://install-config?...
+    BE->>BE: 解析校验后入队 (最多 8 条)
+    BE-->>FE: deep-link 事件 (无载荷)
+    FE->>BE: take_pending_deep_links
+    BE-->>FE: 待处理链接
+    FE->>U: 确认对话框
+    U->>FE: 确认导入
+    FE->>BE: 下载订阅
+```
+
+- 冷启动或页面尚未就绪时到达的链接不会丢失，页面就绪后主动拉取
+- 每条链接导入前都需用户确认
+- 第二个实例启动时，链接经单实例插件转发给已运行的实例
 
 ### 安全设计
 
-- **URL 解析**：使用 `url::Url::parse()` 而非字符串匹配，防止 scheme 注入
-- **协议白名单**：仅接受 `clash://` scheme，订阅 URL 仅允许 `http(s)://`
-- **路径遍历防护**：name 参数拒绝 `.` `/` `\` `\0` `\n` `\r` 及 Windows 保留字符 `< > : " | ? *`
-- **Windows 保留设备名**：CON/PRN/AUX/NUL/COM1-9/LPT1-9 自动加 `_` 前缀，防止跨平台文件名问题
-- **尾部空格清理**：Windows 文件名不允许尾部空格，统一清理
-- **输入截断**：URL 2048 字符、name 128 字符硬性上限
-- **快照测试**：7 个 insta 快照测试覆盖正常/异常路径、路径遍历、保留设备名、危险字符、长名称、尾部空格
+- **URL 解析**：使用 `url::Url::parse()`，防止 scheme 注入
+- **协议白名单**：仅 `clash://`；订阅 URL 仅 `http(s)://`
+- **路径遍历防护**：name 拒绝 `.` `/` `\` `\0` `\n` `\r` 及 `< > : " | ? *`
+- **输入截断**：URL 2048、name 128 字符硬上限
+- **快照测试**：insta 快照覆盖正常/异常路径、路径遍历、保留设备名、危险字符、长名称与尾部空格
 
 ---
 
 ## 全局快捷键
 
-Zephyr 支持自定义全局快捷键，即使应用在后台也能响应。
-
-### 功能特性
+基于 `tauri-plugin-global-shortcut`，应用在后台时也能响应。
 
 | 功能 | 说明 |
 |------|------|
-| **自定义快捷键** | 用户可为不同操作绑定全局快捷键 |
-| **平台感知显示** | 根据操作系统显示对应的修饰键（macOS: ⌘ / Windows: Ctrl） |
-| **快捷键录制** | 支持录制模式——用户按下组合键自动识别并填入 |
-| **数量限制** | 最多 20 个快捷键 |
-| **输入验证** | action 最大 64 字符、accelerator 最大 128 字符 |
-| **速率限制** | 注册/注销操作 500ms 冷却，防止滥用 |
+| **自定义快捷键** | 为不同操作绑定全局快捷键 |
+| **平台感知显示** | macOS 显示 ⌘，Windows/Linux 显示 Ctrl |
+| **快捷键录制** | 按下组合键自动识别并填入 |
+| **数量限制** | 最多 20 个 |
+| **输入验证** | action ≤ 64 字符，accelerator ≤ 128 字符 |
+| **速率限制** | 注册/注销 500ms 冷却 |
+
+快捷键触发的结果在窗口不可见时以系统通知告知，否则使用应用内提示。
 
 ---
 
-## 系统通知
+## 通知与提示
 
-Zephyr 使用操作系统原生通知替代应用内弹窗，提供更自然的用户体验。
+### 应用内提示 (Toast)
 
-### 功能特性
-
-| 功能 | 说明 |
+| 特性 | 说明 |
 |------|------|
-| **原生通知** | 使用 `tauri-plugin-notification` 发送 OS 级通知 |
-| **通知队列** | 最多 5 个同时通知，优先级排序（error > warning > info > success） |
-| **输入截断** | title 128 字符、body 1024 字符 |
-| **速率限制** | 1 秒冷却，防止通知轰炸 |
-| **单例模式** | 使用 `id(1)` 确保同一时间只有一个通知 |
+| **级别** | `info` / `success` / `warning` / `error` |
+| **显示时长** | 有标题 3.5 秒，无标题 2.5 秒，常驻型 7 秒 |
+| **悬停暂停** | 鼠标悬停时暂停倒计时 |
+| **队列** | 最多 5 条排队，按优先级排序 |
+
+确认对话框同样排队显示，多个确认请求依次弹出而不会互相覆盖。
+
+### 系统通知
+
+`send_notification` 命令通过 `tauri-plugin-notification` 发送 OS 原生通知：标题截断 128 字符、正文 1024 字符，使用固定 `id(1)` 保持单条，1 秒限流。主要用于窗口不可见时的场景，例如内核启动失败、更新检查结果、全局快捷键反馈；发送失败时回退为应用内提示。
 
 ---
 
-## 客户端自动更新
+## 更新 (v2.5.0)
 
-Zephyr 支持客户端自动更新检查，启动时静默检查并在有新版本时通知用户。
+内核与客户端更新统一在更新对话框（`ui/update-dialog.js`）中完成。
 
-### 更新流程
+### 更新对话框状态
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'sequence': {'messageAlign': 'center'}}}%%
-sequenceDiagram
-    participant App as Zephyr 启动
-    participant API as GitHub API
-    participant User as 用户
-
-    App->>API: GET /repos/.../releases/latest
-    API-->>App: { tag_name, assets, body }
-    App->>App: 比较版本号
-    alt 有新版本
-        App->>User: 显示更新通知（含 Markdown Release Notes）
-        User->>App: 点击"更新"
-        App->>API: 下载安装包（SHA256 校验）
-        API-->>App: 安装包文件
-        App->>User: 打开安装包（系统默认程序）
-    else 已是最新
-        App-->>App: 静默跳过
-    end
+%%{init: {'themeVariables': {'fontSize': '9px'}}}%%
+stateDiagram-v2
+    state "检查中" as Checking
+    state "已是最新" as UpToDate
+    state "有可用更新" as Available
+    state "安装中" as Installing
+    state "完成" as Done
+    state "失败" as Failed
+    [*] --> Checking
+    Checking --> UpToDate
+    Checking --> Available
+    Checking --> Failed
+    Available --> Installing: 用户确认
+    Installing --> Done
+    Installing --> Failed
+    Failed --> Checking: 重试
+    UpToDate --> [*]
+    Done --> [*]
 ```
 
-### 安全设计
+- **发行说明**：「有可用更新」状态显示 Release Notes，经安全的 Markdown 渲染（内容先转义）
+- **安装顺序**：内核与客户端同时有更新时，先安装内核
+- **便携版**：客户端更新改为跳转 Releases 页面；内核更新照常在应用内完成
+- **更新保持**：安装期间持有页面（`end_update_hold` 结束），轻量模式下页面也不会被销毁
+- **下载路径**：先直连，失败时回退为经由 Zephyr 管理的内核代理下载
+- **自动检查**：`auto_update`（内核）/ `auto_update_client`（客户端）开启后，启动 5 秒后检查并通知，**不会自动安装**
+- **双源检查**：同时请求 GitHub REST API 与 Atom Feed，`tokio::select!` 取先成功者
 
-- **复用安全基础设施**：复用 `build_github_client()`（User-Agent + DNS pinning）和 `download_release_asset()`（大小限制 + SHA256 校验 + Zip Slip 防护）
-- **临时目录下载**：安装包下载到 `zephyr_update_{uuid}` 临时目录
-- **并发防护**：前端 `_updateCheckInProgress` 标志防止重复检查
-- **Markdown 安全**：Release Notes 通过内置 Markdown 渲染器转换，所有内容经过 `escapeHtml` 转义
+### 内核更新
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+flowchart TD
+    A[用户确认安装] --> B[按平台与 CPU 选择资产<br/>Windows .zip / 其他 .gz]
+    B --> C[从可信域名下载]
+    C --> D{SHA-256 校验通过?}
+    D -->|否| E[删除文件并报错]
+    D -->|是| F[解压新二进制]
+    F --> G[停止当前内核]
+    G --> H[备份旧二进制]
+    H --> I[原子重命名替换]
+    I --> J[启动新内核]
+    J --> K{健康检查通过?}
+    K -->|是| L[完成，显示新版本]
+    K -->|否| M[用备份回滚并报错]
+
+    style C fill:#3B82F6,stroke:#2563EB,color:#fff
+    style I fill:#F59E0B,stroke:#D97706,color:#fff
+    style L fill:#10B981,stroke:#059669,color:#fff
+    style E fill:#991B1B,color:#fff
+    style M fill:#991B1B,color:#fff
+```
+
+### 客户端更新
+
+- 安装包下载到 `zephyr_update_{uuid}` 临时目录
+- **必须同时通过 SHA-256 与 Minisign（Ed25519）签名验证**；公钥内置于 `minisign_verify.rs`，`.minisig` 文件限 4KB；任一失败即删除安装包并报错
+- 复用 `build_github_client()`（User-Agent + DNS pinning）与 `download_release_asset()`（大小限制 + 校验 + Zip Slip 防护）
 
 ---
 
 ## Prism Engine
 
-Zephyr 集成了 **Clash Prism Engine**，一个基于 `.prism.yaml` 声明式配置的规则引擎/插件系统。通过 5 个独立的 `clash-prism-*` crate 实现模块化架构。
+Zephyr 集成了 **Clash Prism Engine**，一个基于 `.prism.yaml` 声明式配置的规则引擎/插件系统，由 5 个独立的 `clash-prism-*` crate 组成。
 
 ### 核心能力
 
 | 功能 | 说明 |
 |------|------|
-| **声明式规则引擎** | 通过 `.prism.yaml` 文件声明规则，支持条件匹配、变量模板、规则分组 |
-| **规则库** | 内置规则库管理（CRUD），支持从 URL 订阅导入，自动 YAML 安全清洗 |
-| **插件系统** | JavaScript 插件加载/卸载/调用，支持插件级沙箱权限控制 |
-| **脚本沙箱** | 完整的 JavaScript 沙箱运行时，九维资源限制（执行时间/内存/输出/日志/脚本大小/字符串长度/循环/递归） |
-| **智能路由** | 基于节点测试历史的自动选择，支持延迟/速度/稳定性多维评估 |
-| **自动故障转移** | 已集成到代理测试流水线，当前节点连续失败时自动切换至最优候选节点；支持并发锁防重入、嵌套组解析、延迟历史评估、中止信号感知 |
-| **配置热重载** | 通过 Mihomo REST API 实现配置无缝热重载 |
-| **速率限制** | 两套独立限流：原有命令（固定冷却时间）+ Prism 命令（滑动窗口：script_execute 10次/10s、rule_import_url 5次/10s） |
-| **Smart Score 限流** | v2.2.3 新增：Smart Score IPC 并发限制为 2，避免测速期间密集 invoke 导致 UI 卡顿 |
-| **配置验证** | 通过 `mihomo -t -f` 验证配置有效性，应用前预检 |
-| **WiFi SSID 条件** | `__when__.ssid` 条件支持当前 WiFi SSID 检测（Windows/macOS/Linux 平台相关命令 + 4s TTL 缓存），断网时缓存 `None` 避免重复 spawn 子进程；集成到 NetworkChangeCoordinator，网络切换时自动重新编译并应用 |
-| **网络切换协调器** | NetworkChangeCoordinator 自动检测 Wi-Fi/网络切换并应用正确配置：Windows `NotifyAddrChange` + 全平台回退轮询、2s 去抖动、单飞行状态机、fail-closed 协议验证（HTTP 2xx + ACK 双确认） |
-| **沙盒边界验证** | `script_set_limits` 强制执行资源边界（执行时间 100ms–300s、内存 1MB–512MB、循环 1K–10M、递归 8–512），权限提升时 emit `PRISM_SANDBOX_CHANGED`（3007）WARN |
+| **声明式规则引擎** | `.prism.yaml` 声明规则，支持条件匹配、变量模板、规则分组 |
+| **规则库** | 规则文件管理，见 [规则库](#规则库-v250) |
+| **插件系统** | JavaScript 插件加载/卸载/调用，插件级沙箱权限控制 |
+| **脚本沙箱** | 完整的 JavaScript 沙箱运行时，多维资源限制（执行时间/内存/输出/日志/脚本大小/字符串长度/循环/递归） |
+| **智能路由** | 基于节点测试历史的评分，见 [自动切换与定时测速](#自动切换与定时测速-v250) |
+| **配置热重载** | `PUT /configs?force=true` 携带 `run_config.yaml` 路径 |
+| **速率限制** | 滑动窗口：`script_execute` 10 次/10s、`rule_import_url` 5 次/10s；Smart Score IPC 并发上限 2 |
+| **配置验证** | 应用前通过 `mihomo -t -f` 预检 |
+| **YAML 覆写清洗** | Prism YAML 覆写同样经过危险键与控制面键清洗 |
+| **WiFi SSID 条件** | `__when__.ssid` 按当前 WiFi 应用不同规则 |
+| **网络切换协调器** | 自动检测网络切换并重新编译应用配置 |
+| **沙盒边界验证** | `script_set_limits` 强制边界（执行时间 100ms–300s、内存 1MB–512MB、循环 1K–10M、递归 8–512），权限提升时发出 `PRISM_SANDBOX_CHANGED`（3007）警告 |
 
 ### WiFi SSID 条件
 
-`__when__.ssid` 条件检测当前连接的 WiFi 网络名称，实现按网络环境自动应用不同规则。
+- **平台检测**：`netsh` / `networksetup` / `iwconfig` 获取当前 SSID
+- **缓存**：4 秒 TTL（含 `None` 结果），断网时不会反复 spawn 子进程
+- **解析**：跳过 BSSID 行，仅匹配 `SSID` 前缀
+- **联动**：集成到 NetworkChangeCoordinator，网络切换时自动重新编译
 
-- **平台检测**：Windows/macOS/Linux 各平台相关命令检测当前连接的 WiFi SSID（`netsh` / `networksetup` / `iwconfig`）
-- **SSID 缓存**：4 秒 TTL 缓存（含 `None` 结果），避免每次 patch 编译都 spawn 子进程；断网时缓存 `None` 避免重复 spawn
-- **解析**：跳过 BSSID 行，仅匹配 "SSID" 前缀
-- **网络切换联动**：SSID 检测现已集成到 NetworkChangeCoordinator，网络切换时自动重新编译并应用 Prism 配置
-- Source: `apps/desktop/src-tauri/src/network_coordinator/detector.rs`（#1200, #1364）
+### 网络切换协调器
+
+NetworkChangeCoordinator：Windows 使用 `NotifyAddrChange`，全平台另有回退轮询；2 秒去抖动；单飞行状态机；fail-closed 验证（HTTP 2xx + ACK 双确认）。
 
 ### 技术架构
 
 ```mermaid
-%%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
+%%{init: {'themeVariables': {'fontSize': '9px'}}}%%
 graph TB
     subgraph Crates["clash-prism-* Crates"]
-        CORE["clash-prism-core 0.1.5<br/>配置解析 + 规则引擎"]
-        EXT["clash-prism-extension 0.1.9<br/>扩展 + Watcher"]
-        PLUGIN["clash-prism-plugin 0.1.1<br/>插件加载器"]
-        SCRIPT["clash-prism-script 0.1.3<br/>脚本沙箱运行时"]
-        SMART["clash-prism-smart 0.1.1<br/>智能节点选择"]
+        CORE["clash-prism-core<br/>配置解析 + 规则引擎"]
+        EXT["clash-prism-extension<br/>扩展 + Watcher"]
+        PLUGIN["clash-prism-plugin<br/>插件加载器"]
+        SCRIPT["clash-prism-script<br/>脚本沙箱运行时"]
+        SMART["clash-prism-smart<br/>智能节点选择"]
     end
 
     subgraph ZephyrPrism["Zephyr 集成层"]
         HOST["host.rs<br/>PrismHost trait 桥接"]
         CMDS["prism/ 子模块<br/>95 个 Tauri Commands"]
-        TESTS["prism_tests.rs<br/>119 个单元测试"]
+        TESTS["prism_tests.rs<br/>121 个测试"]
     end
 
     subgraph Frontend["前端"]
-        PRISM_UI["ui/prism.js<br/>Engine 控制层"]
-        RULE_LIB["ui/rule-library.js<br/>规则库管理"]
-        PLUGINS["ui/plugins.js<br/>插件管理"]
-        EDITOR["ui/editor/<br/>CodeMirror 6 编辑器"]
+        PRISM_UI["ui/prism.js"]
+        RULE_LIB["ui/rule-library.js"]
+        PLUGINS["ui/plugins.js"]
+        EDITOR["ui/editor/<br/>CodeMirror 6"]
     end
 
     CORE --> EXT
@@ -1883,34 +1491,30 @@ graph TB
     EXT --> SMART
     HOST --> EXT
     CMDS --> HOST
-    PRISM_UI -->|"invoke"| CMDS
-    RULE_LIB -->|"invoke"| CMDS
-    PLUGINS -->|"invoke"| CMDS
+    PRISM_UI -->|invoke| CMDS
+    RULE_LIB -->|invoke| CMDS
+    PLUGINS -->|invoke| CMDS
 ```
 
 ### 安全设计
 
 | 安全措施 | 实现 |
 |---------|------|
-| **文件名净化** | `sanitize_filename` — URL 解码 + 拒绝 `/ \ .. \0` + `sanitize_base_filename` |
-| **输入大小限制** | `check_input_size` — 10MB 硬上限 |
-| **插件 ID 验证** | `validate_plugin_id` — URL 解码 + 128 字符 + 路径分隔符拒绝 |
-| **YAML 清洗** | `remove_dangerous_keys` — 导入规则时剥离危险 key |
+| **文件名净化** | `sanitize_filename` — URL 解码 + 拒绝 `/ \ .. \0` |
+| **输入大小限制** | `check_input_size` — 10MB 上限 |
+| **名称长度** | 名称最长 1,024 字节 |
+| **插件 ID 验证** | `validate_plugin_id` — URL 解码 + 128 字符 + 拒绝路径分隔符 |
+| **YAML 清洗** | 导入规则与 YAML 覆写时剥离危险键与控制面键 |
 | **沙箱默认安全** | `SandboxConfig::strict()` — network/filesystem/child_process/workers 全部关闭 |
-| **资源限制** | `ScriptLimits` — 执行时间/内存/输出/日志/脚本大小/字符串/循环/递归 九维限制 |
-| **配置验证** | `validate_config` — 通过 `mihomo -t -f` 验证 |
 | **URL 验证** | `validate_subscription_url_with_ip` — DNS 解析 + IP pinning |
-| **文件大小限制** | `MAX_RESPONSE_SIZE` — 读取文件大小检查 |
 
 ---
 
 ## 覆写系统 (v2.3.0)
 
-v2.3.0 新增完整的配置覆写系统，支持两种格式：
+配置覆写支持两种格式。
 
 ### Prism DSL（声明式）
-
-YAML 格式，适合简单的规则注入、字段覆盖、节点过滤：
 
 ```yaml
 # 作用域：仅 SubA 和 SubB
@@ -1931,11 +1535,10 @@ dns:
 
 ### JavaScript 脚本（命令式）
 
-QuickJS 沙箱执行，适合复杂逻辑（动态分组、条件判断、链式代理注入）：
+QuickJS 沙箱执行，适合动态分组、条件判断、链式代理注入等复杂逻辑：
 
 ```javascript
 function main(config) {
-    // 修改配置并返回
     config['mixed-port'] = 7890;
     return config;
 }
@@ -1949,135 +1552,145 @@ Prism Patches → JS 覆写（按 order 排序）→ 写回 run_config → 热�
 
 ### 功能
 
-- CRUD：创建、读取、更新、删除覆写
-- 作用域：全局或指定订阅（`__when__.profile`）
-- 远程覆写：从 URL 下载脚本，通过代理访问
-- 导入导出：JSON 格式批量导入导出
-- 持久化：`{app_data}/prism/overrides/` 目录
+- **CRUD** 与**作用域**（全局或 `__when__.profile` 指定订阅）
+- **远程覆写**：通过链接对话框输入 URL 导入
+- **导入导出**：JSON 批量导入导出
+- **失败指示**：每个覆写记录 `lastError`，执行失败时状态显示为失败并给出错误信息
+- **仅保存**：可只保存不立即应用
+- **面包屑**：编辑器顶部显示路径，存在未保存修改时带标记
+- **持久化**：`{app_data}/prism/overrides/`
 
 ---
 
 ## 全局用户偏好 (v2.3.0)
 
-v2.3.0 将分散在 `localStorage` 和 YAML profile 中的全局偏好统一迁移到后端 `settings.json`，通过 `patch_settings` 命令原子更新，在运行时注入到配置中覆盖 YAML 默认值。
-
-涵盖字段：`mode`、`tun_enabled`、`mixed_port`、`socks_port`、`ipv6`、`allow_lan`、`unified_delay`、`dns_rewrite_enabled`、`theme_mode`、`app_opacity` 等。
+全局偏好统一保存在后端 `settings.json`，通过 `patch_settings` 原子更新，并在运行时注入配置、覆盖 YAML 默认值。涵盖 `mode`、`tun_enabled`、`mixed_port`、`socks_port`、`ipv6`、`allow_lan`、`unified_delay`、`dns_rewrite_enabled`、`theme_mode`、`app_opacity`、`home_page_mode` 等。
 
 ### Smart State 异步持久化
 
-v2.3.0 重写了 Smart State 持久化层，基于 WAL (Write-Ahead Log) 模式，使用 DashMap 无锁并发读取 + mpsc channel 异步处理持久化，IPC 非阻塞，崩溃可恢复。
+基于 WAL 模式：DashMap 无锁并发读取 + mpsc channel 异步持久化，IPC 非阻塞，崩溃可恢复。
 
-### 单实例检测
+### 单实例
 
-Release 构建启用 `tauri-plugin-single-instance`，第二个实例启动时自动聚焦已有窗口并转发 `clash://` 深度链接。
+`tauri-plugin-single-instance` 确保同时只运行一个实例：第二次启动会聚焦已有窗口并转发 `clash://` 链接；Windows 提权实例运行时，普通启动会被转发给提权实例。
 
 ---
 
 ## 后端事件系统 (v2.3.1)
 
-v2.3.1 新增统一的后端事件系统，替代散落在各 Rust 模块中的 `eprintln!`/`println!` 调用。
+统一的后端事件系统替代散落的 `eprintln!`/`println!`。
 
 ### 架构
 
 | 组件 | 文件 | 说明 |
 |------|------|------|
-| **事件定义** | `backend_event.rs` | `BackendEvent` 结构体 + 4 级日志 + 11 模块 + 87 错误码 |
-| **前端监听** | `backend-events.js` (198 行) | 监听 `backend-event` + `prism-event`，缓冲 500 条，Fatal/Error 自动 Toast |
+| **事件定义** | `backend_event.rs` | `BackendEvent` 结构体 + 4 级日志 + 11 模块 + 97 错误码 |
+| **前端监听** | `backend-events.js` | 监听 `backend-event` + `prism-event`，缓冲事件，Fatal/Error 自动提示 |
+
+后端共向前端发出 15 种事件，包括 `core-restarted-after-resume`（休眠恢复后重启内核）与无载荷的 deep-link 通知（页面随后从队列拉取）。
 
 ### 事件模型
 
-- **4 个日志级别**：Fatal / Error / Warn / Info
-- **11 个模块**：Core、Subscription、Prism、Config、Plugin、System、Updater、Override、Rule、Smart、Frontend（v2.4.3 新增）
-- **87 个错误码**：按模块分段（Core 1000-1999、Subscription 2000-2999、Prism 3000-3999、Config 4000-4999、Plugin 5000-5999、System 6000-6999、Updater 7000-7999、Override 8000-8999、Rule 9000-9999、Smart 10000-10999、Frontend 11000-11999），含订阅下载细粒度诊断码（2007-2016）、配置加密/解密错误码（4006-4013）、WebView2 崩溃恢复码（6006-6021）、系统休眠恢复码（6019-6021）、前端日志转发码（11001-11004）
+- **4 个级别**：Fatal / Error / Warn / Info
+- **11 个模块**：Core、Subscription、Prism、Config、Plugin、System、Updater、Override、Rule、Smart、Frontend
+- **97 个错误码**：按模块分段（Core 1000+、Subscription 2000+、Prism 3000+、Config 4000+、Plugin 5000+、System 6000+、Updater 7000+、Override 8000+、Rule 9000+、Smart 10000+、Frontend 11000+）
 
-### 前端日志转发 (v2.4.3)
+| 错误码 | 含义 |
+|--------|------|
+| 1012–1014 | GLOBAL 组切换与恢复 |
+| 2007–2016 | 订阅下载细粒度诊断 |
+| 4006–4013 | 配置加密/解密 |
+| 4015 | `CONFIG_WRITE_FAILED` 配置写入失败 |
+| 6006–6021 | WebView2 崩溃恢复与系统休眠恢复 |
+| 6025–6026 | Windows 提权重启 |
+| 11001–11004 | 前端日志转发 |
 
-v2.4.3 引入前端日志转发管道，将前端 console 错误、Toast 通知、未捕获异常、未处理 Promise rejection 上报到后端 App Log。
+### 前端日志转发
 
-- **后端**：`backend_event.rs` 新增 `BackendModule::Frontend` 模块 + `write_frontend_log()`（4 个错误码 11001-11004）+ 全局 `window.onerror` / `unhandledrejection` 捕获
-- **前端**：`frontend-log.js` 轻量转发层——fire-and-forget 不阻塞 UI、限流（50 非错误 + 100 错误每 5s、内容哈希去重）、零循环依赖（直接访问 `__TAURI_INTERNALS__` 绕过 api.js→logger.js 循环）
-- **反馈环防护**：`backend-events.js` 对 Frontend 模块事件跳过 Toast 通知，防止"前端错误→后端→前端 Toast→后端日志→…"无限循环
-- **消息上限**：前端截断 16 KiB，后端 UTF-8 安全截断
+前端 console 错误、Toast、未捕获异常与未处理的 Promise rejection 上报到后端应用日志：
+
+- `frontend-log.js` fire-and-forget，不阻塞 UI；限流（每 5 秒 50 条非错误 + 100 条错误）+ 内容哈希去重
+- Frontend 模块事件不再触发 Toast，避免反馈循环
+- 前端截断 16 KiB，后端 UTF-8 安全截断
 
 ### 路径脱敏
 
-`redact_error_message()` 将 `core_dir` 和 `profiles_dir` 替换为 `[CORE_DIR]` / `[PROFILES_DIR]` 占位符，支持正斜杠、反斜杠、转义反斜杠三种路径风格，大小写不敏感匹配。
-
-### 前端事件分发
-
-`emit_to_main()` 通过直接 `eval()` 注入 JS 绕过 Tauri 的 `emit_js_filter` 管道，解决 `withGlobalTauri: false` 配置下事件无法分发的问题。
+`redact_error_message()` 将 `core_dir` 和 `profiles_dir` 替换为 `[CORE_DIR]` / `[PROFILES_DIR]`，支持正斜杠、反斜杠与转义反斜杠，大小写不敏感。
 
 ### 便利宏
 
 ```rust
 emit_error!(Core, CORE_START_FAILED, "mihomo failed to start: {e}");
-emit_warn!(Subscription, SUB_UPDATE_TIMEOUT, "Timeout updating {name}");
-emit_info!(Subscription, SUB_UPDATE_SUCCESS, "Updated {name}");
 ```
 
 ---
 
-## Console 控制台首页 (v2.4.3)
+## 设置页 (v2.5.0)
 
-v2.4.3 新增信息密集的 **Console 控制台风格首页仪表盘**，替代精简首页并接入真实后端数据。
+### 分区
 
-- **KPI 卡片栏（5 张）**：下载/上传速度（含峰值）、总流量（↓↑ 明细）、活跃连接数（TCP/UDP 拆分）、节点延迟（快/中/慢徽章）
-- **实时流量趋势图**：订阅后台 `TRAFFIC_UPDATE` 实时绘制
-- **实时连接列表**：可排序（多种排序模式）、显示进程/目标
-- **节点卡片 + 快捷控制**：模式切换（规则/全局/直连）、节点选择器、一键切换节点、点击复制主机
-- **订阅用量面板 + 最近日志面板**
-- **头部**：显示核心真实运行时长（mihomo uptime）与版本号；支持最小/控制台视图切换
-- **设置项**：新增 `home_page_mode`（`minimal` / `console`），默认 minimal
-- **集成**：`main.js` 中 console 模式启动时 `switchPage('console')` 并预初始化 DOM 避免闪现；`activateConsole()` 惰性初始化并启动轮询（uptime 1s、连接 2s），`deactivateConsole()` 停止定时器；`navigation.js` 新增 `navigateTo()` 归一化 home→console
-- Source: `apps/desktop/src/ui/console-home.js`、`main.js`、`navigation.js`（#1146）
+设置页分为 7 个分区，另有独立的「高级配置」页面：
+
+| 分区 | 主要内容 |
+|------|---------|
+| 外观 | 语言、主题模式、主题色、不透明度、UI 缩放、首页视图（精简 / 控制台） |
+| 通用 | 最小化到托盘、开机自启、静默启动、轻量模式、全局快捷键 |
+| 代理 | 故障转移、节点评分与参数、定时测速、隐藏超时节点、统一延迟、高级配置入口 |
+| 网络 | 端口设置、局域网连接、IPv6、DNS 覆写、复制代理环境变量、端口转发、网络优化、UWP 环回免除（Windows） |
+| 订阅与规则 | 订阅客户端伪装（UA）、规则库自动应用与文件管理、Geo 数据更新 |
+| 数据与安全 | 备份与恢复、配置加密、配置文件夹、日志设置与导出 |
+| 关于 | 版本信息与检查更新、自动检查更新、第三方许可、GitHub 主页、恢复默认设置 |
+
+TUN 开关不在设置页，统一在首页/模式控制区域切换。
+
+### 分区导航与搜索
+
+`ui/settings-nav.js` 提供分区索引栏（点击跳转到对应分区）与设置搜索（按名称查找并定位设置项）。
+
+### 恢复默认设置
+
+位于「关于」分区。确认对话框会分别列出将被重置的内容与会被保留的内容，由用户确认后执行。
+
+### 第三方许可
+
+「关于」分区内置第三方许可查看器（`get_third_party_licenses`），无需离开应用即可浏览依赖的许可证文本。
+
+---
 
 ## 国际化与 RTL (v2.4.3)
 
-v2.4.3 引入完整的国际化（i18n）与 RTL（从右到左）布局基础设施，语言从 4 种扩展至 **14 种**。
+支持 **14 种语言**，每种约 1,020 个翻译键。
 
-### 完整 RTL 基础设施（#1165）
+### RTL 基础设施
 
-- **CSS 逻辑属性迁移**：物理属性（`margin-left`/`padding-right` 等）全面迁移为逻辑属性（`margin-inline`、`padding-inline`、`inset-inline`、`text-align:end`）
-- **RTL 变量**：引入 `--rtl-sign` / `--scroll-fade-dir` CSS 变量，`:root[dir=rtl]` 正确级联
-- **动画适配**：iOS 开关、模式滑块、shimmer、文本滚动动画均使用 `var(--rtl-sign)` 实现方向反转
-- **安全网规则**：`rtl-flip`、代码编辑器 LTR 锁定、日志面板 LTR 锁定
-- **JS 适配**：14 个模块批量迁移物理 UnoCSS 类；5 处模式滑块 `translateX` 用 `var(--rtl-sign)`；上下文菜单 RTL 感知定位（坐标镜像）
-- **工具函数**：`getDirection()` 和 `getRTLSign()`
-- **测试**：6 个新 RTL 工具函数测试，全部 428 个测试通过
+- **CSS 逻辑属性**：`margin-inline`、`padding-inline`、`inset-inline`、`text-align: end` 替代物理属性
+- **RTL 变量**：`--rtl-sign` / `--scroll-fade-dir`，`:root[dir=rtl]` 级联
+- **动画适配**：开关、模式滑块、shimmer、文本滚动均用 `var(--rtl-sign)` 反转方向
+- **LTR 锁定**：代码编辑器与日志面板始终 LTR
+- **上下文菜单**：RTL 下坐标镜像定位
+- **工具函数**：`getDirection()`、`getRTLSign()`
 
-### 新增 10 种语言（726 键/语言）
+### 语言列表
 
-| PR | 新增语言 |
-|----|---------|
-| [#1170](https://github.com/Juwan-Hwang/Zephyr/pull/1170) | 俄语、西班牙语、波斯语、土库曼语 |
-| [#1173](https://github.com/Juwan-Hwang/Zephyr/pull/1173) | 缅甸语、阿拉伯语、乌尔都语 |
-| [#1175](https://github.com/Juwan-Hwang/Zephyr/pull/1175) | 斯瓦希里语、土耳其语、越南语 |
-
-- 语言选择下拉窗口新增日语、韩语选项（#1149）
-- 修复 RTL 下 UI 缩放、i18n 动态文本、语言下拉 UX 及进度条 shimmer 溢出（#1193）
-- Source: `apps/desktop/src/i18n.js`、`styles.css`（#1170, #1173, #1175, #1149, #1193）
+| 代码 | 语言 | 代码 | 语言 |
+|------|------|------|------|
+| `zh` | 中文 | `tk` | 土库曼语 |
+| `en` | 英语 | `my` | 缅甸语 |
+| `ja` | 日语 | `ar` | 阿拉伯语（RTL） |
+| `ko` | 韩语 | `ur` | 乌尔都语（RTL） |
+| `ru` | 俄语 | `sw` | 斯瓦希里语 |
+| `es` | 西班牙语 | `tr` | 土耳其语 |
+| `fa` | 波斯语（RTL） | `vi` | 越南语 |
 
 ---
 
 ## 界面与体验
 
-Zephyr 的前端界面完全基于原生 JavaScript 与 Tailwind CSS 构建，不依赖任何前端框架，实现了极致轻量与高度定制化的视觉体验。
+前端基于原生 JavaScript + UnoCSS（presetWind4）构建，不依赖任何前端框架。
 
 ### 玻璃拟态设计
 
-全局采用 Glassmorphism（玻璃拟态）设计语言：
-
-```css
-/* 玻璃拟态核心样式 */
-.glass-card {
-  background: rgba(255, 255, 255, 0.02);  /* 半透明背景 */
-  backdrop-filter: blur(16px);               /* 背景模糊 */
-  -webkit-backdrop-filter: blur(16px);
-  border-radius: var(--radius-lg);           /* 大圆角 */
-  border: 1px solid var(--border-primary);
-  box-shadow: 0 4px 24px -8px rgba(0, 0, 0, 0.2);
-}
-```
+全局采用 Glassmorphism：半透明背景、`backdrop-filter` 模糊、细边框与柔和阴影，配合透明无边框窗口。
 
 ### 主题系统
 
@@ -2085,84 +1698,68 @@ Zephyr 的前端界面完全基于原生 JavaScript 与 Tailwind CSS 构建，�
 
 | 模式 | 说明 |
 |------|------|
-| 深色模式 | 深色背景 + 浅色文字，适合夜间使用 |
-| 浅色模式 | 浅色背景 + 深色文字，适合日间使用 |
-| Auto | 跟随系统主题自动切换 |
+| 深色 | 适合夜间使用 |
+| 浅色 | 适合日间使用 |
+| 自动 | 跟随系统主题 |
 
 #### 主题色
 
-提供 5 种预设主题色，同时支持通过取色器自定义任意颜色：
+4 种预设主题色，另支持自定义十六进制颜色：
 
-| 预设色 | 色值 | 视觉感受 |
-|--------|------|---------|
-| 薰衣草紫 | `#AF52DE` | 优雅、科技感 |
-| 海洋蓝 | `#007AFF` | 沉稳、专业 |
-| 翡翠绿 | `#34C759` | 自然、清新 |
-| 玫瑰红 | `#FF2D55` | 活力、热情 |
-| 琥珀橙 | `#FF9500` | 温暖、活力 |
-
-主题色通过 Style Dictionary Design Token 管道（primitive → semantic → component 三层）生成 CSS 自定义属性，支持深色/浅色自动切换。强调色变量 `--accent-primary` 全局生效，所有强调色元素（按钮、链接、选中态等）自动跟随切换。
-
-### iOS 风格 Toggle 开关
-
-内置三种尺寸的 iOS 风格 Toggle 开关组件：
-
-| 尺寸 | 适用场景 |
-|------|---------|
-| 小 (SM) | 列表项内嵌开关 |
-| 中 (MD) | 设置面板选项 |
-| 大 (LG) | 独立功能开关 |
-
-### 应用不透明度调节
-
-支持在 10% - 100% 范围内调节应用窗口不透明度，用户可根据个人偏好或桌面壁纸搭配调整透明度。
-
-### 节点名称滚动动画
-
-当节点名称过长超出容器宽度时，自动启用水平滚动动画：
-
-```css
-/* 节点名称滚动动画 */
-@keyframes text-scroll {
-  0% { transform: translateX(0); }
-  15% { transform: translateX(0); }
-  85% { transform: translateX(calc(-100% + 120px)); }
-  100% { transform: translateX(calc(-100% + 120px)); }
-}
-
-.group:hover .scrolling-text {
-  animation: text-scroll 4s linear infinite alternate;
-}
-
-.scrolling-text-container {
-  mask-image: linear-gradient(to right, black 80%, transparent 100%);
-}
-```
-
-通过 `mask-image` 渐变遮罩实现文字两端的淡出效果，滚动动画自然流畅。
-
-### 通知系统
-
-内置轻量级通知系统，支持四种通知级别。通知超时按是否有标题区分：有标题的通知 4 秒自动消失，无标题的通知 3 秒自动消失。
-
-| 级别 | 用途 |
+| 预设 | 色值 |
 |------|------|
-| `info` | 一般信息提示 |
-| `success` | 操作成功反馈 |
-| `warning` | 警告信息 |
-| `error` | 错误信息 |
+| 蓝（默认） | `#007AFF` |
+| 绿 | `#34C759` |
+| 橙 | `#FF9500` |
+| 粉 | `#FF2D55` |
 
-### 自定义下拉菜单
+主题色经 Style Dictionary Design Token 管道（primitive → semantic → component）生成 CSS 自定义属性，`--accent-primary` 全局生效。
 
-所有下拉菜单组件通过预定义的 DOM 容器元素挂载，避免被父容器的 `overflow: hidden` 裁切，确保在复杂布局中始终正确显示。
+### 应用不透明度
 
-### 无边框窗口
+滑块范围 10%–100%。
 
-| 平台 | 窗口样式 | 说明 |
-|------|---------|------|
-| Windows | 无边框 | 自定义标题栏，完全掌控窗口外观 |
-| macOS | 无边框 | 自定义标题栏，原生拖拽区域 |
-| Linux | 无边框 | 自定义标题栏，与 Windows/macOS 统一体验（v2.3.4 起） |
+### Design Token
+
+**圆角**（`packages/tokens/src/primitive.json`）：
+
+| Token | 值 | 典型用途 |
+|-------|-----|---------|
+| `radius.control` | 8px | 按钮、输入框 |
+| `radius.surface` | 12px | 卡片 |
+| `radius.md` | 16px | 中型容器 |
+| `radius.dropdown-option` | 18px | 下拉选项 |
+| `radius.overlay` | 24px | 模态框、下拉菜单、浮层 |
+| `radius.full` | 9999px | 圆形元素 |
+
+**动效时长**：
+
+| Token | 值 | 用途 |
+|-------|-----|------|
+| `time.micro` | 0.12s | 按下 / 悬停 |
+| `time.standard` | 0.2s | 展开 / 切换 |
+| `time.slow` | 0.32s | 大型面板 |
+
+### 导航栏微动效
+
+侧边栏图标采用 Draw-On 描绘动画（`pathLength=1` + `stroke-dashoffset`），每个页面有独立的动画；`is-active` / `is-leaving` 状态切换，`prefers-reduced-motion` 时禁用。
+
+### 组件系统
+
+- **按钮状态矩阵**：disabled（降低不透明度 + not-allowed）、loading（`aria-busy="true"` + spinner）
+- **统一表单控件** `.form-control`：`sm` / `md` / `lg` 尺寸 + `mono` 变体
+- **分段控件**：模式切换、UI 缩放等
+- **Status Dot / Latency Badge / Danger Zone**
+- **Status Ring**：SVG 圆形进度，用于 Geo 数据库与内核更新
+- **自定义下拉菜单**：挂载到独立容器，避免被 `overflow: hidden` 裁切
+
+### 国旗字体
+
+内置 Catrinity 子集国旗字体，节点名称中的国旗 emoji 在所有平台（包括默认不显示国旗 emoji 的 Windows）上一致渲染。
+
+### 品牌标识
+
+v2.5.0 启用新 Logo 与横排组合标（`icons/lockup.svg`、`icons/lockup-white.svg`）。
 
 ---
 
