@@ -555,9 +555,9 @@ flowchart TD
 
 | 平台 | Full / Lite | 便携版 |
 |------|-------------|--------|
-| Windows | `Zephyr_<版本>_{x64,arm64}-setup-{full,lite}.exe`<br/>`Zephyr_<版本>_{x64,arm64}_zh-CN-{full,lite}.msi` | `Zephyr_{x64,arm64}-portable.zip` |
-| macOS | `Zephyr_<版本>_{aarch64,x64}-{full,lite}.dmg` | — |
-| Linux | `Zephyr_<版本>_{amd64,aarch64}-{full,lite}.AppImage`<br/>`Zephyr_<版本>_{amd64,arm64}-{full,lite}.deb`<br/>`Zephyr-<版本>-1.{x86_64,aarch64}-{full,lite}.rpm` | `Zephyr-linux-{x64,arm64}-portable.tar.gz` |
+| Windows | `Zephyr_<版本>_windows-{x86_64,aarch64}-setup-{full,lite}.exe`<br/>`Zephyr_<版本>_windows-{x86_64,aarch64}_zh-CN-{full,lite}.msi` | `Zephyr_{x64,arm64}-portable.zip` |
+| macOS | `Zephyr_<版本>_macos-{x86_64,aarch64}-{full,lite}.dmg` | — |
+| Linux | `Zephyr_<版本>_{amd64,aarch64}-{full,lite}.AppImage`<br/>`Zephyr_<版本>_linux-{x86_64,aarch64}-{full,lite}.deb`<br/>`Zephyr-<版本>-1.{x86_64,aarch64}-{full,lite}.rpm` | `Zephyr-linux-{x64,arm64}-portable.tar.gz` |
 | 通用 | 每个文件对应一个 `.minisig`；SBOM `v<版本>.cdx.json` | |
 
 ---
