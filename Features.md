@@ -1,6 +1,6 @@
 # 功能特性
 
-> Zephyr 提供了一套完整的代理管理功能集，涵盖实时流量监控、智能节点选择、高级安全防护与跨平台适配。本文档描述 **v2.5.0** 的功能实现，并通过 Mermaid 图表直观展示数据流与处理逻辑。标注 `(v2.5.0)` 的章节为该版本新增功能。
+> Zephyr 提供了一套完整的代理管理功能集，涵盖实时流量监控、智能节点选择、高级安全防护与跨平台适配。本文档描述 **v2.6.0** 的功能实现，并通过 Mermaid 图表直观展示数据流与处理逻辑。章节标题中的版本号表示该功能新增或重做于哪个版本，标注 `(v2.6.0)` 的章节为本版本新增或重做的功能。
 
 ---
 
@@ -8,13 +8,15 @@
 
 - [实时流量监控](#实时流量监控)
 - [Core 生命周期](#core-生命周期)
-- [首页 (v2.5.0)](#首页-v250)
+- [首页 (v2.6.0)](#首页-v260)
 - [智能节点选择](#智能节点选择)
 - [订阅管理](#订阅管理)
 - [TUN 虚拟网卡](#tun-虚拟网卡)
 - [安全设计](#安全设计)
 - [配置热重载](#配置热重载)
 - [快速延迟测试](#快速延迟测试)
+- [下载测速 (v2.6.0)](#下载测速-v260)
+- [出口 IP 与节点详情 (v2.6.0)](#出口-ip-与节点详情-v260)
 - [自动切换与定时测速 (v2.5.0)](#自动切换与定时测速-v250)
 - [多种运行模式](#多种运行模式)
 - [跨平台支持](#跨平台支持)
@@ -195,33 +197,37 @@ SIGTERM（进程组）→ 最多等待 500ms → SIGKILL
 
 ### 系统休眠恢复
 
-系统从睡眠唤醒后（`RunEvent::Resumed`），后端以 3 次 TCP 探测（每次 2s 超时、间隔 1s）检查内核 API；探测失败则以最近一次配置与自定义参数重启内核，并发出 `core-restarted-after-resume` 事件通知前端刷新。
+系统从睡眠唤醒后（`RunEvent::Resumed`），后端以带认证的 `GET /version` 探测内核 API（`core_api_answers`，最多 3 次，每次最长 6 秒，间隔 1 秒，可识别仍接受连接但已卡死的内核）；探测失败则以最近一次配置与自定义参数重启内核，并发出 `core-restarted-after-resume` 事件通知前端刷新。
 
 ---
 
-## 首页 (v2.5.0)
+## 首页 (v2.6.0)
 
 首页有两种视图，由设置项 `home_page_mode` 控制：`minimal`（默认）与 `console`。
 
-### 精简首页统计条
+### 精简首页
 
-精简首页顶部为一条极简统计条（`ui/home-stats.js`，每 2 秒轮询）：
+精简首页（`index.html` + `ui/home-stats.js`、`ui/home-profile.js`、`ui/home-node-picker.js`，每 2 秒轮询）自上而下为：
 
-| 指标 | 说明 |
+| 区域 | 说明 |
 |------|------|
-| 总流量 | 本次运行累计的下载/上传总量 |
-| 活跃连接 | 当前连接数，附 TCP / UDP 拆分 |
-| 节点延迟 | 当前所选节点的延迟 |
+| **开关条** | 顶部一排开关：系统代理、模式、TUN |
+| **配置菜单** | 左上角，列出各配置及其用量（已用 / 总量 · 剩余天数）；切换配置与托盘菜单中的切换相同 |
+| **连接数** | 右上角显示当前连接数，点击进入连接页 |
+| **流量卡片** | 下载 / 上传两个实时速度，以及「已下载 / 已上传」总量（取自内核的 `downloadTotal` / `uploadTotal`） |
+| **节点条** | 国旗、节点名称与延迟；开启「显示 IP 地址」时多一行出口 IP（见 [出口 IP 与节点详情](#出口-ip-与节点详情-v260)）；下方「延迟较低」列表最多列出 5 个更快的节点（`MAX_ALTS`），会沿嵌套 Selector 组查找。点击节点条打开 [首页节点选择器](#首页节点选择器-v260) |
+
+旧版的三格统计条（总流量 / 活跃连接 / 节点延迟）已移除。
 
 ### Console 控制台首页
 
 信息密集的控制台风格仪表盘（`ui/console-home.js`）：
 
-- **KPI 卡片**：下载/上传速度（含峰值）、总流量（↓↑ 明细）、活跃连接数（TCP/UDP 拆分）、节点延迟（快/中/慢徽章）
+- **头部开关条**：与精简首页相同的系统代理 / 模式 / TUN 开关（原先显示的运行时长与版本号已移除）
+- **KPI 卡片（4 张）**：下载速度、上传速度（各含峰值与迷你曲线）、总流量（↓↑ 明细）、活跃连接数（TCP/UDP 拆分，点击进入连接页）；节点延迟不再单独占一张卡片，改在节点卡片中显示
 - **实时流量趋势图**与**实时连接列表**（可排序，显示进程图标、进程名与目标）
-- **节点卡片 + 快捷控制**：模式切换（规则/全局/直连）、节点选择器、点击复制主机
-- **订阅用量面板 + 最近日志面板**
-- **头部**：显示内核真实运行时长与版本号
+- **节点卡片 + 快捷控制**：模式切换（规则/全局/直连）、节点选择器、点击复制主机；节点卡片同样带出口 IP 行与「延迟较低」列表
+- **订阅用量面板 + 最近日志面板**：订阅卡片内嵌配置菜单；窗口宽度 ≥ 1081px 时订阅卡片移到底部单独一行
 - **缓存延迟优先**：进入页面时先显示已缓存的延迟，再异步刷新，避免空白闪烁
 
 ### 进程图标
@@ -243,7 +249,7 @@ SIGTERM（进程组）→ 最多等待 500ms → SIGKILL
 
 ### 内核错误卡片
 
-内核启动失败时，首页内嵌错误卡片（`ui/core-error.js`）展示错误原因与重试入口，而不仅仅依赖一次性提示。
+内核启动失败时，错误卡片（`ui/core-error.js`）展示错误原因与重试入口，而不仅仅依赖一次性提示：在首页显示为顶部横幅，下方控件变暗且不可操作，节点条显示「已停止」；在其他页面则以浮层形式保留重试入口。
 
 ---
 
@@ -261,7 +267,7 @@ flowchart TD
     C --> D[渲染节点卡片网格]
     D --> E{用户操作}
     E -->|点击节点卡片| F[切换节点]
-    E -->|悬停 300ms / 点击 / Enter| G[打开节点轮盘]
+    E -->|首页节点条：点击 / Enter / Space / ↑↓| G[打开首页节点选择器]
     G --> F
     F --> I[PUT /proxies/group_name]
     I --> J[关闭该组现有连接]
@@ -279,7 +285,7 @@ flowchart TD
 节点列表使用 CSS Grid 自动填充，列数随可用宽度自然变化，无固定断点：
 
 ```css
-grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
 ```
 
 ### 延迟颜色编码
@@ -304,6 +310,7 @@ grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
 2. **名称** -- 按名称排序，同一地区的节点归为一组
 3. **延迟** -- 从低到高，不可达节点排末尾
 4. **智能** -- 基于节点评分排序，仅在开启「节点评分」时可选
+5. **按下载速度** -- 按 [下载测速](#下载测速-v260) 结果从快到慢排序，开启下载测速后可选
 
 ### 3D 悬浮效果
 
@@ -319,38 +326,39 @@ grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
 
 名称超出卡片宽度时，`.node-name` 添加 `is-marquee` 类，播放 `node-marquee` 关键帧水平滚动，两端以渐变遮罩淡出。
 
-### 节点轮盘 (v2.5.0)
+### 首页节点选择器 (v2.6.0)
 
-首页顶部的节点胶囊显示当前实际使用的出口节点名，点击、按 Enter 或悬停 300ms 即可展开轮盘（`ui/node-wheel.js`）：
+v2.5.0 的节点轮盘（`ui/node-wheel.js`）已移除，改为首页节点选择器（`ui/home-node-picker.js`，配合 `ui/home-profile.js`）。整条节点条都可点击，节点列表从节点条向上展开：
 
 | 操作 | 说明 |
 |------|------|
-| 打开 | 悬停 300ms、点击或 Enter |
-| 键盘导航 | ↑ / ↓ 移动，Home / End 跳到首尾，Enter 确认，Escape 关闭 |
-| 组行信息 | 代理组行显示该组当前所选节点的延迟 |
+| 打开 | 点击节点条，或在节点条上按 Enter / Space / ↑ / ↓（不再悬停自动打开） |
+| 键盘导航 | 列表内 ↑ / ↓ 移动，Home / End 跳到首尾，Enter / Space 选择 |
+| 关闭 | Escape，或按 Tab 离开列表 |
+| 排序与标记 | 节点按延迟从低到高排列，当前节点带勾 |
 | 切换行为 | 切换节点后关闭现有连接，使新节点立即生效 |
-| 加载中 | Provider 尚在加载时显示加载提示，而非空白列表 |
+| 加载中 | Provider 尚在加载时显示加载提示，每 1.5 秒重新读取一次，最多 5 次（`LOADING_RETRIES` / `LOADING_RETRY_MS`），仍无节点时提示暂无节点 |
+| 网络切换中 | 网络变更处理期间提示「更新中，请稍候」 |
 
-- **竞态防护**：session 计数器防止快速连续操作导致的状态错乱
 - **自动同步**：切换成功后同步到托盘菜单和代理列表页
 
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '10px', 'actorTextColor': '#ccc', 'signalColor': '#666', 'lineColor': '#666', 'actorBkg': '#333', 'actorBorder': '#555', 'signalTextColor': '#ccc', 'noteBkgColor': '#333', 'noteTextColor': '#ccc', 'noteBorderColor': '#555'}}}%%
 sequenceDiagram
     participant U as 用户
-    participant RO as 节点轮盘
+    participant NP as 首页节点选择器
     participant API as Mihomo API
     participant TM as 托盘菜单
 
-    U->>RO: 悬停 300ms / 点击 / Enter
-    RO->>API: GET /proxies
-    API-->>RO: 组与节点列表
-    U->>RO: ↑↓ 选择 + Enter
-    RO->>API: PUT /proxies/{group}
-    API-->>RO: 切换成功
-    RO->>API: 关闭现有连接
-    RO-->>U: 更新胶囊并关闭轮盘
-    RO->>TM: 同步托盘节点状态
+    U->>NP: 点击节点条 / Enter / Space / ↑↓
+    NP->>API: GET /proxies
+    API-->>NP: 组与节点列表（按延迟排序）
+    U->>NP: ↑↓ 选择 + Enter / Space
+    NP->>API: PUT /proxies/{group}
+    API-->>NP: 切换成功
+    NP->>API: 关闭现有连接
+    NP-->>U: 更新节点条并收起列表
+    NP->>TM: 同步托盘节点状态
 ```
 
 ### 隐藏超时节点
@@ -452,10 +460,11 @@ flowchart TD
 |------|---------|------|
 | Clash YAML | 直接解析 | 标准 Mihomo / Clash 配置格式 |
 | Base64 编码 | 自动检测并解码 | 兼容分享链接格式；解码后须为包含 `proxies:` 的有效 YAML |
+| JSON Clash 配置 | `parse_json_clash_config` 解析 | 顶层为对象、且 `proxies` 或 `proxy-groups` 为列表的 JSON（如 BPB Panel 生成的配置）；sing-box / Xray 等其他 JSON 不接受 |
 
 ### 客户端伪装
 
-支持自定义 User-Agent，内置 Clash Verge Rev、mihomo-party、FlClash、Shadowrocket 等预设，也可输入任意 UA。每个订阅可单独设置 UA（覆盖全局 `subscription_user_agent`），长度上限 512 字符，仅允许 ASCII 可见字符；自动更新调度器同样优先使用订阅级 UA。
+支持自定义 User-Agent，内置 Clash Verge Rev、mihomo-party、FlClash、Shadowrocket 等预设，也可输入任意 UA。每个订阅可单独设置 UA（覆盖全局 `subscription_user_agent`），长度上限 512 字符，仅允许 ASCII 可见字符；自动更新调度器同样优先使用订阅级 UA。全局 UA 上限 512 字节且不得含控制字符，被拒绝时回退到已保存的值（错误码 `SUB_UA_INVALID` 2017）。
 
 ### 流量信息解析
 
@@ -486,6 +495,7 @@ subscription-userinfo: upload=1073741824; download=3221225472; total=10737418240
 | **下载排队** | 后端 `download_sub` 有 5 秒限流；手动下载超出时排队等待共享下载槽位，而不是直接报错 |
 | **重命名** | 自动同步 `last_config` 与代理节点记忆 |
 | **编辑面板** | 内联编辑 URL、名称、UA 与更新间隔，保留用户自定义名称 |
+| **允许本地网络地址** (v2.6.0) | 添加与编辑订阅时均可为单个订阅打开（`allow_private_network`），允许其地址指向局域网设备（如路由器）；打开时附风险提示，仅建议对信任的订阅使用 |
 | **批量更新** | 一键更新所有订阅 |
 
 ### 自动更新调度
@@ -812,7 +822,7 @@ GET /proxies/{proxy_name}/delay?timeout=5000&url=https://www.gstatic.com/generat
 
 | 参数 | 值 | 说明 |
 |------|---|------|
-| 测试 URL | `https://www.gstatic.com/generate_204` | 轻量 204 端点 |
+| 测试 URL | 默认 `https://www.gstatic.com/generate_204` | 可在 设置 › 代理 ›「延迟测试地址」修改（`latency_test_url`） |
 | 超时时间 | 默认 5000ms | 可自定义；前端额外留 1s 余量后中止请求 |
 | 并发策略 | 并行请求 | 多节点同时测试 |
 | 统一中止 | 共享 AbortController | 重置测试时一次性取消所有在途请求 |
@@ -839,9 +849,66 @@ flowchart TD
     style N fill:#10B981,stroke:#059669,color:#fff
 ```
 
+### 延迟测试地址 (v2.6.0)
+
+若延迟总是显示超时，可以更换测试地址（`ui/settings/speed-settings.js`、`latency-defaults.js`）。常用地址预设：
+
+| 预设 | 地址 |
+|------|------|
+| Google（默认） | `https://www.gstatic.com/generate_204` |
+| Cloudflare | `https://cp.cloudflare.com/generate_204` |
+| Apple | `https://captive.apple.com/hotspot-detect.html` |
+| 小米 | `https://connect.rom.miui.com/generate_204` |
+
+也可输入自定义的 http(s) 地址；留空即使用 Google。Provider 中的节点测试回退到 `/providers/proxies/{provider}/{name}/healthcheck`。
+
 ### 乐观 UI
 
 触发测试后界面立即进入「测试中」状态，结果逐个到达逐个更新，无需等待全部完成。开启「隐藏超时节点」时，单节点测试超时会立即移除该节点。
+
+---
+
+## 下载测速 (v2.6.0)
+
+除延迟外，代理页还可以测试每个节点的实际下载速度并按速度排序（前端 `ui/speed-test.js`，后端 `speed_test.rs`）。该功能**默认关闭**，在 设置 › 代理 ›「下载测速」中开启，因为每次测试都会经节点下载文件、消耗流量。
+
+| 项目 | 选项 / 值 |
+|------|----------|
+| 测试文件 | CacheFly 50 MB（默认）、CacheFly 10 MB、Cloudflare 10 MB，或自定义地址 |
+| 每个节点最长测试时间 | 10 / 20 / 30 秒，默认 10 秒（后端上限 60 秒） |
+| 自定义文件读取上限 | 每个节点最多 1 GB |
+| 结果 | 取最佳一秒的速度，以 MB/s 显示（1 位小数） |
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+flowchart TD
+    A[点击「测试下载速度」] --> B[确认框：节点数与预估流量]
+    B --> C[先测延迟<br/>超时 5000ms，并发 6]
+    C --> D[跳过延迟超时的节点]
+    D --> E[逐个节点串行下载测试]
+    E --> F[记录最佳一秒速度]
+    F --> G{全部完成或已停止?}
+    G -->|否| E
+    G -->|是| H[可按下载速度排序]
+
+    style A fill:#0A84FF,stroke:#0060DF,color:#fff
+    style E fill:#3B82F6,stroke:#2563EB,color:#fff
+    style H fill:#10B981,stroke:#059669,color:#fff
+```
+
+- **确认与停止**：开始前确认框列出节点数、每个节点的最长时间与预估流量；测试中按钮显示「停止测试 n/N」，按 Escape 也可停止
+- **不影响分流**：测试流量经隐藏代理组 `ZEPHYR-SPEED-TEST` 与环回监听器 `zephyr-speed-test` 发出，不受规则影响，也不会改变用户当前的节点选择
+
+---
+
+## 出口 IP 与节点详情 (v2.6.0)
+
+开启 设置 › 外观 ›「显示 IP 地址」（默认关闭）后，首页节点条与控制台节点卡片会在当前节点下方显示网站看到的出口 IP 与地区（`ui/exit-ip.js`）。
+
+- **查询方式**：经当前节点请求 ip-info.com，失败时回退到 Cloudflare 的 `/cdn-cgi/trace`；后端对连接失败或 503/504 响应最多重试 3 次（间隔 1、2、4 秒）
+- **查询时机**：节点稳定 1.5 秒后（`EXIT_IP_SETTLE_MS = 1500`）才查询，避免快速切换时频繁请求；失败后 30 秒自动重试一次
+- **隐私**：结果不保存、不写入日志
+- **节点详情**：点击 IP 行打开节点详情卡片（`ui/node-details.js`），可复制信息或重新查询
 
 ---
 
@@ -959,6 +1026,8 @@ flowchart TD
 
 所有平台均为**无边框透明窗口** + 自定义标题栏。窗口位置、大小与最大化状态通过 `tauri-plugin-window-state` 跨会话持久化；窗口创建时先隐藏、恢复状态后再显示，避免位置闪烁。
 
+Windows 与 Linux 上，窗口四角各有一块 12×12 的透明缩放热区（`ui/window-resize-corners.js`），便于在圆角处拖动调整窗口大小。
+
 ---
 
 ## 高级功能
@@ -969,7 +1038,12 @@ flowchart TD
 
 ### DNS 覆写
 
-独立的 DNS 配置面板，可覆盖内核默认 DNS：Fake-IP 模式、自定义 nameserver、按域名指定解析服务器。
+独立的 DNS 配置面板，可覆盖内核默认 DNS：Fake-IP 模式，以及自定义 `nameserver` 与 `fallback`（面板不提供按域名指定解析服务器）。
+
+- **运行时覆盖**：覆写以 overlay 形式在完整重载时注入（`runtime_dns.rs`），**不写入配置文件**
+- **保留配置自带路由**：配置本身的 DNS 路由键（`PROFILE_DNS_ROUTING_KEYS`，共 8 个）保持不变；配置未设置 `proxy-server-nameserver` 时使用覆写的 nameserver
+- **默认值**：`listen` 为 `127.0.0.1:1053`，`fake-ip-range` 为 `198.18.0.0/16`
+- **轻量模式**：窗口已销毁时由后端在 60 秒内完成恢复
 
 ### 动态配置引擎
 
@@ -1001,6 +1075,16 @@ flowchart TD
 - 启用系统代理时写入所有权标记（含代理地址）
 - 每 10 秒检测：若标记存在但系统代理被外部关闭，自动重新启用
 - 正常退出时删除标记；崩溃后标记保留，下次启动自动恢复（`restore_sys_proxy`）
+- Windows 注销或关机前先关闭系统代理，并保留所有权标记
+
+### 系统代理绕过 (v2.6.0)
+
+设置 › 网络 ›「忽略的主机与域」指定访问时不走系统代理的地址（`ui/settings/sys-proxy-bypass.js`、`ui/sysproxy-bypass.js`、后端 `sys_proxy.rs`）：
+
+- **自定义条目**：每行一个主机或域，最多 500 条（`BYPASS_MAX_ENTRIES`）
+- **忽略本地网络地址**：默认开启，覆盖 localhost、127.\*、10.\*、172.16.\*、192.168.\* 与 `<local>`
+- **写入位置**：Windows `ProxyOverride`；macOS `networksetup -setproxybypassdomains`；Linux GNOME `ignore-hosts`、KDE `NoProxyFor`
+- **托盘一致**：通过托盘开关系统代理时同样使用已保存的绕过列表
 
 ### 代理环境变量复制
 
@@ -1020,6 +1104,7 @@ flowchart TD
 - **导出**：将 `settings.json`、`run_config.yaml` 与全部 profile 打包为 ZIP，内含 `manifest.json`（SHA-256 校验 + 版本 + 时间戳）
 - **导入**：验证（manifest + 校验和 + zip bomb 检测 + 路径遍历防护）→ 暂存 → 原子提交，失败自动回滚
 - **限制**：最大 200MB 解压、200:1 压缩比；拒绝 `..`、绝对路径与符号链接
+- **导入清洗**：导入的 profile 与 `run_config` 经过危险键清洗，无效的 UA 设置会被丢弃
 
 ### Settings Schema 迁移
 
@@ -1107,7 +1192,9 @@ Zephyr/
 
 | 功能 | 说明 |
 |------|------|
-| **插入规则表单** | 通过表单添加规则，支持 12 种规则类型 |
+| **插入规则** | 单一表单（类型 / 匹配内容 / 策略），支持 12 种规则类型；规则写入「我的规则」文件，不再选择插入位置 |
+| **生效规则** | 「生效规则」标签页读取内核 `/rules`，按来源分组（含「订阅 / 配置规则」）；内核停止、忙碌或需要重启时给出相应提示 |
+| **保存冲突** | 文件在编辑期间被其他操作修改时，提供差异对比并需确认后才替换 |
 | **内联编辑器** | 基于 CodeMirror 6 直接编辑规则文件 |
 | **启用 / 禁用** | 停用的文件以 `.disabled` 后缀保存，不参与编译，可随时恢复 |
 | **从订阅提取** | 从某个 profile 中提取其规则，生成规则库文件 |
@@ -1154,7 +1241,7 @@ sequenceDiagram
     participant Acc as 累积器<br/>(connAccumulators)
     participant UI as 渲染
 
-    Timer->>API: 页面可见且未暂停时触发
+    Timer->>API: 页面可见且未暂停时触发<br/>(内核不可达时 15s)
     API->>Mihomo: GET /connections (Bearer secret)
     Mihomo-->>API: 连接列表 (累计字节数)
     API-->>Acc: 检测消失的连接 → 归档到关闭历史
@@ -1183,18 +1270,27 @@ acc.prevDl = curDl;
 
 | 功能 | 说明 |
 |------|------|
-| **实时轮询** | 2 秒间隔，仅页面可见时运行 |
+| **实时轮询** | 2 秒间隔，仅页面可见时运行；内核不可达时降为 15 秒 |
 | **暂停** | 一键暂停刷新，便于查看 |
-| **Active / Closed 标签** | 活跃连接与关闭历史分页 |
+| **Active / Closed 标签** | 活跃连接与关闭历史分页；Closed 标签显示历史条数 |
 | **进程图标** | 连接行显示进程图标（见 [进程图标](#进程图标)） |
 | **搜索过滤** | 按主机名、目标 IP、端口、规则、链路、进程名搜索 |
 | **多列排序** | 三态循环（降序 → 升序 → 关闭） |
 | **连接详情面板** | 显示完整元数据；活跃连接只更新数值，不重建 DOM |
 | **关闭匹配连接** | 关闭当前过滤结果中的连接，或关闭全部 |
 | **清除历史** | 清空关闭历史 |
-| **统计栏** | 3 项汇总：连接总数、↓ 总量、↑ 总量 |
+| **统计栏** | 3 项汇总：连接总数、↓ 总量、↑ 总量（总量为内核启动以来的累计） |
+| **连接 → 规则** (v2.6.0) | 在连接详情中直接查看并修改该连接命中的规则，见下文 |
 
 所有来自 API 的动态数据均经 `escapeHtml()` 转义后插入 DOM。
+
+### 连接 → 规则 (v2.6.0)
+
+连接详情面板显示该连接命中的规则及其来源（`ui/conn-rule.js`）：
+
+- **就地编辑**：来自规则库文件的规则可以直接「编辑规则」
+- **添加规则**：来自订阅的规则、规则集中的规则以及未命中任何规则（MATCH）的连接不能直接编辑，只能「添加规则」；新规则以 `$prepend` 写入规则库中的「我的规则」，优先于订阅规则
+- **作用范围**：策略选 DIRECT、REJECT 或模板中的组时，规则对所有配置生效；选其他组时仅对当前配置生效（写入 `__when__.profile`）
 
 ---
 
@@ -1256,6 +1352,7 @@ Zephyr 的核心功能均可仅用键盘完成，并为屏幕阅读器提供完�
 | `ui/tablist-keys.js` | 标签页列表的方向键 / Home / End 切换 |
 | `ui/input-modality.js` | 仅在键盘操作时显示焦点环，鼠标点击不显示 |
 | `ui/nav-tooltip.js` | 侧边导航图标的悬停 / 聚焦提示 |
+| `ui/sidebar.js` | 侧边栏展开 / 收起与快捷键（见 [侧边栏](#侧边栏-v260)） |
 | `ui/header-fit.js` | 页面头部在窄窗口下自适应，避免内容被截断 |
 | `ui/seg-control.js` | 分段控件的键盘与 ARIA 支持 |
 | `utils/page-visibility.js` | 页面不可见时暂停轮询与动画 |
@@ -1266,7 +1363,8 @@ Zephyr 的核心功能均可仅用键盘完成，并为屏幕阅读器提供完�
 |------|------|
 | **ARIA 语义** | `listbox` / `option` / `dialog` / `tablist` / `status`、`aria-live="polite"`、`aria-modal`、`aria-selected` |
 | **键盘排序** | 订阅列表 `Alt + ↑ / ↓` |
-| **节点轮盘** | ↑↓ / Home / End / Enter / Escape |
+| **首页节点选择器** | 打开：Enter / Space / ↑↓；列表内 ↑↓ / Home / End / Enter / Space，Escape 或 Tab 关闭 |
+| **方向键导航** | 扩展到单选组（`radiogroup`）与选项卡片 |
 | **折叠面板** | `role="button"` + `aria-expanded` + `aria-controls`，Enter/Space 切换 |
 | **统一禁用态** | 按钮、表单控件与下拉项的禁用态及 hover 保护统一处理 |
 | **减少动效** | 遵循 `prefers-reduced-motion`，禁用 3D、导航与滚动动画 |
@@ -1393,6 +1491,8 @@ stateDiagram-v2
 - **下载路径**：先直连，失败时回退为经由 Zephyr 管理的内核代理下载
 - **自动检查**：`auto_update`（内核）/ `auto_update_client`（客户端）开启后，启动 5 秒后检查并通知，**不会自动安装**
 - **双源检查**：同时请求 GitHub REST API 与 Atom Feed，`tokio::select!` 取先成功者
+- **Full / Lite 自动选择** (v2.6.0)：内核也有更新或内核状态未知时下载 Full 版，否则下载 Lite 版；也可点击「仍然下载 Lite 版」
+- **Flatpak** (v2.6.0)：在 Flatpak 沙箱中运行（检测 `FLATPAK_ID` 或 `/.flatpak-info`）时客户端不自更新，显示「由 Flathub 更新」并停用客户端自动检查；内核仍可在应用内更新
 
 ### 内核更新
 
@@ -1410,7 +1510,7 @@ flowchart TD
     I --> J[启动新内核]
     J --> K{健康检查通过?}
     K -->|是| L[完成，显示新版本]
-    K -->|否| M[用备份回滚并报错]
+    K -->|否| M[用备份回滚并报错<br/>重命名最多重试 4 次]
 
     style C fill:#3B82F6,stroke:#2563EB,color:#fff
     style I fill:#F59E0B,stroke:#D97706,color:#fff
@@ -1424,6 +1524,11 @@ flowchart TD
 - 安装包下载到 `zephyr_update_{uuid}` 临时目录
 - **必须同时通过 SHA-256 与 Minisign（Ed25519）签名验证**；公钥内置于 `minisign_verify.rs`，`.minisig` 文件限 4KB；任一失败即删除安装包并报错
 - 复用 `build_github_client()`（User-Agent + DNS pinning）与 `download_release_asset()`（大小限制 + 校验 + Zip Slip 防护）
+- AppImage 下载完成后自动设置可执行权限
+
+### Geo 数据更新
+
+Geo 数据的两个文件以原子替换方式更新，避免更新中断时留下不一致的数据。
 
 ---
 
@@ -1474,8 +1579,8 @@ graph TB
 
     subgraph ZephyrPrism["Zephyr 集成层"]
         HOST["host.rs<br/>PrismHost trait 桥接"]
-        CMDS["prism/ 子模块<br/>95 个 Tauri Commands"]
-        TESTS["prism_tests.rs<br/>121 个测试"]
+        CMDS["prism/ 子模块<br/>96 个 Tauri Commands"]
+        TESTS["prism_tests.rs<br/>126 个测试"]
     end
 
     subgraph Frontend["前端"]
@@ -1584,21 +1689,22 @@ Prism Patches → JS 覆写（按 order 排序）→ 写回 run_config → 热�
 
 | 组件 | 文件 | 说明 |
 |------|------|------|
-| **事件定义** | `backend_event.rs` | `BackendEvent` 结构体 + 4 级日志 + 11 模块 + 97 错误码 |
+| **事件定义** | `backend_event.rs` | `BackendEvent` 结构体 + 4 级日志 + 11 模块 + 98 错误码 |
 | **前端监听** | `backend-events.js` | 监听 `backend-event` + `prism-event`，缓冲事件，Fatal/Error 自动提示 |
 
-后端共向前端发出 15 种事件，包括 `core-restarted-after-resume`（休眠恢复后重启内核）与无载荷的 deep-link 通知（页面随后从队列拉取）。
+后端共向前端发出 17 种事件，包括 `core-restarted-after-resume`（休眠恢复后重启内核）、无载荷的 deep-link 通知（页面随后从队列拉取）、`diagnostics-invalidated` 与下载测速进度 `speed-test-progress`。
 
 ### 事件模型
 
 - **4 个级别**：Fatal / Error / Warn / Info
 - **11 个模块**：Core、Subscription、Prism、Config、Plugin、System、Updater、Override、Rule、Smart、Frontend
-- **97 个错误码**：按模块分段（Core 1000+、Subscription 2000+、Prism 3000+、Config 4000+、Plugin 5000+、System 6000+、Updater 7000+、Override 8000+、Rule 9000+、Smart 10000+、Frontend 11000+）
+- **98 个错误码**：按模块分段（Core 1000+、Subscription 2000+、Prism 3000+、Config 4000+、Plugin 5000+、System 6000+、Updater 7000+、Override 8000+、Rule 9000+、Smart 10000+、Frontend 11000+）
 
 | 错误码 | 含义 |
 |--------|------|
 | 1012–1014 | GLOBAL 组切换与恢复 |
 | 2007–2016 | 订阅下载细粒度诊断 |
+| 2017 | `SUB_UA_INVALID` 订阅 UA 无效 |
 | 4006–4013 | 配置加密/解密 |
 | 4015 | `CONFIG_WRITE_FAILED` 配置写入失败 |
 | 6006–6021 | WebView2 崩溃恢复与系统休眠恢复 |
@@ -1633,13 +1739,13 @@ emit_error!(Core, CORE_START_FAILED, "mihomo failed to start: {e}");
 
 | 分区 | 主要内容 |
 |------|---------|
-| 外观 | 语言、主题模式、主题色、不透明度、UI 缩放、首页视图（精简 / 控制台） |
+| 外观 | 语言、主题模式、主题色、不透明度、UI 缩放、首页视图（精简 / 控制台）、显示 IP 地址 |
 | 通用 | 最小化到托盘、开机自启、静默启动、轻量模式、全局快捷键 |
-| 代理 | 故障转移、节点评分与参数、定时测速、隐藏超时节点、统一延迟、高级配置入口 |
-| 网络 | 端口设置、局域网连接、IPv6、DNS 覆写、复制代理环境变量、端口转发、网络优化、UWP 环回免除（Windows） |
+| 代理 | 故障转移、节点评分与参数、定时测速、隐藏超时节点、统一延迟、延迟测试地址、下载测速（测试文件与时长）、高级配置入口 |
+| 网络 | 端口设置、局域网连接、IPv6、DNS 覆写、系统代理绕过（忽略的主机与域）、复制代理环境变量、端口转发、网络优化、UWP 环回免除（Windows） |
 | 订阅与规则 | 订阅客户端伪装（UA）、规则库自动应用与文件管理、Geo 数据更新 |
 | 数据与安全 | 备份与恢复、配置加密、配置文件夹、日志设置与导出 |
-| 关于 | 版本信息与检查更新、自动检查更新、第三方许可、GitHub 主页、恢复默认设置 |
+| 关于 | 版本信息与检查更新、自动检查更新、第三方许可、隐私政策、GitHub 主页、恢复默认设置 |
 
 TUN 开关不在设置页，统一在首页/模式控制区域切换。
 
@@ -1651,6 +1757,8 @@ TUN 开关不在设置页，统一在首页/模式控制区域切换。
 
 位于「关于」分区。确认对话框会分别列出将被重置的内容与会被保留的内容，由用户确认后执行。
 
+「统一延迟」「IPv6」「允许局域网连接」等开关按点击顺序依次生效，后端尚未确认前显示中间态。
+
 ### 第三方许可
 
 「关于」分区内置第三方许可查看器（`get_third_party_licenses`），无需离开应用即可浏览依赖的许可证文本。
@@ -1659,7 +1767,7 @@ TUN 开关不在设置页，统一在首页/模式控制区域切换。
 
 ## 国际化与 RTL (v2.4.3)
 
-支持 **14 种语言**，每种约 1,020 个翻译键。
+支持 **14 种语言**，每种约 1,160 个翻译键。
 
 ### RTL 基础设施
 
@@ -1739,6 +1847,14 @@ TUN 开关不在设置页，统一在首页/模式控制区域切换。
 | `time.micro` | 0.12s | 按下 / 悬停 |
 | `time.standard` | 0.2s | 展开 / 切换 |
 | `time.slow` | 0.32s | 大型面板 |
+
+### 侧边栏 (v2.6.0)
+
+侧边栏（`ui/sidebar.js`）图标带文字标签，导航项包括「节点 / 订阅 / 连接 / 规则」等：
+
+- **收起方式**：拖动边缘、双击边缘或使用右键菜单；快捷键 macOS 为 `⌃⌘S`，Windows / Linux 为 `Ctrl+B`
+- **窄窗口**：窗口宽度小于 860px 时自动收起，展开时覆盖在内容之上
+- **默认收起**，展开状态保存在 `localStorage`
 
 ### 导航栏微动效
 

@@ -4,7 +4,7 @@
 
 Zephyr 是一款基于 Tauri v2 框架与原生 Web 技术构建的跨平台桌面代理管理客户端，专为 [Mihomo](https://github.com/MetaCubeX/mihomo)（Clash Meta）内核设计。项目采用 Rust 后端 + 原生 JavaScript 前端的极简架构，在保持功能完备的同时实现了极低的资源占用与良好的运行时性能。
 
-本 Wiki 描述的是 **v2.5.0** 版本的代码。
+本 Wiki 描述的是 **v2.6.0** 版本的代码。
 
 ---
 
@@ -30,21 +30,26 @@ Zephyr 是一款基于 Tauri v2 框架与原生 Web 技术构建的跨平台桌�
 - **一键模式切换** —— 规则 / 全局 / 直连，系统代理与 TUN 可直接在首页切换；托盘同步显示状态（TUN 红橙色图标、系统代理绿色图标）
 - **TUN 模式** —— Windows 上通过 UAC 以管理员身份重启整个应用来开启 TUN（仅对 UAC 拆分令牌的管理员账户提供；未提升启动时 TUN 自动保持关闭）；macOS 通过 osascript 以 root 运行内核；Linux 通过 pkexec + setcap + polkit 规则授权
 - **系统代理守护** —— 带归属标记，被外部关闭时每 10 秒重新应用，崩溃后可恢复；Linux 同时作用于检测到的 GNOME / KDE / XFCE 桌面环境
-- **节点管理** —— 自适应网格布局，支持默认 / 名称（按地区分组）/ 延迟 / 智能排序；节点轮盘支持悬停、点击或键盘打开与方向键导航，切换节点时关闭已有连接
+- **系统代理绕过** —— 自定义绕过列表（最多 500 条），“忽略本地网络地址”默认开启；写入 Windows / macOS / GNOME / KDE 的系统代理例外设置
+- **节点管理** —— 自适应网格布局，支持默认 / 名称（按地区分组）/ 延迟 / 智能 / 下载速度排序；首页节点条整条可点，点击或按 Enter / Space / ↑ / ↓ 向上展开按延迟排序的节点选择器，方向键导航，切换节点时关闭已有连接；延迟测试地址可自定义（预设 Google / Cloudflare / Apple / 小米）
+- **下载测速** —— 默认关闭，在 设置 › 代理 中开启；先测延迟跳过超时节点，再逐个下载测试文件（CacheFly 50MB / 10MB、Cloudflare 10MB 或自定义），取最佳一秒速度；经专用隐藏组进行，不受规则影响，也不改变当前节点选择
+- **出口 IP** —— 开启“显示 IP 地址”后，首页与控制台节点卡片显示经当前节点查询的出口 IP，点击可打开节点详情卡片；结果不保存、不记日志
 - **自动切换** —— 故障转移、节点评分、定时测速三个独立开关（定时测速需开启节点评分）
-- **DNS 防泄漏** —— 仅通过内核 API 应用，不写入配置文件
+- **DNS 防泄漏** —— 作为运行时覆盖层在内核重载时应用，不写入配置文件；保留配置自带的 DNS 路由设置
 
 ### 订阅与规则
 
 - **订阅三层下载** —— 直连（DNS Pinning）→ 内核 mixed 端口代理 → 临时全局模式（自动恢复）；从不使用系统 / 环境代理
-- **订阅管理** —— 带实时 URL 校验的链接对话框、拖拽手柄与 Alt+↑/↓ 排序、"下次更新"时间、更新失败徽标；自动更新间隔：关闭 / 12 小时 / 1 天 / 3 天
+- **订阅管理** —— 带实时 URL 校验的链接对话框、拖拽手柄与 Alt+↑/↓ 排序、"下次更新"时间、更新失败徽标；自动更新间隔：关闭 / 12 小时 / 1 天 / 3 天；每个订阅可单独设置 User-Agent 与“允许本地网络地址”（附风险提示）；支持 JSON 格式的 Clash 配置
 - **配置清洗** —— 自动移除 `script`、`cfw-*`、各类外部控制器键（含 `<<` 合并展开）等危险配置；Prism YAML 覆写同样经过清洗
-- **规则库** —— 启用 / 禁用规则文件、从配置提取规则、从文本 / 文件 / URL 导入；保存前清洗，不可解析的 YAML 会被拒绝；内置插入规则表单与行内编辑器（12 种规则类型）
+- **规则库** —— 启用 / 禁用规则文件、从配置提取规则、从文本 / 文件 / URL 导入；保存前清洗，不可解析的 YAML 会被拒绝；内置插入规则表单（写入“我的规则”）与行内编辑器（12 种规则类型）；“生效规则”标签页读取内核实际规则
+- **连接 → 规则** —— 在连接详情中直接编辑命中的规则，或为该连接添加新规则
 - **Deep Link 导入** —— 支持 `clash://install-config?url=…&name=…`，导入前弹出确认框
 
 ### 界面与体验
 
-- **首页统计条** —— 总流量、活动连接数（TCP / UDP 拆分）、节点延迟；控制台首页优先显示缓存延迟
+- **精简首页** —— 顶部开关条（系统代理 / 模式 / TUN），流量卡片显示上下行速度与已下载 / 已上传总量，左上配置菜单列出各配置及其用量，右上连接数直达连接页；节点条显示国旗、名称、延迟，并列出最多 5 个“延迟较低”的节点；控制台首页同样采用开关条，并优先显示缓存延迟
+- **侧边栏** —— 带文字标签的图标导航，可拖动或双击边缘、右键菜单收起，快捷键 ⌃⌘S（macOS）/ Ctrl+B；窗口较窄时自动收起
 - **进程图标** —— 连接列表显示真实应用图标（Windows 可执行文件图标、macOS `.app` 图标、Linux `.desktop` / hicolor 图标）
 - **实时流量图表** —— 原生 Canvas 2D 绘制，下载蓝色、上传珊瑚色
 - **统一日志页** —— 应用日志与内核日志共用一个筛选栏（全部 / Info+ / Warn+ / 仅错误），支持暂停、跳到最新、结构化行与搜索高亮
@@ -52,13 +57,15 @@ Zephyr 是一款基于 Tauri v2 框架与原生 Web 技术构建的跨平台桌�
 - **主题与缩放** —— 4 种预设主题色 + 自定义十六进制颜色，深色模式，窗口不透明度调节；界面缩放 100% / 110% / 125% / 150%
 - **无障碍** —— 完整键盘导航（标签页方向键、节点列表 roving tabindex、对话框焦点陷阱），仅在键盘操作时显示焦点环，导航栏提示
 - **多语言** —— 14 种语言，含 RTL 语言支持
-- **空状态与错误提示** —— 无订阅引导页，内核错误在页面内以错误卡片展示
+- **空状态与错误提示** —— 无订阅引导页；内核错误在首页以顶部横幅展示（下方控件暂不可操作），其他页面以错误卡片展示
 
 ### 更新
 
 - **新版更新对话框** —— 一个对话框同时处理内核与客户端更新：检查中 / 已是最新 / 有新版本（安全渲染的更新说明）/ 安装中 / 完成 / 失败；两者都有更新时先装内核
 - **完整性校验** —— 客户端安装包需通过 SHA-256 + Minisign 签名双重校验；内核与 Geo 数据均校验 SHA-256，内核替换失败时自动回滚
 - **自动检查** —— 开启后在启动 5 秒后检查并通知，不会自动安装；便携版提供发布页链接，仅支持内核更新
+- **Full / Lite 自动选择** —— 客户端更新时，内核也有更新（或无法判断）则下载 Full 版，否则下载 Lite 版，也可手动选择 Lite
+- **Flatpak** —— Flatpak 安装的客户端由 Flathub 更新，不自行检查或安装客户端更新，内核仍可更新
 
 完整功能说明见 [[Features]]。
 
@@ -77,7 +84,7 @@ Zephyr 是一款基于 Tauri v2 框架与原生 Web 技术构建的跨平台桌�
 - **Full** —— 内置 Mihomo 内核与 Geo 数据，开箱即用
 - **Lite** —— 不含内核，需要自行放置内核文件
 
-Windows 另提供便携版。下载与安装方式见 [[Installation]]。
+Windows 与 Linux 另提供便携版。安装包文件名带平台与架构，例如 `Zephyr_2.6.0_windows-x86_64-setup-full.exe`、`Zephyr_2.6.0_macos-aarch64-full.dmg`、`Zephyr_2.6.0_linux-x86_64-lite.deb`。下载与安装方式见 [[Installation]]。
 
 ---
 
@@ -87,15 +94,15 @@ Windows 另提供便携版。下载与安装方式见 [[Installation]]。
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
 graph TB
     subgraph Frontend["前端层 (UI Layer)"]
-        JS["原生 JavaScript<br/>104 个 ES Module"]
+        JS["原生 JavaScript<br/>129 个 ES Module"]
         UNO["UnoCSS presetWind4<br/>原子化样式"]
         CV["Canvas 2D API<br/>流量图表渲染"]
         CM["CodeMirror 6<br/>配置 / 脚本编辑器"]
     end
 
     subgraph IPC["Tauri IPC 桥接层"]
-        CMD["Command Registry<br/>180 个 Tauri Commands"]
-        EVT["Event System<br/>15 个后端 → 前端事件"]
+        CMD["Command Registry<br/>199 个 Tauri Commands"]
+        EVT["Event System<br/>17 个后端 → 前端事件"]
         STATE["托管状态<br/>MihomoState / SettingsState / TrayState<br/>RateLimiter / PrismState / SchedulerState 等"]
     end
 
@@ -144,7 +151,7 @@ graph LR
 ## 设计理念
 
 - **安全优先** —— 多层纵深防御，从 CSP 策略到 CI/CD 自动化扫描。Fail-closed 设计：安全检查失败时拒绝操作，而非降级放行
-- **极简依赖** —— 无前端框架（无 React / Vue / Svelte），无图表库（原生 Canvas 2D）。pnpm monorepo（`apps/desktop` + `packages/shared`），前端共 104 个 ES Module
+- **极简依赖** —— 无前端框架（无 React / Vue / Svelte），无图表库（原生 Canvas 2D）。pnpm monorepo（`apps/desktop` + `packages/shared`），前端共 129 个 ES Module
 - **跨平台一致** —— Windows / macOS / Linux 统一代码库，按平台精准适配（Windows 注册表代理与 UAC 提权、macOS osascript 提权、Linux 多桌面环境检测与 polkit）
 - **配置即代码** —— 安全策略通过 CI/CD 流水线强制执行，确保不会被意外绕过
 
@@ -155,7 +162,7 @@ graph LR
 | 层级 | 技术选型 | 说明 |
 |------|---------|------|
 | 应用框架 | Tauri v2 | Rust 驱动的跨平台桌面框架 |
-| 后端语言 | Rust（Edition 2021） | MSRV `rust-version = "1.92"`，工具链固定 1.96.0 |
+| 后端语言 | Rust（Edition 2021） | MSRV `rust-version = "1.95"`，工具链固定 1.100.1 |
 | 前端语言 | 原生 JavaScript（ES Modules） | 无框架依赖，直接 DOM 操作 |
 | 样式系统 | UnoCSS presetWind4 | 原子化 CSS |
 | 编辑器 | CodeMirror 6 | YAML / JavaScript 编辑 |
@@ -168,12 +175,12 @@ graph LR
 
 | 指标 | 数量 |
 |------|------|
-| Tauri 命令 | 180 |
-| 后端事件 | 15 |
-| 前端 ES Module | 104 |
+| Tauri 命令 | 199 |
+| 后端事件 | 17 |
+| 前端 ES Module | 129 |
 | 界面语言 | 14 |
-| i18n 键（每种语言） | 约 1,020 |
-| 错误码 | 97 |
+| i18n 键（每种语言） | 约 1,160 |
+| 错误码 | 98 |
 
 ---
 

@@ -1,6 +1,6 @@
 # 安全架构
 
-> Zephyr 是基于 Tauri v2 的 Mihomo GUI 代理客户端，实施了多层纵深防御（Defense in Depth）策略，从网络请求校验到文件系统隔离、从特权提升到发布签名，覆盖全攻击面。本文档以安全审计视角，逐一拆解每一层防护机制的设计意图、实现细节与威胁模型（对应代码版本 v2.5.0）。
+> Zephyr 是基于 Tauri v2 的 Mihomo GUI 代理客户端，实施了多层纵深防御（Defense in Depth）策略，从网络请求校验到文件系统隔离、从特权提升到发布签名，覆盖全攻击面。本文档以安全审计视角，逐一拆解每一层防护机制的设计意图、实现细节与威胁模型（对应代码版本 v2.6.0）。
 
 ---
 
@@ -55,10 +55,10 @@ graph TB
     end
 
     subgraph L3["Rust 后端防护"]
-        SSRF["SSRF 防护<br/>协议白名单 + DNS Pinning<br/>私网/保留地址拦截 + fake-IP 识别<br/>逐跳重定向校验"]
+        SSRF["SSRF 防护<br/>协议白名单 + DNS Pinning<br/>私网/保留地址拦截 + fake-IP 识别<br/>逐跳重定向校验 + 按订阅本地网络授权"]
         Crypto["AES-256-GCM 加密<br/>PBKDF2 密钥派生"]
         PathGuard["路径遍历防护<br/>5 轮 URL 解码"]
-        Sanitize["危险键清除<br/>控制面键清除"]
+        Sanitize["危险键清除<br/>控制面键清除<br/>（含 Prism 脚本输出）"]
     end
 
     subgraph L4["特权边界"]
@@ -168,6 +168,7 @@ Tauri v2 采用 Capability-based 权限模型。Zephyr 遵循最小权限原则�
     "autostart:allow-is-enabled",
     "core:window:allow-close",
     "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging",
     "core:window:allow-minimize",
     "core:window:allow-maximize",
     "core:window:allow-hide",
@@ -194,7 +195,7 @@ Tauri v2 采用 Capability-based 权限模型。Zephyr 遵循最小权限原则�
 
 | 类别 | 已授予权限 | 用途 |
 |------|-----------|------|
-| **窗口管理** | close, start-dragging, minimize, maximize, hide, show, set-focus, is-visible, is-maximized, set-title | 无边框窗口的基本交互 + 可见性/最大化状态查询 + 标题设置 |
+| **窗口管理** | close, start-dragging, start-resize-dragging, minimize, maximize, hide, show, set-focus, is-visible, is-maximized, set-title | 无边框窗口的基本交互（`start-resize-dragging` 供 `ui/window-resize-corners.js` 在窗口四角把缩放交给系统）+ 可见性/最大化状态查询 + 标题设置 |
 | **系统托盘** | tray:default | 托盘图标与菜单管理 |
 | **事件系统** | listen, unlisten | 前端监听后端事件（单向接收） |
 | **开机自启** | enable, disable, is-enabled | 用户主动控制的自启管理（前端通过 `plugin:autostart|*` 调用） |
@@ -211,13 +212,30 @@ Tauri v2 采用 Capability-based 权限模型。Zephyr 遵循最小权限原则�
 
 ```javascript
 async function openUrl(url) {
-  const trimmed = typeof url === 'string' ? url.trim() : '';
-  if (!/^https?:\/\//i.test(trimmed)) {
+  const raw = typeof url === 'string' ? url : '';
+  // 去除首尾 Unicode 空白与控制字符（String.trim() 漏掉 U+0001 等控制字符）
+  const trimmed = raw.replace(/^[\s\u0000-\u0020]+|[\s\u0000-\u0020]+$/g, '');
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
     throw new ApiError('openUrl only supports http and https URLs');
   }
-  return invoke('plugin:opener|open_url', { url: trimmed });
+  if (
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    !parsed.hostname ||
+    !/^https?:\/\/[^/\\]/i.test(trimmed)
+  ) {
+    throw new ApiError('openUrl only supports http and https URLs');
+  }
+  // 转交解析、规范化后的 URL，而不是原始输入：WHATWG 解析器会静默丢弃内嵌的 tab/LF/CR，
+  // 转交原串会让系统处理程序拿到与校验对象不同的 URL
+  return invoke('plugin:opener|open_url', { url: parsed.href });
 }
 ```
+
+即：先用 `URL` 解析器解析，协议必须是 `http:` / `https:`、必须有 hostname，且原串必须是 `http(s)://` 后直接跟主机（拒绝 `http:/x`、`http:///x` 这类畸形写法），最后只把 `parsed.href` 交给插件。
 
 更新对话框中的 Release Notes 链接还要再经过 `releaseNoteHref()`：以 GitHub Releases 页为基准解析，只放行 `http:` / `https:` 协议。
 
@@ -261,7 +279,7 @@ SSRF 防护分布在两个模块中：
 | `crates/core/src/config/fetch_util.rs` | 平台无关的重定向目标校验 `check_redirect_target`、SSRF 错误标记常量、供 UniFFI 使用的 URL 校验封装 |
 | `apps/desktop/src-tauri/src/core/fetch_util.rs` | 依赖 reqwest 的部分：`SafeDnsResolver`、`safe_redirect_policy`、`build_http_client`、`fetch_url_content`、代理目的地预检 `verify_proxy_destination`、逐跳重定向校验 `validate_redirect_hop` |
 
-`fetch_url_content` 是通用远程拉取入口，被 `fetch_text` 命令、Prism 覆写远程拉取（`overrides_commands.rs`）和规则库 URL 导入（`rule_library.rs`）共用；订阅下载（`core/subscription.rs`）复用同一套校验原语，并在其上增加"全局模式"回退层。
+`fetch_url_content` 是通用远程拉取入口，被 `fetch_text` 命令、Prism 覆写远程拉取（`overrides_commands.rs`）和规则库 URL 导入（`rule_library.rs`）共用；订阅下载（`core/subscription.rs`）复用同一套校验原语，并在其上增加"全局模式"回退层与按订阅的"允许本地网络地址"授权（见 [3.4](#34-用户显式输入--攻击)）。
 
 ### SSRF 防护决策链
 
@@ -276,7 +294,7 @@ flowchart TD
     D -- "是" --> R3["拒绝<br/>synthetic fake-IP"]
     D -- "否" --> E{"用户显式输入的内网目的地?<br/>私网 IP / localhost / 私有后缀 / 单标签名"}
     E -- "是" --> F["仅直连<br/>（名称：本地解析并过滤 fake-IP 后 pin）<br/>重定向只允许回到同一主机"]
-    E -- "否" --> G["直连层<br/>DNS 预解析：任一地址为私网 → LocalDnsSsrf<br/>Pin 首个公网地址 + SafeDnsResolver<br/>safe_redirect_policy 逐跳复检"]
+    E -- "否" --> G["直连层<br/>DNS 预解析：任一地址为私网 → LocalDnsSsrf<br/>（订阅开启“允许本地网络地址”时改为仅直连并 pin 该地址）<br/>Pin 首个公网地址 + SafeDnsResolver<br/>safe_redirect_policy 逐跳复检"]
     G -- "成功" --> OK["返回数据（≤10 MB）"]
     G -- "SSRF 拦截 / 确定性 4xx / 超限" --> R4["直接失败<br/>不回退代理"]
     G -- "传输失败 / LocalDnsSsrf /<br/>路由相关状态 403/407/408/429/451" --> H{"代理目的地预检<br/>本地 DNS + 内核 DNS 并行"}
@@ -310,8 +328,10 @@ pub fn validate_subscription_url_basic(url: &str) -> Result<(String, u16, bool),
     }
     // 特殊 scheme 的解析会忽略多余/缺失的斜杠（`http:/sub`、`HTTP:///sub`），
     // 会把畸形 URL 变成"被授权的单标签内网主机"。要求恰好 `//` + authority。
-    let lower = trimmed.to_ascii_lowercase();
-    if let Some(rest) = lower.strip_prefix("http:").or_else(|| lower.strip_prefix("https:")) {
+    // 直接在借用的切片上做 ASCII 大小写不敏感的前缀比较，不分配小写副本
+    if let Some(rest) = strip_prefix_ignore_ascii_case(trimmed, "http:")
+        .or_else(|| strip_prefix_ignore_ascii_case(trimmed, "https:"))
+    {
         let mut chars = rest.chars();
         let slashes_ok = matches!((chars.next(), chars.next()), (Some('/'), Some('/')));
         if !slashes_ok || matches!(chars.next(), None | Some('/' | '\\')) {
@@ -390,19 +410,19 @@ fn is_unsafe_destination_v6(ipv6: std::net::Ipv6Addr) -> bool {
 
 ```rust
 pub fn is_private_host(host: &str) -> bool {
-    // 去掉首尾空白与结尾的 '.'，小写化
+    // 去掉首尾空白与结尾的 '.'；后缀比较为 ASCII 大小写不敏感，不分配小写副本
     // ...
-    if host_lower == "localhost"
-        || host_lower.ends_with(".localhost")
-        || host_lower.ends_with(".local")
-        || host_lower.ends_with(".internal")
-        || host_lower.ends_with(".intranet")
-        || host_lower.ends_with(".private")
-        || host_lower.ends_with(".lan")
-        || host_lower == "home.arpa"
-        || host_lower.ends_with(".home.arpa")
-        || host_lower.ends_with(".home")
-        || host_lower.ends_with(".corp")
+    if normalized.eq_ignore_ascii_case("localhost")
+        || ends_with_ignore_ascii_case(normalized, ".localhost")
+        || ends_with_ignore_ascii_case(normalized, ".local")
+        || ends_with_ignore_ascii_case(normalized, ".internal")
+        || ends_with_ignore_ascii_case(normalized, ".intranet")
+        || ends_with_ignore_ascii_case(normalized, ".private")
+        || ends_with_ignore_ascii_case(normalized, ".lan")
+        || normalized.eq_ignore_ascii_case("home.arpa")
+        || ends_with_ignore_ascii_case(normalized, ".home.arpa")
+        || ends_with_ignore_ascii_case(normalized, ".home")
+        || ends_with_ignore_ascii_case(normalized, ".corp")
     {
         return true;
     }
@@ -426,6 +446,14 @@ Zephyr 区分"用户主动输入"和"被动跳转"：
 - **内网目的地的重定向**：只允许回到**同一个**被授权主机（`allowed_private_host`），跳往其他私网主机、单标签名或 fake-IP 一律拦截
 
 当公网域名解析出私网地址时，错误信息会提示用户："如果这是可信的内部订阅，请直接输入私网地址，而不是域名"。
+
+#### 按订阅授权"允许本地网络地址"
+
+有些订阅的**域名**本身就指向局域网（分离式 DNS、hosts 条目、路由器 DDNS 名称），按上面的规则会被当作 rebinding 拦截。为此每个订阅有一个独立开关（界面文案"允许本地网络地址"，i18n 键 `editAllowPrivateNetwork`），**默认关闭**：
+
+- **存储**：`ConfigMetadata.allow_private_network`（`#[serde(default)]`，旧元数据缺省为 `false`，保存时总是显式写出 `false`/`true`）。新订阅取添加对话框里的选择（`download_sub` 的 `allow_private_network` 参数，仅在新建时生效）；已有订阅只读已保存的记录，可在编辑面板经 `update_subscription_private_network` 命令切换。读取记录失败一律按关闭处理，保持默认 SSRF 检查
+- **作用范围**：只豁免**订阅 URL 自身的主机**。仅当直连 DNS 预解析因私网地址被拒（`PublicHostAddrError::SsrfBlocked`）且开关打开时，`opted_in_private_pin` 跳过 fake-IP 后优先 pin 私网答案（同一应答里公网地址在前时也选私网），此后按与用户显式输入内网目的地相同的路径处理：**仅直连**、不进入代理层与全局模式层，重定向只允许回到同一主机；跳往其他主机的重定向仍执行完整检查
+- **界面提示**：开关旁显示警告"仅对信任的订阅打开：打开后，此订阅的地址可以指向你局域网里的设备（如路由器）"（`allowPrivateNetworkWarning`）
 
 ### 3.5 fake-IP 识别
 
@@ -586,6 +614,8 @@ const fn is_proxy_destination_public(
 
 **响应体限制**：先检查 `Content-Length`（在 32 位平台上溢出时按超限处理），再流式读取并累计计数，超过 10 MB 立即中止。`fetch_url_content` 的整体截止时间为 30 秒；可回退代理时，直连层只占前 10 秒（连接超时 3 秒），并为代理层预留时间。远程内容按 UTF-8 宽松解码。
 
+**请求头输入校验**：订阅 User-Agent 会直接进入 HTTP 请求头，`validate_user_agent`（`crates/core/src/config/subscription.rs`）要求不超过 512 字节且不含任何控制字符（`\r`、`\n`、`\0` 等），防止请求头注入以及"保存了非法值后每次下载都构建客户端失败"的持久 DoS。`update_subscription_user_agent` 在写入设置前校验；构建订阅下载客户端时，已保存但不再合法的 UA 会被替换为默认值并记录警告；备份导入时非法的 `subscription_user_agent` 会被丢弃。
+
 ---
 
 ## 第四层：加密存储体系
@@ -669,19 +699,34 @@ flowchart TD
 ```
 
 - 总最小长度：3 + 12 + 0 + 16 = 31 字节（空明文）
-- 前缀 `v2:` 的 Base64 编码为 `djI6`，`is_encrypted_content()` 据此识别已加密的配置文件
+- 前缀 `v2:` 的 Base64 编码为 `djI6`，`is_encrypted_content()` 据此识别已加密的配置文件：内容必须以 `djI6` 开头，**且**去掉末尾空白后整体只由标准 Base64 字符（字母数字、`+`、`/`、`=`）组成。密文总是单行 Base64，因此首个键恰好以 `djI6` 开头的明文 YAML（至少含一个 `:`）不会被误判为密文；编辑器追加的末尾换行仍被容忍
 
 ### 加密实现
 
 ```rust
 pub(super) fn obfuscate_string(s: &str) -> Result<String, String> {
-    use aes_gcm::{aead::{Aead as _, KeyInit as _}, Aes256Gcm, Nonce};
-
     let key_bytes = get_machine_key();
-    if key_bytes.len() != 32 {
-        return Err(format!("Invalid key length {}, expected 32", key_bytes.len()));
+    encrypt_persistent_string(s, &key_bytes, MACHINE_KEY_PERSISTED.load(Ordering::SeqCst))
+}
+
+fn encrypt_persistent_string(s: &str, key_bytes: &[u8], persisted: bool) -> Result<String, String> {
+    use aes_gcm::{
+        aead::{Aead as _, KeyInit as _},
+        Aes256Gcm, Nonce,
+    };
+
+    if !persisted {
+        return Err(PERSISTENT_KEY_UNAVAILABLE.to_owned());
     }
-    let cipher = Aes256Gcm::new_from_slice(&key_bytes)
+
+    if key_bytes.len() != 32 {
+        return Err(format!(
+            "Invalid key length {}, expected 32",
+            key_bytes.len()
+        ));
+    }
+
+    let cipher = Aes256Gcm::new_from_slice(key_bytes)
         .map_err(|e| format!("Failed to initialize AES cipher: {e}"))?;
 
     let nonce_bytes: [u8; 12] = rand::rng().random();
@@ -698,12 +743,21 @@ pub(super) fn obfuscate_string(s: &str) -> Result<String, String> {
 }
 ```
 
+`encrypt_persistent_string` **拒绝用会话级密钥加密**：密钥未持久化时直接返回 `PERSISTENT_KEY_UNAVAILABLE`（"Cannot save encrypted subscription data with a session-only machine key. …"），因为用会话密钥写出的密文在下次启动后永远无法解密。
+
 ### 解密实现
 
 ```rust
 pub(super) fn deobfuscate_string(s: &str) -> Result<String, String> {
+    decrypt_string_with_key(s, get_machine_key)
+}
+
+fn decrypt_string_with_key<K: AsRef<[u8]>>(
+    s: &str,
+    key: impl FnOnce() -> K,
+) -> Result<String, String> {
     let decoded = base64_standard
-        .decode(s)
+        .decode(s.trim_end())
         .map_err(|e| format!("Invalid base64 encoding: {e}"))?;
 
     if !decoded.starts_with(b"v2:") {
@@ -715,11 +769,12 @@ pub(super) fn deobfuscate_string(s: &str) -> Result<String, String> {
     let nonce_bytes = decoded.get(3..15).ok_or("Invalid ciphertext: missing nonce")?;
     let ciphertext = decoded.get(15..).ok_or("Invalid ciphertext: missing data")?;
 
-    let key_bytes = get_machine_key();
+    let resolved_key = key();
+    let key_bytes = resolved_key.as_ref();
     if key_bytes.len() != 32 {
         return Err(format!("Invalid key length {}, expected 32", key_bytes.len()));
     }
-    let cipher = Aes256Gcm::new_from_slice(&key_bytes)
+    let cipher = Aes256Gcm::new_from_slice(key_bytes)
         .map_err(|e| format!("Failed to initialize AES cipher: {e}"))?;
     let nonce: Nonce<_> = nonce_bytes
         .try_into()
@@ -757,6 +812,8 @@ pub(super) fn get_machine_key() -> Vec<u8> {
 - `patch_settings` 拒绝开启 `encrypt_configs`（"machine key is not persisted"）
 - `write_profile_file` 在会话密钥下改写明文
 - 启动时的加密状态对账会跳过加密方向的批处理
+- `obfuscate_string` 本身拒绝在会话密钥下加密（见上文），元数据中的订阅 URL 因此无法保存
+- 添加/更新订阅在发起任何网络请求或模式切换**之前**先调用 `require_persistent_machine_key()`：每个订阅都要在元数据里保存加密 URL（即使配置文件本身是明文），密钥不可持久化时直接失败，而不是下载完才发现保存不了
 
 ### 配置文件加密（`encrypt_configs`）
 
@@ -767,7 +824,9 @@ pub(super) fn get_machine_key() -> Vec<u8> {
 - **原子写入**：批次与单文件写入均使用 `write_file_secure_atomic`（临时文件 + fsync + rename + 目录 fsync），并发读者只会看到旧内容或新内容
 - **启动对账**：每次启动在后台按 `encrypt_configs` 的方向补完批次（崩溃或写失败留下的半成品会被修正）；若 `settings.json` 无法读取则跳过，避免按内存默认值把加密文件全部解密
 
-`read_profile_file` 读取时按 `djI6` 前缀自动解密，内核启动、配置列表等路径无需关心文件是否加密。
+`read_profile_file` 读取时按 `is_encrypted_content()` 自动解密，内核启动、配置列表等路径无需关心文件是否加密。
+
+**导入的加密配置**：备份导入的暂存清洗看不到密文内部，因此 `sanitize_imported_encrypted_profiles` 对导入的每个加密配置执行"解密 → 清洗危险键（`remove_dangerous_keys_internal_pub`，带标签的根文档同样处理）→ 重新加密 → 原子写回"；干净的文档原样保留（注释不丢失）。无法解密、无法解析（例如多文档输入）或无法重新加密/写回的文件会被返回给调用方，由 `quarantine_unsanitized` 移入应用数据目录下的 `quarantine/`（不覆盖同名旧副本），移动失败则从配置目录删除，删除也失败时导入整体失败——被拒绝的配置绝不会留在运行时可加载的位置。
 
 ### 元数据加密
 
@@ -775,21 +834,36 @@ pub(super) fn get_machine_key() -> Vec<u8> {
 pub(super) fn save_metadata(paths: &AppPaths, meta: &ProfilesMetadata) -> Result<(), String> {
     let mut obf_meta = ProfilesMetadata::default();
     for (k, v) in &meta.configs {
-        obf_meta.configs.insert(k.clone(), ConfigMetadata {
-            url: v.url.as_ref().and_then(|s| obfuscate_string(s).ok()),           // 订阅 URL 加密
-            sub_info: v.sub_info.as_ref().and_then(|s| obfuscate_string(s).ok()), // 流量信息加密
-            last_updated: v.last_updated,                 // 明文
-            auto_update_interval: v.auto_update_interval, // 明文
-            user_agent: v.user_agent.clone(),             // 非敏感，明文
-        });
+        obf_meta.configs.insert(
+            k.clone(),
+            ConfigMetadata {
+                url: v.url.as_deref().map(obfuscate_string).transpose()?,           // 订阅 URL 加密
+                sub_info: v.sub_info.as_deref().map(obfuscate_string).transpose()?, // 流量信息加密
+                last_updated: v.last_updated,                   // 明文
+                auto_update_interval: v.auto_update_interval,   // 明文
+                // user_agent is not sensitive — store as-is (no obfuscation)
+                user_agent: v.user_agent.clone(),
+                allow_private_network: v.allow_private_network, // 按订阅授权的本地网络开关，明文
+            },
+        );
     }
-    // 序列化后通过 write_file_secure_atomic 持久替换；
-    // 原子 rename 失败时先备份为 metadata.json.bak 再直接写入，备份失败则拒绝破坏性写入
-    // ...
+
+    let meta_path = paths.profiles_dir.join("metadata.json");
+    let data = serde_json::to_string_pretty(&obf_meta)
+        .map_err(|e| format!("Failed to serialize metadata: {e}"))?;
+
+    // The atomic writer already retries replacement. An error leaves the
+    // previous file intact; no in-place write or backup restoration is needed.
+    write_file_secure_atomic(&meta_path, &data)
+        .map_err(|error| format!("Failed to persist metadata: {error}"))?;
+    retire_metadata_backup(paths);
+    Ok(())
 }
 ```
 
-`load_metadata` 通过启发式判断字段是否已加密（URL 不以 `http` 开头、流量信息不含 `;` 时尝试解密），主文件损坏时尝试从 `metadata.json.bak` 恢复。所有元数据读-改-写序列都在 `METADATA_LOCK` 下串行化，防止用户命令与后台订阅调度器之间的丢失更新。
+任一字段加密失败都会让 `save_metadata` 返回错误（`transpose()?`），不再把该字段静默丢成 `None`。写入只走 `write_file_secure_atomic`：替换失败时旧文件保持完整，不再回退到"先备份为 `.bak` 再直接写入"；保存成功后 `retire_metadata_backup` 删除过期的 `metadata.json.bak`。
+
+`load_metadata` 经 `read_metadata_raw` 选择文档：主文件 `metadata.json` 缺失、无法读取或类型校验失败时从 `metadata.json.bak` 恢复（并发出警告），若并发的原子保存恰好在两次读取之间修复主文件并删除备份，会再重读一次主文件。随后通过启发式判断字段是否已加密（URL 不以 `http` 开头、流量信息不含 `;` 时尝试解密）。所有元数据读-改-写序列都在 `METADATA_LOCK` 下串行化，防止用户命令与后台订阅调度器之间的丢失更新。
 
 ---
 
@@ -820,7 +894,7 @@ flowchart TD
     H -- "否" --> R5["拒绝<br/>Filename too long"]
     H -- "是" --> I{"扩展名 .yaml / .yml?<br/>（配置文件专属）"}
     I -- "否" --> R6["拒绝<br/>Invalid file type"]
-    I -- "是" --> J{"Windows 保留名?<br/>CON/PRN/AUX/NUL<br/>COM1-9/LPT1-9"}
+    I -- "是" --> J{"第一个点之前的主干是<br/>Windows 保留设备名?<br/>RESERVED_DEVICE_NAMES"}
     J -- "是" --> R7["拒绝<br/>Reserved filename"]
     J -- "否" --> K["通过"]
 
@@ -868,17 +942,41 @@ pub fn sanitize_base_filename(raw: String) -> Result<String, crate::error::AppEr
     Ok(filename)
 }
 
+pub const RESERVED_DEVICE_NAMES: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+    "COM0", "COM1", /* … */ "COM9", "COM\u{b9}", "COM\u{b2}", "COM\u{b3}",
+    "LPT0", "LPT1", /* … */ "LPT9", "LPT\u{b9}", "LPT\u{b2}", "LPT\u{b3}",
+];
+
 pub fn sanitize_config_file_name(config_path: String) -> Result<String, crate::error::AppError> {
     let config_file_name = sanitize_base_filename(config_path)?;
     // 扩展名白名单 .yaml / .yml（大小写不敏感）
-    // Windows 保留名检测（所有平台一致执行）
     // ...
+    // Windows treats the stem before the FIRST dot as the device name, so
+    // stripping only the final extension is not enough: "NUL.tar.yaml" is
+    // still NUL.
+    let upper_name = config_file_name.to_uppercase();
+    // Windows ignores trailing spaces when matching device names, so
+    // "CON .yaml" is still CON: trim the stem before comparing.
+    let stem = upper_name.split('.').next().unwrap_or(&upper_name).trim();
+    if RESERVED_DEVICE_NAMES.contains(&stem) {
+        return Err(crate::error::AppError::ConfigError(format!(
+            "Reserved filename: '{config_file_name}' is not allowed"
+        )));
+    }
+    Ok(config_file_name)
 }
 ```
 
+保留设备名统一收在 `RESERVED_DEVICE_NAMES` 常量中（配置文件名校验与 Prism 插件 ID 校验共用，避免两处列表漂移），覆盖普通设备名、`COM0`/`LPT0`、上标数字形式（Windows 把 `¹ ² ³` 当作设备名中的数字）以及 `CONIN$`/`CONOUT$`。比较的是**第一个点之前**、去掉末尾空格的主干，因此 `NUL.tar.yaml`、`CON .yaml` 同样被拦截（所有平台一致执行）。
+
 由于目录分隔符已被整体拒绝，名称中间出现的 `..`（如 `a..b.yaml`）不构成遍历，因此只拒绝"恰为 `..`"的情形。
 
-**使用位置**：配置文件读写/重命名/删除（`core/config_manager.rs`）、内核启动配置选择（`core/core_process.rs`）、拖拽导入（`lib.rs`）、订阅名称（`validate_subscription_name`）。Prism 侧的插件 ID 校验（`prism/types.rs`）同样先做 `url_decode_complete`，再拒绝分隔符等字符并限制 128 字节。
+**使用位置**：配置文件读写/重命名/删除（`core/config_manager.rs`）、内核启动配置选择（`core/core_process.rs`）、拖拽导入（`lib.rs`）、订阅名称（`validate_subscription_name`）、备份导入中 `profiles/` 下的文件名（`backup.rs`，非法名称直接中止导入）。
+
+**Prism 标识符**：插件 ID / 覆写 ID 经 `validate_safe_identifier`（`prism/types.rs`）校验：先做 `url_decode_complete`，然后拒绝空值、首尾的点或空格（防 `.CON` 之类夹带）、超过 128 字节（`MAX_ID_LEN`）、`/`、`\`、`:`、`..`、空字节与控制字符，并按第一个点之前的主干比对 `RESERVED_DEVICE_NAMES`。`plugin_delete` 在卸载插件**之前**先用 `validate_path_within_dir` 确认插件目录位于 `plugins/` 内，被拒绝的删除不会留下一个已卸载的插件（例如指向 `plugins/` 外部的符号链接）。
+
+**服务器建议的文件名**：订阅响应的 `Content-Disposition` 由服务器控制。`disposition_profile_stem`（`crates/core/src/config/subscription.rs`）先完整百分号解码，再按 RFC 6266 §4.3 **只取最后一个路径组件**（编码的 `%2F`、`%5C` 同样被切分），去掉 `.yaml`/`.yml`/`.json` 后缀与 Windows 会丢弃的末尾点和空格；主干为空或超过 64 字节（`MAX_DISPOSITION_STEM_BYTES`）时放弃该名称。桌面端 `usable_suggested_file_name` 再要求净化后的名称"稳定"（再次净化结果不变）、不含 Windows 禁用字符 `< > : " | ? *`，且不是保留的运行时配置名 `run_config.yaml`（忽略 ASCII 大小写）；`stable_profile_file_name` 同样只接受再次净化不变的名称，保证配置列表与编辑器找到的是同一个文件。新订阅和拖拽导入都不会以 `run_config.yaml` 保存。
 
 ### 5.2 URL 解码（防嵌套编码绕过）
 
@@ -929,26 +1027,45 @@ pub fn url_decode_complete(input: &str) -> String {
 
 ```rust
 pub fn validate_path_within_dir(resolved_path: &Path, base_dir: &Path) -> Result<(), AppError> {
+    // Existing files: canonical comparison is authoritative.
     if resolved_path.exists() {
-        // 文件已存在：canonicalize 解析符号链接后比较
         let canonical_resolved = resolved_path.canonicalize()?;
         let canonical_base = base_dir.canonicalize()?;
         if !canonical_resolved.starts_with(&canonical_base) {
-            return Err(ConfigError("Path traversal detected: resolved path is outside allowed directory"));
+            return Err(traversal_err());
         }
-    } else {
-        // 文件不存在：分隔符归一后做字符串前缀检查
-        let resolved_normalized = resolved_path.to_string_lossy().replace('\\', "/");
-        let base_normalized = base_dir.to_string_lossy().replace('\\', "/");
-        if !resolved_normalized.starts_with(&*base_normalized) {
-            return Err(ConfigError("Path traversal detected: resolved path is outside allowed directory"));
-        }
+        return Ok(());
     }
+
+    // Not (yet) on disk: validate lexically on the symlink-expanded path.
+    let norm_base = normalize_path(&expand_symlinks(base_dir)?);
+    let expanded = normalize_path(&expand_symlinks(resolved_path)?);
+    // An empty normalized base matches every path: fail closed.
+    if norm_base.as_os_str().is_empty() {
+        return Err(traversal_err());
+    }
+    // A base that normalizes to a leading `..` (or a bare drive prefix) fails closed.
+    // ...
+    // Canonicalize the deepest existing ancestor of both sides before comparing.
+    let resolved_expanded = resolve_existing_prefix(&expanded);
+    let resolved_base = resolve_existing_prefix(&norm_base);
+    if !resolved_expanded.starts_with(&resolved_base) {
+        return Err(traversal_err());
+    }
+    // ...
     Ok(())
 }
 ```
 
-**双模式设计**：对已存在的文件使用 `canonicalize`（解析所有符号链接和 `..`），对新文件使用字符串前缀检查（`canonicalize` 要求文件存在）。由于文件名已先经过 5.1 的净化，新文件路径中不可能含有分隔符或 `..`。
+**双模式设计**：
+
+- **已存在的路径**：`canonicalize` 两侧后比较（解析所有符号链接、`..` 以及 macOS `/var`↔`/private/var`、Windows `\\?\` 前缀等拼写差异）。
+- **尚不存在的路径**：不再做字符串前缀检查，而是：
+  1. `expand_symlinks` 对路径和 base **两侧**逐组件展开符号链接（悬空链接同样展开，因为后续写入会跟随它）；链式链接每替换一次重新扫描，最多 40 次，超过仍含链接则以 "symlink chain too long" 失败关闭；无法读取的链接、除 `NotFound` 以外的组件检查错误同样失败关闭；缺失组件后的 `..` 按词法抵消，使其后的链接在实际位置被探测
+  2. `normalize_path` 逐组件词法规范化 `.`、`..`
+  3. 规范化后 base 为空（`.` 或 `""`），或去掉盘符前缀后以 `..` 开头 / 只剩裸盘符时**失败关闭**（裸 UNC 根除外）
+  4. `resolve_existing_prefix` 把两侧**最深的已存在祖先** canonicalize 后再做逐组件精确比较：在大小写敏感的卷上，仅大小写不同的兄弟目录（如 `Core` 对 `core`）不会被误放行
+  5. 若 base 与展开后的路径都能 canonicalize，再做一次规范路径比较
 
 ### 5.4 归档解压安全
 
@@ -976,7 +1093,7 @@ if path_str.contains("..") || path_str.starts_with('/') {
 
 解压只写出唯一一个与内核二进制名匹配的条目到固定的临时路径，条目内的路径不会被用来构造输出位置；解出的二进制为空时报错。
 
-**备份恢复（`backup.rs`）**：导入的 ZIP 必须带 `manifest.json`（版本不高于当前支持版本），只解压 manifest 中列出的条目，并逐条执行 `is_safe_archive_path`：拒绝空路径、空字节、绝对路径（`/`、`\`、盘符）、`\` 与 `:`，以及 `.`、`..`、空路径分量；拒绝符号链接条目；文件先解到 UUID 命名的暂存目录，校验 SHA-256 与声明大小后再原子换入，失败整体回滚。
+**备份恢复（`backup.rs`）**：导入的 ZIP 必须带 `manifest.json`（版本不高于当前支持版本），只解压 manifest 中列出的条目，并逐条执行 `is_safe_archive_path`：拒绝空路径、空字节、绝对路径（`/`、`\`、盘符）、`\` 与 `:`，以及 `.`、`..`、空路径分量；`profiles/` 下的条目文件名还须通过 `sanitize_config_file_name`；拒绝符号链接条目；文件先解到 UUID 命名的暂存目录，校验 SHA-256 与声明大小后，对 `profiles/*` 与 `run_config.yaml` 执行危险键清洗（见第六层），再原子换入，失败整体回滚。
 
 ### 5.5 压缩炸弹检测
 
@@ -1060,9 +1177,10 @@ fn remove_dangerous_keys_internal(value: &mut serde_yaml::Value, in_provider_con
             }
 
             for (k, v) in map.iter_mut() {
-                // `<<` 合并源在 Mihomo 解析后属于同一个映射，继承外层的 Provider 上下文
+                // `<<` 合并源在 Mihomo 解析后属于同一个映射，继承外层的 Provider 上下文；
+                // 其他子映射（如 Provider 的 `headers`）是独立的逻辑映射，不继承上下文，按自身的键判定
                 let is_merge_source = resolved_key_str(k) == Some(YAML_MERGE_KEY);
-                let child_ctx = if is_merge_source { in_provider_context || is_provider } else { is_provider };
+                let child_ctx = if is_merge_source { in_provider_context || is_provider } else { false };
                 remove_dangerous_keys_internal(v, child_ctx, depth + 1);
             }
         }
@@ -1108,7 +1226,7 @@ flowchart TD
     G --> E{"Provider 上下文?"}
     E -- "是" --> F["移除 path"]
     E -- "否" --> I
-    F --> I["递归子节点<br/>(<< 合并源继承上下文)"]
+    F --> I["递归子节点<br/>(仅 << 合并源继承上下文)"]
     B -- "Sequence" --> K["递归每个元素"]
     B -- "Tagged" --> T["递归内部节点"]
     B -- "标量" --> M["跳过"]
@@ -1130,7 +1248,7 @@ flowchart TD
 |------|---------|---------|------|
 | `script` | 任意深度，始终移除 | **严重** | 可执行脚本 |
 | `script-path` | 任意深度，始终移除 | **严重** | 可加载外部脚本文件 |
-| `path`（Provider 上下文） | Provider 内移除 | 高 | 可指向任意文件系统路径，导致信息泄露或配置注入 |
+| `path`（Provider 上下文） | Provider 映射本身及其 `<<` 合并源内移除（普通子映射如 `headers` 不继承） | 高 | 可指向任意文件系统路径，导致信息泄露或配置注入 |
 | `CONTROL_PLANE_KEYS` | 根级（含 `<<` 合并源）移除 | 高 | 开启不校验 secret 的控制入口或扩大控制器暴露面 |
 | `cfw-bypass` 等 CFW 遗留键 | 任意深度，始终移除 | 中 | 在 Mihomo 中无效果，但可能被用于注入意外行为 |
 
@@ -1139,22 +1257,38 @@ flowchart TD
 | 入口 | 位置 | 说明 |
 |------|------|------|
 | 订阅下载 | `core/subscription.rs` | 解析前先 `quote_short_id_values`，解析后清理再写入 |
-| 拖拽导入 | `lib.rs` | 文件名净化 + 目录边界校验 + 清理 |
+| 拖拽导入 | `lib.rs`、`core/subscription.rs`（`dropped_profile_import`） | 接受 `.yaml`/`.yml` 以及 Clash 配置 JSON（须含 `proxies` 或 `proxy-groups` 列表，保存为 `<stem>.yaml`）；必须解析为映射；与订阅下载一样先 `quote_short_id_values` 再清理；文件名净化 + 目录边界校验，从不覆盖已有配置、不占用 `run_config.yaml` |
+| 编辑器保存 | `core/config_manager.rs`（`write_config_file` → `sanitize_config_content`） | 无法解析的 YAML 直接拒绝；没有危险键时原样保存（保留注释）；改写时保留 `# URL: ` / `# SUB_INFO: ` 订阅注释行 |
+| 备份导入 | `backup.rs` | 对 `profiles/*` 与 `run_config.yaml` 清理（带标签根同样处理，失败则中止导入）；加密配置由 `sanitize_imported_encrypted_profiles` 解密后清理（见第四层） |
 | 配置补丁合并 | `config_manager.rs`、`crates/core/src/config/merge.rs` | 合并前后各清理一次，再 `restore_security_settings` |
 | 规则提取 / 规则库 | `core/config_manager.rs`、`prism/rule_library.rs` | `sanitize_rule_yaml`：无法解析的内容直接报错（fail-closed）；没有危险键时原样保存，保留注释与格式 |
 | Prism 覆写 | `prism/overrides_commands.rs` | `sanitize_override_yaml`：创建、编辑、远程刷新、导入等写盘路径统一清理 |
+| Prism 脚本输出 | `prism/host.rs`、`prism/pipeline.rs` | 脚本产出的配置经完整清理器后才写入运行配置（见第十层"Prism 输出边界"） |
 
 ### REALITY short-id 科学计数法保护
 
-REALITY 协议的 `short-id` 字段使用十六进制字符串（如 `34010e92`），YAML 解析器可能把它解释为科学计数法浮点数，导致配置损坏。`crates/core/src/config/subscription.rs` 中的 `quote_short_id_values` 在解析前给未加引号的 `short-id` 值加上引号：
+REALITY 协议的 `short-id` 字段使用十六进制字符串（如 `34010e92`），YAML 解析器可能把它解释为科学计数法浮点数，导致配置损坏。`crates/core/src/config/subscription.rs` 中的 `quote_short_id_values` 在解析前给未加引号的 `short-id` 值加上引号。它不再是单条正则，而是按 YAML 语法逐行扫描的扫描器：
 
 ```rust
 pub fn quote_short_id_values(content: &str) -> String {
-    // 正则：(?:^|\n)(\s*short-id:\s*)([^\s"'\n][^\s\n]*)
-    // 例如 short-id: 34010e92 → short-id: "34010e92"
-    // ...
+    // The YAML parser does not count a byte order mark as indentation, so
+    // the columns of the first line are read without it.
+    // Only one is skipped, as the parser does; any further one is text.
+    if let Some(rest) = content.strip_prefix('\u{feff}') {
+        let quoted = quote_short_id_values_after_bom(rest);
+        let mut out = String::with_capacity(quoted.len() + 3);
+        out.push('\u{feff}');
+        out.push_str(&quoted);
+        return out;
+    }
+    quote_short_id_values_after_bom(content)
 }
 ```
+
+- 识别 YAML 中真正处于"键"位置的 `short-id`（普通或带引号的 `"short-id":`）：行首、`- ` 序列项之后、流式映射内（`{public-key: k, short-id: 34010e92}`）
+- 只给普通标量整体加引号（同行或位于下一缩进更深的行）；已带引号的值、块标量指示符、流式集合、别名、带标签的值和跨多行的普通标量保持不变；锚点后的普通标量（`short-id: &sid 1e5`）加引号并保留锚点；`null`/`~` 保持为 null
+- 块标量（`|`、`>`）和引号标量内部的文本不视为键，例如密码中出现的 `short-id: abc` 不会被改写
+- 行结束符与 YAML 解析器一致：LF、CRLF、单独 CR 以及 NEL/LS/PS（U+0085、U+2028、U+2029）
 
 ### 运行时配置保护
 
@@ -1170,6 +1304,8 @@ pub fn prepare_runtime_config(
     if !yaml_val.is_mapping() {
         return None;
     }
+    // 启动前清除不校验 secret 的控制入口（订阅、手动保存或旧位置迁移来的配置都可能携带）
+    zephyr_core::config::sanitizer::remove_control_plane_keys(&mut yaml_val);
     let config_port = parse_external_controller_port(&yaml_val);
     if let Some(mapping) = yaml_val.as_mapping_mut() {
         // 强制绑定到 127.0.0.1（防止外部访问 API）
@@ -1188,7 +1324,8 @@ pub fn prepare_runtime_config(
 ```rust
 pub fn restore_security_settings(yaml: &mut YamlValue, settings: &SecuritySettings) {
     remove_control_plane_keys(yaml);
-    let YamlValue::Mapping(ref mut map) = yaml else { return; };
+    // 带标签的根（`!cfg {...}`）仍是配置本身，`as_mapping_mut` 会透过标签
+    let Some(map) = yaml.as_mapping_mut() else { return; };
 
     // 先删除所有解析后同名的条目（包括 `!!str secret` 这类带标签写法），避免出现两份冲突设置
     remove_keys_resolved(map, &["external-controller"]);
@@ -1197,7 +1334,10 @@ pub fn restore_security_settings(yaml: &mut YamlValue, settings: &SecuritySettin
     }
     // external-controller 始终恢复为 127.0.0.1:<port>（端口非法时用 9090）
     // secret 恢复为原值，不允许被补丁移除
-    // TUN 原本关闭时强制 tun.enable = false（只能通过 UI 开关切换）
+    // TUN 状态只能通过 UI 开关切换，补丁无法改变：
+    // - 原本关闭：每个 `tun` 条目（含带标签的键/值）先删除所有解析后同名的 `enable`，再写入 enable = false
+    // - 原本开启：每个 `tun` 条目的 `enable` 恢复为 true，缺失则补上
+    //   （补丁只要设置了任何 tun 字段就会产生自己的 `tun` 映射，遮蔽 `<<` 继承来的 enable: true）
     // ...
 }
 ```
@@ -1265,12 +1405,14 @@ sequenceDiagram
     Note right of Extract: 链接条目拒绝 / 路径遍历拒绝<br/>200 MB + 200:1 压缩炸弹检测<br/>空二进制拒绝
     Extract-->>UC: 解压完成
 
+    UC->>UC: 获取 CORE_START_LOCK（等待进行中的启动结束）
     UC->>Core: 停止当前内核（失败则中止更新）
     UC->>UC: 旧二进制 → .backup（失败则中止）<br/>新二进制 → 目标（重试 5 次）<br/>设置可执行权限（失败回滚）
-    UC->>Core: 重启内核
+    UC->>Core: 持锁重启内核
     alt 启动失败
-        UC->>UC: 删除新二进制，恢复 .backup
+        UC->>UC: .backup 重命名覆盖新二进制（最多再试 4 次）<br/>新 root 内核仍在运行则不回滚
     end
+    UC->>UC: 释放 CORE_START_LOCK
     UC-->>UI: 更新完成 / 已回滚
 ```
 
@@ -1285,6 +1427,12 @@ const TRUSTED_HOSTS: [&str; 3] = [
 
 fn is_trusted_update_url(url: &str) -> bool {
     if let Ok(parsed) = reqwest::Url::parse(url) {
+        // Enforce HTTPS scheme, mirroring the core check: this is the gate
+        // that actually guards binary downloads, so it must reject plaintext
+        // URLs even though its host check was already dot-safe.
+        if parsed.scheme() != "https" {
+            return false;
+        }
         if let Some(host) = parsed.host_str() {
             return TRUSTED_HOSTS
                 .iter()
@@ -1295,7 +1443,7 @@ fn is_trusted_update_url(url: &str) -> bool {
 }
 ```
 
-`download_release_asset` 在下载前检查请求 URL；下载地址本身由代码按固定模板拼出（`https://github.com/MetaCubeX/mihomo/releases/download/{version}/{asset}`、`https://github.com/Juwan-Hwang/Zephyr/releases/download/{tag}/{asset}`）。GitHub 下载会重定向到 CDN 存储域名，最终文件的可信度由后续的哈希（以及客户端的签名）校验保证，而不依赖下载链路本身。
+除域名外还要求 `https` 协议，明文 `http` 地址一律拒绝。`download_release_asset` 在下载前检查请求 URL；下载地址本身由代码按固定模板拼出（`https://github.com/MetaCubeX/mihomo/releases/download/{version}/{asset}`、`https://github.com/Juwan-Hwang/Zephyr/releases/download/{tag}/{asset}`）。GitHub 下载会重定向到 CDN 存储域名，最终文件的可信度由后续的哈希（以及客户端的签名）校验保证，而不依赖下载链路本身。
 
 ### 7.2 版本格式验证
 
@@ -1443,6 +1591,9 @@ pub fn verify_minisign_signature(file_path: &Path, signature_content: &str) -> R
 - 任一步失败都会删除安装包（"Installer deleted for security"）
 - 安装包下载到系统临时目录下 UUID 命名的子目录
 - 便携版不支持自更新（运行中的 exe 被锁定），直接返回提示
+- Flatpak 版本禁用自更新的每一步（检查与下载都直接返回 "The Flatpak version is updated by Flatpak. Check for updates in your software center."）：沙盒内应用文件只读，更新由 Flatpak 负责
+- Linux AppImage 下载并校验通过后设置可执行位（`ensure_executable`），否则无法打开
+- 安装包按 `{os}-{arch}` 选择（如 `Zephyr_<版本>_windows-x86_64-setup-full.exe`、`linux-x86_64-full.AppImage`），并区分 Full / Lite 变体
 
 签名私钥只在 Release 工作流中使用（见[第十三层](#release-工作流的签名与完整性)）。
 
@@ -1476,17 +1627,18 @@ let temp_exe_path = paths.core_dir.join(format!("{}_{}.tmp", core_manager::core_
 
 替换顺序：
 
+0. **持有内核启动锁**：从停止前一直到新二进制运行（或旧二进制恢复）为止都持有 `CORE_START_LOCK`（`StartLockWait::UntilFree`，等待进行中的启动结束而非放弃），停止与重启之间不会有其他启动在二进制缺失、替换中或启动失败时拉起它；更新开始后用户手动停止过内核，则重启后保持停止
 1. **停止内核必须成功**：停止失败则删除已解压的二进制并中止，避免在旧二进制仍运行（macOS TUN 下为 root 进程）时报告成功
 2. **旧二进制移至 `.backup`**：移动失败则中止（无备份就无法回滚）
 3. **新二进制移入**：`rename` 最多尝试 5 次、间隔 500 ms（应对 Windows 文件锁），仍失败则恢复备份
-4. **设置可执行权限**（macOS/Linux）：失败则回滚
-5. **重启内核**：成功后删除备份；失败则删除新二进制并恢复备份
+4. **设置可执行权限**（macOS/Linux）：失败则用一次重命名把备份覆盖回去（不先删除新二进制，避免备份缺失时连一个内核都不剩）
+5. **重启内核**：成功后删除备份；失败则把 `.backup` 重命名覆盖到新二进制上，失败后再重试最多 4 次、间隔 250 ms（`ROLLBACK_RENAME_RETRIES`，应对 Windows 上退出中的进程、杀软或索引器占用）。若启动检查失败但新内核仍在运行（macOS 上清理失败而被接管的 root TUN 内核，错误含 `ROOT_CORE_STILL_RUNNING`），则**不回滚**，备份保留在旁边供手动恢复
 
 ### 7.9 Windows 代码签名（SignPath）
 
 Windows 发布产物通过 [SignPath Foundation](https://signpath.org/) 进行 Authenticode 代码签名，覆盖 x64 与 ARM64 架构。Release 工作流的签名步骤：
 
-1. **暂存**：收集 5 个 Windows 产物（`setup-full.exe`、`setup-lite.exe`、`full.msi`、`lite.msi`、`portable.exe`）到 `unsigned-staging/`，每个模式必须**恰好**匹配 1 个文件
+1. **暂存**：收集 5 个 Windows 产物（`Zephyr_*_windows-x86_64-setup-full.exe` / `-setup-lite.exe`、`-full.msi` / `-lite.msi`，ARM64 为 `windows-aarch64`，以及 `portable.exe`）到 `unsigned-staging/`，每个模式必须**恰好**匹配 1 个文件
 2. **上传**：通过 `actions/upload-artifact` 上传未签名产物（保留 3 天），获得 `artifact-id`
 3. **签名**：`signpath/github-action-submit-signing-request` 提交 `release-signing` 策略的签名请求，同步等待，超时 60 分钟
 4. **验证替换**：PowerShell 逐个验证已签名产物的 Authenticode 状态为 `Valid` 且签名者为 `SignPath Foundation`，验证通过后才替换 `dist-artifacts/` 中的未签名文件；Portable ZIP 由签名后的 exe 打包
@@ -1573,7 +1725,7 @@ flowchart TD
 | 机制 | 位置 | 说明 |
 |------|------|------|
 | UWP 环回免除冷却 | `uwp_loopback.rs` | `UWP_OPERATION_COOLDOWN_SECS = 300`（5 分钟），基于 `AtomicU64` 时间戳；该操作会调用系统级 `CheckNetIsolation` |
-| 内核启动互斥 | `core/core_process.rs` | `CORE_STARTING` 原子锁防止内核并发启动（见[第十层](#内核进程并发控制)） |
+| 内核启动互斥 | `core/mod.rs`、`core/core_process.rs` | `CORE_START_LOCK`（tokio `Mutex`）串行化内核启动，用户发起的启动最多等待 45 秒（`CORE_START_LOCK_TIMEOUT`）后报 "core is already starting"（见[第十层](#内核进程并发控制)） |
 | 全局模式回退互斥 | `core/subscription.rs` | 同一时刻只允许一个订阅回退切换全局模式 |
 | Prism 输入大小 | `prism/types.rs` | 脚本/配置文本 ≤ 10 MB（`MAX_INPUT_SIZE`）；KV 键、组名、覆写名等标识符 ≤ 1024 字节（`MAX_NAME_SIZE`，仅在新建时强制，旧数据仍可读取和删除） |
 
@@ -1589,15 +1741,16 @@ flowchart TD
 
 | 函数 | 行为 | 适用场景 |
 |------|------|---------|
-| `write_file_secure` | `fs::write` 后立即设置 owner-only 权限，失败返回错误 | 只由单一写者访问的文件 |
-| `write_file_secure_atomic` | 写入同目录下隐藏的唯一临时文件（`.zephyr-write-{pid}-{seq}.tmp`）→ fsync → 设置权限 → `rename` 覆盖（最多 3 次、间隔 50 ms）→ Unix 上 fsync 目录 | 可能被并发读取的文件：`settings.json`、`metadata.json`、配置文件、Prism 覆写等 |
+| `write_file_secure` | 同样经私有临时文件发布：目标已存在则替换，不存在则用**硬链接**原子地"仅在不存在时创建"（卷不支持硬链接时回退为 `create_new` 直接写入）；写前解析符号链接（最多 40 跳），写穿到链接目标而保留链接本身，目标必须是普通文件 | 只由单一写者访问的文件 |
+| `write_file_secure_atomic` | 写入同目录下隐藏的唯一临时文件（`.zephyr-write-{uuid}.tmp`）→ fsync → 设置权限 → `rename` 覆盖（最多 3 次、间隔 50 ms）→ Unix 上尽力 fsync 目录 | 可能被并发读取的文件：`settings.json`、`metadata.json`、配置文件、Prism 覆写等 |
 
-`write_file_secure_atomic` 的关键性质：
+两者共享的关键性质：
 
-- Unix 上临时文件以 `create_new` + `mode(0o600)` 创建，内容**从未**以宽松权限存在过
-- 权限设置先于 `rename` 完成，所以返回 `Err` 时目标文件必定仍是旧内容；Windows 的 owner-only DACL 随文件一起被 rename
-- 临时文件名不以 `.yaml` 结尾且为隐藏文件，崩溃遗留物不会被配置列表或加密批次误读
-- 目录 fsync 保证"已告知保存成功"的数据在断电后不会回退
+- 临时文件以 `create_new` 创建：Unix 上带 `mode(0o600)`；Windows 上以独占方式（`share_mode(0)`）打开，并在**写入任何内容之前**直接在该句柄上设置 owner-only DACL。内容**从未**以宽松权限存在过，也没有其他读者能在 DACL 生效前持有空文件句柄
+- 权限设置先于发布完成，所以返回 `Err` 时目标文件必定仍是旧内容（或仍不存在）；Windows 的 DACL 随文件一起被 rename
+- `write_file_secure` 改为替换文件（新 inode），在权限修复之前打开的旧描述符读不到新写入的私密内容；硬链接发布不会删除期间被创建的文件或套接字
+- 临时文件名不以 `.yaml` 结尾且为隐藏文件，随机 UUID 不依赖目标名（配置名可能已占满 255 字节），崩溃遗留物不会被配置列表或加密批次误读
+- 文件数据在发布前 `sync_all`；发布后的目录 fsync 为**尽力而为**：失败不返回错误（否则会违背"出错即目标未变"的约定），因此不承诺断电后的持久性
 
 ### 跨平台权限设置
 
@@ -1620,7 +1773,8 @@ Windows 使用 DACL（Discretionary Access Control List）实现等效的权限�
 
 ```rust
 #[cfg(target_os = "windows")]
-{
+fn restrict_open_file(file: &fs::File) -> Result<(), String> {
+    let handle = file.as_raw_handle();
     // 构建两条 ACL 规则
     let mut ea: [EXPLICIT_ACCESS_W; 2] = [std::mem::zeroed(), std::mem::zeroed()];
 
@@ -1749,12 +1903,44 @@ macOS 以 root 重启内核时会沿用当前 secret；若配置中 secret 缺�
 `read_config` 命令向前端返回运行时配置时，由 `read_config_with_io` 调用 `strip_secret_from_yaml` 移除 `secret` 字段：
 
 ```rust
+/// Remove the `secret` field from a YAML value to prevent credential leakage:
+/// also one written with a tag (`!custom secret`), and also from a tagged
+/// root.
+///
+/// A `secret` inherited through `<<` merge sources (mihomo flattens them into
+/// the root) goes too: the JSON keeps those sources as they are written.
 pub fn strip_secret_from_yaml(yaml: &mut YamlValue) {
-    if let YamlValue::Mapping(ref mut map) = yaml {
-        map.remove(YamlValue::String("secret".to_owned()));
+    strip_secret_within(yaml, 0);
+}
+
+fn strip_secret_within(value: &mut YamlValue, depth: usize) {
+    if depth > MAX_INHERIT_DEPTH {
+        // Too deep to look through: nothing in it is handed out.
+        *value = YamlValue::Null;
+        return;
+    }
+    match value {
+        YamlValue::Mapping(map) => {
+            remove_keys_resolved(map, &["secret"]);
+            for (key, source) in map.iter_mut() {
+                if resolved_key_str(key) == Some("<<") {
+                    strip_secret_within(source, depth + 1);
+                }
+            }
+        }
+        // A list of merge sources (`<<: [*a, *b]`).
+        YamlValue::Sequence(sources) => {
+            for source in sources {
+                strip_secret_within(source, depth + 1);
+            }
+        }
+        YamlValue::Tagged(tagged) => strip_secret_within(&mut tagged.value, depth + 1),
+        _ => {}
     }
 }
 ```
+
+**诊断/测速监听器凭据**：测速功能（`speed_test.rs`）向每份运行时配置注入一个只监听 `127.0.0.1` 的 mixed 监听器（`zephyr-speed-test`）和隐藏的选择组，监听器带用户名 `zephyr` 与进程内随机生成、固定不变的密码（UUID），组以随机 owner token 标识归属，防止本机其他程序借它免密使用所有节点。`read_config` 以及在编辑器中读取 `run_config.yaml` 时都会经 `remove_private_listeners_from_response` 剥离这些私有监听器条目（包括 `<<` 合并源中残留的密码），渲染进程拿不到这组凭据。
 
 日志与错误信息中的订阅 URL 经 `redact_url_in_string` / `mask_url` 脱敏后再输出（如 `fetch_text` 失败时的日志）。
 
@@ -1878,29 +2064,39 @@ pub fn merge_yaml(base: &mut YamlValue, patch: &YamlValue, depth: usize) -> Resu
 
 ### 内核进程并发控制
 
-使用 `CORE_STARTING` 原子锁防止内核并发启动：
+内核启动由 `CORE_START_LOCK`（`core/mod.rs`，tokio `Mutex`）串行化，取代了旧的 `CORE_STARTING` 原子标志与"超时强制重置"逻辑：
 
 ```rust
-// 等待前一次启动完成（最多 10 秒）
-let mut wait_ms = 0;
-while CORE_STARTING
-    .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-    .is_err()
-{
-    if wait_ms > 10000 {
-        // 带期望启动时间的恢复性重启不抢锁（另一次启动仍在进行，如 macOS TUN 等待授权）
-        if expect_started_at.is_some() {
-            return Err(CORE_START_SUPERSEDED.to_owned());
-        }
-        emit_warn!(Core, CORE_START_FAILED, "Core start lock timeout, forcing reset");
-        CORE_STARTING.store(false, Ordering::SeqCst);
-        // 重新尝试获取
+pub(crate) static CORE_START_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub const CORE_START_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
+
+pub async fn wait_for_start_lock(
+    lock: &tokio::sync::Mutex<()>,
+    wait: StartLockWait,
+) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+    match wait {
+        StartLockWait::Bounded => acquire_start_lock(lock, CORE_START_LOCK_TIMEOUT).await,
+        StartLockWait::UntilFree => Some(lock.lock().await),
     }
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    wait_ms += 200;
 }
-// ResetGuard 在函数退出（包括提前返回）时释放标志
 ```
+
+```rust
+// start_core_with（core/core_process.rs）
+let Some(_start_guard) = wait_for_start_lock(&CORE_START_LOCK, StartLockWait::Bounded).await
+else {
+    emit_warn!(Core, CORE_START_FAILED,
+        "Core start lock still held after {}s; another start is in progress",
+        CORE_START_LOCK_TIMEOUT.as_secs());
+    return Err(CORE_ALREADY_STARTING.to_owned());
+};
+```
+
+- **只有持锁者能释放**：锁只能通过丢弃 guard 释放，等待超时的启动直接放弃并返回 "core is already starting; please wait and try again"，不会再"抢锁"与仍在进行的启动（如等待授权的 macOS TUN 启动）并行
+- **两种等待方式**：用户发起的启动 `Bounded`，最多等 45 秒；必须在之后执行的后台重启（唤醒恢复、内核更新后的重启）用 `UntilFree` 等到锁空闲
+- **停止优先**：启动前等待仍在进行的停止完成（`wait_for_running_stops`）；调用后用户又点了停止，则启动前返回 `CORE_STOPPED_MEANWHILE`，启动过程中发生的停止会让新拉起的内核被再次停止
+- **恢复性重启不覆盖新内核**：带期望启动时间的重启在持锁后发现运行中的已是更新的实例，返回 `CORE_START_SUPERSEDED`
 
 ### Panic 安全
 
@@ -1923,16 +2119,51 @@ std::panic::set_hook(Box::new(move |info| {
 tauri::RunEvent::Exit => {
     // 通知订阅调度器优雅停止
     scheduler_state.shutdown();
-    kill_mihomo();
-    // macOS：只清理本应用托管的 root 内核（以记录的可执行文件路径确认），
-    // 无关的 root mihomo 服务不受影响
-    #[cfg(target_os = "macos")]
-    if has_confirmed_root_mihomo(root_core_exe.as_deref()) {
-        let _ = kill_managed_root_mihomo_as_root(root_core_exe.as_deref());
+    // 退出视为用户主动停止：等待启动锁的后台重启不会再拉起内核
+    let _user_stop = core_manager::core::core_process::note_user_stop();
+    // Windows：注销/关机/重启也走这里——未经显式退出时先关闭系统代理，
+    // 否则代理会一直指向已关闭的端口，直到下次运行 Zephyr
+    #[cfg(target_os = "windows")]
+    if !explicit {
+        sys_proxy::suspend_sys_proxy(handle, sys_proxy::SuspendFor::Exit);
     }
-    // ...
+    core_manager::core::core_process::kill_cores_on_exit(handle);
+    // macOS：先杀掉仍在等待密码的 root 授权脚本，再只清理本应用托管的 root 内核
+    // （以记录的可执行文件路径确认），无关的 root mihomo 服务不受影响
+    #[cfg(target_os = "macos")]
+    {
+        core_manager::core::tun_manager::cancel_pending_root_start();
+        if has_confirmed_root_mihomo(root_core_exe.as_deref()) {
+            let _ = kill_managed_root_mihomo_as_root(root_core_exe.as_deref());
+        }
+    }
 }
 ```
+
+`kill_cores_on_exit` 在 Windows 上不等待任何锁、不启动任何程序，关机不会被拖住：先通过 Windows API 结束 Job 对象中的全部内核（最多等待 2 秒），再在状态锁空闲时结束被跟踪的内核进程（以防 Job 未能接管）；其他平台即 `kill_mihomo()`。Windows 关闭系统代理后 Zephyr 仍保留所有权，下次启动时会重新开启。
+
+### Prism 输出边界
+
+Prism 脚本产出的配置不经过 `prepare_runtime_config`，因此在写回 `run_config.yaml` 前单独设防，两条写入路径规则一致：`host.rs` 的 `apply_config`（脚本主动应用）与 `pipeline.rs` 的 `write_running_config`（流水线批处理写回）：
+
+- **完整清洗**：经完整的导入清洗器（`remove_dangerous_keys_internal_pub` / `remove_control_plane_keys_json` + `remove_dangerous_keys_json`），不仅清除控制面键，也清除脚本可能新增的 `script`、`script-path` 与 Provider `path`；脚本未改动的原有 Provider `path` 从运行配置中按原样恢复
+- **重新注入受管凭据**：内核运行时把受管的 `external-controller` 与 `secret` 写回配置，脚本把控制器改成 `0.0.0.0:9090` 并清空 `secret` 也不会生效；端点在注入前一刻重新读取，避免写入上一个内核的端口与密钥。内核未运行时只写文件、不注入也不重载（下次启动会从配置重新生成）
+- **失败关闭**：无法解析的 YAML（例如单文档解析器拒绝的多文档输出）或重新序列化失败时拒绝写入，原配置继续运行；内核启动或配置重载进行中（`core_start_in_progress`）时拒绝应用（"Prism apply refused: a core start or configuration reload is in progress"），防止把旧的端口/密钥写回导致启动健康检查失败
+- **本地重载连接有界**：热重载连接 `127.0.0.1:<port>` 时连接超时 2 秒、读写超时各 5 秒，HTTP 状态行最多读取 8192 字节（`MAX_HTTP_STATUS_LINE`）
+
+**覆写 URL 校验**：远程覆写的地址经 `validate_override_url`（`prism/overrides_commands.rs`）校验：去除首尾空白后不得为空、不超过 2048 字符、不含 ASCII 控制字符（WHATWG 解析器会静默丢弃制表符/换行，校验与实际抓取的 URL 可能不一致），必须为 `http://` 或 `https://` 且带主机（`http:example.com`、`http:///example.com` 这类与抓取校验不一致的写法被拒绝）。
+
+### 系统代理守护
+
+修改系统代理绕过列表后重新应用代理（`reapplySysProxyBypass`，`ui/sysproxy.js`）之前，先调用 `is_sysproxy_owned_active`（`sys_proxy.rs`）：仅当系统代理已启用、存在 Zephyr 的所有权记录，**且**当前所有活动的代理端点（跨协议、跨网络服务）都指向 Zephyr 记录的端点时才返回 `true`。残留的所有权标记或其他程序修改过 HTTPS/SOCKS/其他服务时都不会重新应用，避免把别的程序的代理改指向 Zephyr 的端口。
+
+### DNS 覆写
+
+DNS 偏好以运行时覆盖层方式应用（`runtime_dns.rs`），**从不修改配置文件**：
+
+- 以已确认的运行配置为基础，只从 `GET /configs` 取回可变的通用字段；其中的认证列表只含用户名，绝不覆盖基础配置里的 `user:password` 记录
+- 访问控制器只走 `127.0.0.1` 并带 Bearer secret，客户端 `.no_proxy()`、连接超时 1 秒、总超时 5 秒，响应正文上限 10 MB（`MAX_RESPONSE_SIZE`）
+- 发送 `PUT /configs?force=true` 前校验诊断监听器端口，并确认端口、secret、启动时间仍属同一内核实例且没有内核启动在进行；否则放弃本次更新
 
 ### Prism 沙盒边界验证
 
@@ -2089,6 +2320,8 @@ TUN 模式需要创建虚拟网卡并改写路由，三个平台的特权模型�
 
 Windows 上内核继承应用的令牌，且应用通过管道与 Job Object 管理内核，无法单独提升内核，因此整个应用经 `ShellExecuteExW` + `runas` 动词重启。
 
+应用平时以普通权限运行：`build.rs` 经 MSVC 链接器嵌入的 `windows-app-manifest.xml` 只声明对 Common Controls v6 的依赖（与 tauri-build 默认清单相同，缺少它时导入 `TaskDialogIndirect` 的二进制会在加载时以 `STATUS_ENTRYPOINT_NOT_FOUND` 失败），不含 `requestedExecutionLevel`，不会在启动时请求管理员权限。
+
 **只对拆分管理员令牌提升**：
 
 ```rust
@@ -2146,6 +2379,11 @@ fn shell_escape_single(value: &str) -> String {
 
 工作目录单独不足以授权终止。只有真正结束了本应用的内核（脚本变量 `killed=1`），才会删除 TUN 的 `0.0.0.0/1`、`128.0.0.0/1` 分流路由，不影响无关 root mihomo 服务的 TUN。授权等待最长 30 秒，超时则结束 `osascript`。
 
+**授权期间的退出与停止**：
+
+- 应用退出时 `cancel_pending_root_start` 先以 SIGKILL 结束仍在等待管理员密码的授权脚本（只针对本应用记录、尚未回收的脚本子进程），并禁止之后再派生新的授权脚本，防止用户在退出后才输入密码而启动一个无人管理的 root 内核；随后的退出清理再停止已被脚本启动的 root 内核
+- 用户在 root 启动（授权或接管）期间点击停止时，停止找不到尚未登记的 root 内核；启动完成后检测到该停止，由 `stop_root_core_after_user_stop` 立即把新拉起的 root 内核再次停止，只有停止失败且内核仍被跟踪时才报告 TUN 已开启
+
 ### 12.3 Linux：capability + polkit
 
 `grant_linux_tun_permission` 通过 `pkexec` 一次性提权，为内核二进制授予 `cap_net_admin,cap_net_bind_service+ep`，并安装 polkit 规则 `/etc/polkit-1/rules.d/50-zephyr-tun.rules`，仅允许**当前用户**免密执行 systemd-resolved 的 DNS 设置与 NetworkManager 的网络控制动作：
@@ -2174,8 +2412,9 @@ let output = std::process::Command::new("pkexec")
 | 工作流 | 触发 | 职责 |
 |--------|------|------|
 | `security.yml` | push `main`/`dev`、PR → `main`、每日 `0 3 * * *`（UTC）、手动 | 14 个安全 Job（见下） |
-| `ci.yml` | 所有 PR、push `main` | 前端 i18n/ESLint/typecheck/测试（覆盖率）、第三方许可证漂移检查、Rust fmt/clippy/测试（覆盖率）、多平台测试 |
+| `ci.yml` | 所有 PR、push `main` | 前端 i18n/ESLint/typecheck/测试（覆盖率）、已提交的 CodeMirror 产物 `apps/desktop/src/cm6.bundle.js` 与按锁文件重建结果一致（缺失或有差异即失败）、第三方许可证漂移检查、Rust fmt/clippy/测试（覆盖率）、多平台测试 |
 | `codeql.yml` | push/PR `main`、每周一 `0 2 * * 1`、手动 | CodeQL（JavaScript + Rust，`security-extended`，`build-mode: none`） |
+| `codspeed.yml` | push `main`、PR、手动 | `zephyr-core` 基准测试（CodSpeed 模拟模式）；跳过 fork PR（拿不到 OIDC 令牌，也避免在持有 `id-token` 权限的 Job 中运行不受信任代码），`id-token: write` 只在 Job 级别授予，顶层仍为 `contents: read` |
 | `gitguardian.yml` | push `main`/`dev`、PR → `main`、手动 | ggshield 密钥扫描（补充 TruffleHog 只报告已验证密钥的不足）；未配置 `GITGUARDIAN_API_KEY` 时跳过 |
 | `snyk.yml` | 依赖清单变更时的 push/PR、每周一 `0 4 * * 1`、手动 | Snyk JS 依赖测试（`--severity-threshold=high`，阻断）+ Snyk Code（观察模式，不阻断）；未配置 `SNYK_TOKEN` 时跳过 |
 | `release.yml` | Release 标签 | 构建、内置资源校验、SignPath 签名、Minisign 签名、SBOM |
@@ -2235,7 +2474,7 @@ graph LR
 
 | # | Job 名称 | 工具 | 检查内容 |
 |---|---------|------|---------|
-| 1 | Rust Dependency Audit | `cargo audit` | RustSec Advisory Database 已知漏洞（忽略列表见 `.cargo/audit.toml`） |
+| 1 | Rust Dependency Audit | `cargo audit` | 在仓库根目录运行，审计所有构建共用的 workspace 根 `Cargo.lock`，RustSec Advisory Database 已知漏洞（忽略列表见根 `.cargo/audit.toml`） |
 | 2 | Cargo Deny Check | `EmbarkStudios/cargo-deny-action` | 许可证合规、禁令、来源验证、advisory（`deny.toml`） |
 | 3 | Rust Clippy | `cargo clippy --all-targets -- -D warnings` | workspace 统一 lint 规则（见下） |
 | 4 | Rust Format Check | `cargo fmt --all -- --check` | 代码格式一致性 |
@@ -2250,7 +2489,7 @@ graph LR
 | 13 | Windows Build Check | `cargo check --target x86_64-pc-windows-msvc` | Windows 专属（`#[cfg(target_os = "windows")]`）代码编译检查 |
 | 14 | SBOM (CycloneDX) | `cargo cyclonedx` + `@cyclonedx/cdxgen` | 生成并合并 Rust + NPM 软件物料清单，上传 artifact（90 天） |
 
-Rust 工具链在各 Job 中固定为 `1.96.0`（与 `rust-toolchain.toml` 保持一致）。
+Rust 工具链在各 Job 中固定为 `1.100.1`（与 `rust-toolchain.toml` 保持一致）。
 
 ### Clippy 规则
 
@@ -2285,7 +2524,7 @@ cargo clippy --all-targets -- -D warnings
   with:
     persist-credentials: false
     fetch-depth: 0
-- uses: trufflesecurity/trufflehog@e76dff8a7e57d6df0c60ad8cbf5d5cba505a8fc9 # v3.99.2
+- uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
   with:
     extra_args: --only-verified
     path: .
@@ -2330,7 +2569,7 @@ graph TD
 | `"withGlobalTauri": true` | 检查已禁用 | 警告 |
 | capabilities `windows` 无标签过滤 | 通配窗口权限 | 警告 |
 | capabilities 含 `allow-emit` | 前端事件发送权限 | 警告 |
-| `Cargo.lock` 存在 | 可重现构建 | 警告 |
+| 仓库根 `Cargo.lock` 存在 | 可重现构建（workspace 唯一锁文件，`apps/desktop/src-tauri/Cargo.lock` 已移除） | 警告 |
 | `pnpm-lock.yaml` 存在 | 前端依赖锁定 | **错误** |
 
 ### Actions 安全
@@ -2341,20 +2580,20 @@ graph TD
 - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1          # v7.0.1
   with:
     persist-credentials: false   # 防止 GITHUB_TOKEN 泄漏到后续步骤
-- uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772    # v1
-- uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6       # v2.9.2
-- uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413         # v6.1.0
+- uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8    # v1
+- uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0       # v2.9.3
+- uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115         # v6.1.1
 - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1        # v7.1.0
-- uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294  # v5.0.0
-- uses: trufflesecurity/trufflehog@e76dff8a7e57d6df0c60ad8cbf5d5cba505a8fc9 # v3.99.2
-- uses: ossf/scorecard-action@fa7117db83c52d787ae5a89f350999701505d78e     # v2.5.0
-- uses: github/codeql-action/upload-sarif@6f2ac81f5cd81fe351a197ba0b00d91d03cd2aee # v4.39.0
+- uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec  # v5.0.1
+- uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
+- uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5     # v2.6.0
+- uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
 ```
 
 - **`persist-credentials: false`**：所有 `actions/checkout` 步骤显式禁用凭据持久化
-- **最小权限**：工作流顶层 `permissions: contents: read`，需要上传 SARIF 的 Job 才单独申请 `security-events: write`
+- **最小权限**：工作流顶层 `permissions: contents: read`，需要上传 SARIF 的 Job 才单独申请 `security-events: write`，`codspeed.yml` 只在基准 Job 内申请 `id-token: write`
 - **SHA 固定由 Renovate 维护**：GitHub Actions 更新开启 `pinDigests`，且不自动合并
-- **安装时不运行脚本**：CI 中 `pnpm install --ignore-scripts`，只对白名单包（`esbuild`、`@parcel/watcher`）显式 `pnpm rebuild`；`npx` 调用同样带 `--ignore-scripts`；`semgrep` 以 `--only-binary :all:` 安装，工具版本全部固定
+- **安装时不运行脚本**：CI 中 `pnpm install --ignore-scripts`，只对白名单包（`esbuild`、`@parcel/watcher`，与 `pnpm-workspace.yaml` 的 `allowBuilds` 一致）显式 `pnpm rebuild`；`npx` 调用同样带 `--ignore-scripts`；`semgrep` 以 `--only-binary :all:` 安装，工具版本全部固定
 
 ### Release 工作流的签名与完整性
 
@@ -2462,6 +2701,9 @@ ignore = [
   "RUSTSEC-2024-0429",
   # h2 unbounded empty DATA frames; transitive via hyper/h2 (Tauri reqwest stack)
   "RUSTSEC-2026-0258",
+  # chrono unmaintained — maintenance notice only, no fixed release; direct dep
+  # and via clash-prism-*, so `unmaintained = "workspace"` would fail on it
+  "RUSTSEC-2026-0543",
 ]
 unmaintained = "workspace"
 
@@ -2547,35 +2789,43 @@ PR 中的依赖变更另由 `dependency-review-action` 拒绝 GPL-3.0 / AGPL-3.0
 |--------|---|------|
 | `advisories` 漏洞 | 默认阻断 | 安全漏洞直接阻断构建 |
 | `advisories.unmaintained` | `workspace` | 仅当工作区直接依赖未维护 crate 时失败，传递依赖只做提示 |
-| `advisories.ignore` | 12 个 ID | gtk-rs GTK3（10 个）、glib 0.18（1 个）：需等待 Tauri 迁移到 GTK4；h2 `RUSTSEC-2026-0258`：受 Tauri 的 reqwest/hyper 版本阻塞 |
+| `advisories.ignore` | 13 个 ID | gtk-rs GTK3（10 个）、glib 0.18（1 个）：需等待 Tauri 迁移到 GTK4；h2 `RUSTSEC-2026-0258`：受 Tauri 的 reqwest/hyper 版本阻塞；chrono `RUSTSEC-2026-0543`：仅为停止维护通告、无修复版本，且是直接依赖（`unmaintained = "workspace"` 会因此失败） |
 
 同一批已接受风险在三处工具配置中保持一致：
 
 | 文件 | 工具 | 说明 |
 |------|------|------|
 | `deny.toml` | cargo-deny | 不支持到期时间，注释标注 "Review by: 2027-12-31" |
-| `.cargo/audit.toml` | cargo-audit | 额外列出未维护的传递依赖（bincode、proc-macro-error、paste、unic-*），因 cargo-audit 没有 `unmaintained` 级别设置 |
-| `osv-scanner.toml`（仓库根与 `apps/desktop/src-tauri/` 各一份，内容一致） | OSV Scanner / OSSF Scorecard | 每条 `[[IgnoredVulns]]` 带 `ignoreUntil = 2027-12-31` 与原因，到期强制重新评估 |
+| `.cargo/audit.toml`（仓库根） | cargo-audit | 额外列出未维护的传递依赖（bincode、proc-macro-error、paste、unic-*），因 cargo-audit 没有 `unmaintained` 级别设置 |
+| `osv-scanner.toml`（仓库根） | OSV Scanner / OSSF Scorecard | 每条 `[[IgnoredVulns]]` 带 `ignoreUntil = 2027-12-31` 与原因，到期强制重新评估 |
+
+`RUSTSEC-2026-0543` 已加入上述三份根目录配置。`apps/desktop/src-tauri/` 下仍留有旧的 `osv-scanner.toml` 与 `.cargo/audit.toml` 副本，但它们没有同步这一条，已不再与根配置一致；CI 的 `cargo audit` 从仓库根运行，读取的是根 `.cargo/audit.toml`。
 
 ### 前端依赖固定（pnpm overrides）
 
-`pnpm-workspace.yaml` 通过 `overrides` 强制固定存在已知漏洞的传递依赖版本，并以 `onlyBuiltDependencies` 限定只有 `@parcel/watcher` 与 `esbuild` 允许运行安装脚本：
+`pnpm-workspace.yaml` 通过 `overrides` 强制固定存在已知漏洞（或需要单一副本）的传递依赖版本，并以 `allowBuilds` 限定只有 `@parcel/watcher` 与 `esbuild` 允许运行安装脚本：
 
 ```yaml
-onlyBuiltDependencies:
-  - '@parcel/watcher'
-  - esbuild
+allowBuilds:
+  '@parcel/watcher': true
+  esbuild: true
 
 overrides:
-  vite: 8.1.6
-  brace-expansion: 5.0.12   # CVE-2024-4068 ReDoS
-  ws: 8.21.1                # CVE-2024-37890 DoS
-  nanoid@3: 3.3.18          # 保持 CJS 兼容的 3.x 最新补丁
-  undici: 7.29.1            # CRLF/cookie 注入、缓存投毒、响应失步等
-  tar: 7.5.21               # CVE-2026-69152 无界递归 DoS
+  vite: 8.4.0
+  brace-expansion: 5.1.0    # CVE-2024-4068 ReDoS
+  ws: 8.23.1                # CVE-2024-37890 DoS
+  nanoid@3: 6.0.2           # postcss 仍以 require 加载 nanoid；Node >= 22.12 可 require 同步 ESM
+  undici: 8.14.0            # CRLF/cookie 注入、缓存投毒、响应失步等
+  tar: 7.5.24               # CVE-2026-69152 无界递归 DoS
+  fast-uri: 4.2.4           # URI 规范化中的 scheme 伪造、主机混淆等（经 ajv / cdxgen）
+  minimatch: 11.0.9         # globparts 放大 DoS，10.x 无修复
+  glob@13: 14.0.6           # glob 13 与 minimatch 11 不兼容（静默匹配为空），改用基于 minimatch 11 的 14
+  '@lezer/common': 1.5.7    # Lezer 核心包只保留一份：CodeMirror 按对象身份匹配语法树属性与高亮标签
+  '@lezer/highlight': 1.2.5
+  '@lezer/lr': 1.4.13
 ```
 
-根 `package.json` 声明 `engines.node >= 20.18.1`。
+根 `package.json` 声明 `engines.node` 为 `^22.13.0 || ^24.0.0 || >=26.0.0`。
 
 ### 依赖更新策略（Renovate）
 
@@ -2626,7 +2876,7 @@ overrides:
 - 维护者同时担任作者、审阅者与批准者，每一次 Release 签名请求都经人工批准后才应用证书
 - 只签名官方 Windows 发布产物，且只能由本仓库的 GitHub Actions 从源码构建后提交
 - 用户可用 PowerShell `Get-AuthenticodeSignature` 验证：状态必须为 **Valid**、签名者必须为 **SignPath Foundation**
-- 隐私承诺：除非用户或安装者明确请求，程序不会向其他联网系统传输任何信息
+- 隐私声明改为指向新增的 `PRIVACY.md`（隐私政策，中英双语）：程序只连接隐私政策中列出的服务（用于所述目的）以及用户自行配置的目的地（订阅主机、代理服务器、自定义测试地址等），并转发应用自身的代理流量；没有账号、不收集使用统计、没有自己的服务器
 
 ---
 
@@ -2640,23 +2890,25 @@ overrides:
 | DNS Rebinding | 首次合法，后续解析到内网 | 第三层 | DNS Pinning + `SafeDnsResolver`；代理路径双 DNS 预检（残余窗口已知并接受） |
 | 代理借道 | 利用回退让内核访问内网 | 第三层 | 内网目的地严格仅直连 + 双 DNS 预检 + 代理路径逐跳校验 |
 | fake-IP 混淆 | 合成地址被当作真实目的地 | 第三层 | `FakeIpRanges`（读取运行配置，失败 fail-closed） |
-| 配置注入 | 恶意 YAML 执行代码或读取文件 | 第六层 | 递归清除 `script`/`script-path`/Provider `path`，对齐标签与 `<<` 合并语义 |
-| 控制面暴露 | 订阅开启不校验 secret 的 API 入口 | 第六层 | 清除 `CONTROL_PLANE_KEYS` + 强制 `127.0.0.1` + 随机 secret |
-| 路径遍历 | 读写预期目录外的文件 | 第五层 | 5 轮 URL 解码 + 文件名净化 + 路径边界验证 + 归档条目校验 |
+| 配置注入 | 恶意 YAML 执行代码或读取文件 | 第四层 + 第六层 + 第十层 | 递归清除 `script`/`script-path`/Provider `path`，对齐标签与 `<<` 合并语义；覆盖订阅、拖拽（含 Clash JSON）、编辑器保存、备份导入（加密配置解密后清洗，失败移入 `quarantine/`）与 Prism 脚本输出 |
+| 控制面暴露 | 订阅或脚本开启不校验 secret 的 API 入口 | 第六层 + 第十层 | 清除 `CONTROL_PLANE_KEYS`（含 `prepare_runtime_config` 启动前）+ 强制 `127.0.0.1` + 随机 secret；Prism 输出重新注入受管 controller 与 secret |
+| 路径遍历 | 读写预期目录外的文件 | 第五层 | 5 轮 URL 解码 + 文件名净化（`RESERVED_DEVICE_NAMES`，按首个点前主干比较）+ 路径边界验证（符号链接展开、最深已存在祖先比较、失败关闭）+ `Content-Disposition` 只取末段 + 归档条目校验 |
 | 压缩炸弹 | 资源耗尽 | 第五层 | 200 MB + 200:1 压缩比限制 |
 | XSS | 注入恶意前端代码 | 第一层 + 第十层 | CSP `script-src 'self'` + 转义/白名单清理 + ESLint `no-unsanitized` |
 | 协议处理器滥用 | 借 `openUrl` 执行本地程序 | 第二层 | `openUrl` 仅接受 http(s) |
-| 恶意更新包 | 替换内核或安装包 | 第七层 | SHA256（必需）+ 客户端 Minisign 签名 + 可信域名 + 版本/路径校验 + 原子替换与回滚 |
+| 恶意更新包 | 替换内核或安装包 | 第七层 | SHA256（必需）+ 客户端 Minisign 签名 + 可信域名（仅 HTTPS）+ 版本/路径校验 + 持启动锁的原子替换与回滚 |
 | Deep Link 投毒 | 静默导入恶意订阅 | 第十一层 | URL 解析 + 协议白名单 + 名称净化 + 用户确认 + 后续 SSRF/清理 |
-| 本地提权 | 借特权操作攻击系统 | 第十二层 | 仅拆分管理员令牌提升、PID 可执行文件复核、日志符号链接防护、AppleScript 两阶段转义、polkit 用户名校验 |
-| 元数据/配置泄露 | 文件被复制 | 第四层 + 第九层 | AES-256-GCM（元数据始终、配置可选）+ owner-only 文件权限 |
-| 命令滥用 | 频繁调用敏感命令 | 第八层 | 最小间隔限流 + 滑动窗口限流 + 专用冷却 |
+| 本地提权 | 借特权操作攻击系统 | 第十二层 | 清单不请求管理员、仅拆分管理员令牌提升、PID 可执行文件复核、日志符号链接防护、AppleScript 两阶段转义、退出时取消待授权的 root 脚本、polkit 用户名校验 |
+| 元数据/配置泄露 | 文件被复制 | 第四层 + 第九层 | AES-256-GCM（元数据始终、配置可选；拒绝用会话密钥加密）+ owner-only 文件权限（私有临时文件发布，Windows 写入前在句柄上设 DACL） |
+| 凭据经前端泄露 | 渲染进程读到控制器或诊断凭据 | 第十层 | `strip_secret_from_yaml`（含带标签键与 `<<` 合并源）+ 剥离测速监听器的随机凭据 |
+| 系统代理劫持 | 把其他程序的代理改指向 Zephyr，或关机后代理指向已关闭端口 | 第十层 | `is_sysproxy_owned_active` 全部端点归属校验 + Windows 注销/关机时关闭系统代理 |
+| 命令滥用 | 频繁调用敏感命令 | 第八层 | 最小间隔限流 + 滑动窗口限流 + 专用冷却 + `CORE_START_LOCK` 启动互斥 |
 | 沙盒资源耗尽 | 脚本无限占用 CPU/内存 | 第十层 | `validate_script_limits` 边界校验 |
 | 沙盒权限提升 | 静默授予文件系统/子进程权限 | 第十层 | `PRISM_SANDBOX_CHANGED` 审计日志 + UI 确认 + 取消回滚 |
 | 网络切换配置失效 | 配置未真正生效 | 第十层 | Fail-closed 双重验证（HTTP 2xx + ACK） |
 | 密钥泄露 | 源码中硬编码凭证 | 第十三层 | TruffleHog + GitGuardian + 自定义 grep |
 | 依赖漏洞 / 投毒 | 第三方库 CVE 或恶意版本 | 第十三层 + 依赖治理 | cargo audit + cargo-deny + dependency-review + Snyk + OSV + Renovate 延迟采纳 + pnpm overrides |
-| CI 供应链 | Actions 被篡改、凭据泄漏 | 第十三层 | SHA 固定 + `persist-credentials: false` + 最小权限 + `--ignore-scripts` |
+| CI 供应链 | Actions 被篡改、凭据泄漏 | 第十三层 | SHA 固定 + `persist-credentials: false` + 最小权限（`id-token` 仅 Job 级、跳过 fork PR）+ `--ignore-scripts` + 已提交产物重建一致性检查 |
 | 全屏钓鱼 | 伪造系统界面 | 第二层 | 未授予 `set-fullscreen` 权限 |
 | 网络隔离突破 | 前端直接访问外网 | 第一层 + 第二层 | CSP `connect-src` + 无 `http` 插件权限 |
 

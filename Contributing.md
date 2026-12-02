@@ -17,6 +17,7 @@
 - [测试](#测试)
   - [前端测试 (Vitest)](#前端测试-vitest)
   - [Rust 测试](#rust-测试)
+  - [基准测试 (divan + CodSpeed)](#基准测试-divan--codspeed)
   - [覆盖率 (Codecov)](#覆盖率-codecov)
 - [代码规范](#代码规范)
   - [Rust 代码规范 (rustfmt + Clippy)](#rust-代码规范-rustfmt--clippy)
@@ -102,9 +103,9 @@ flowchart LR
 
 | 工具 | 版本 | 来源 |
 |------|------|------|
-| Rust | `1.96.0`（含 `rustfmt`、`clippy` 组件） | `rust-toolchain.toml`（CI 中与之保持一致） |
-| Node.js | `>= 20.18.1` | 根 `package.json` 的 `engines.node` |
-| pnpm | `10.12.1` | 根 `package.json` 的 `packageManager`（可通过 `corepack enable` 自动使用） |
+| Rust | `1.100.1`（含 `rustfmt`、`clippy` 组件） | `rust-toolchain.toml`（CI 中与之保持一致）；desktop crate 声明的最低 `rust-version` 为 `1.95` |
+| Node.js | `^22.13.0 \|\| ^24.0.0 \|\| >=26.0.0` | 根 `package.json` 的 `engines.node` |
+| pnpm | `12.23.0` | 根 `package.json` 的 `packageManager`（可通过 `corepack enable` 自动使用，也可直接安装该版本） |
 
 Linux 上还需要 Tauri 的系统依赖（`libwebkit2gtk-4.1-dev`、`libappindicator3-dev`、`librsvg2-dev`、`patchelf` 等），详见 [[BuildGuide]]。
 
@@ -115,9 +116,12 @@ Linux 上还需要 Tauri 的系统依赖（`libwebkit2gtk-4.1-dev`、`libappindi
 ```bash
 pnpm install          # 安装依赖（同时通过 prepare 脚本安装 Husky hooks）
 pnpm dev              # 开发模式（= pnpm --filter @zephyr/desktop tauri dev）
-pnpm build            # 生产构建（先构建 CSS，再 tauri build）
+pnpm build            # 生产构建（= tauri build；beforeBuildCommand 先执行 build:frontend）
+pnpm build:frontend   # 构建 CSS + 重新打包 CodeMirror 6（src/cm6.bundle.js）
 pnpm build:css        # 仅构建 CSS（复制 shared 包、生成 design tokens、UnoCSS）
 ```
+
+> `apps/desktop/src/cm6.bundle.js` 是**提交到仓库的生成文件**，由 `apps/desktop/scripts/build-cm6.mjs`（`pnpm --filter @zephyr/desktop run build:cm6`）从 `src/ui/editor/cm6-entry.js` 打包而来。修改编辑器入口或 CodeMirror / Lezer 依赖后，请重新运行并把它一起提交；`ci.yml` 会按锁定依赖重新打包，与提交版本不一致即失败。
 
 > 新增 IPC 命令时，前端使用的命令名常量集中定义在 `packages/shared/src/index.js`（`COMMANDS`），构建 CSS 时会被复制到 `apps/desktop/src/_shared/`。
 
@@ -140,7 +144,7 @@ pnpm build:css        # 仅构建 CSS（复制 shared 包、生成 design tokens
 |------|------|
 | `trailing-whitespace` | 去除行尾空白（排除 `.snap`、`.md` 和 `THIRD-PARTY-LICENSES.txt`） |
 | `end-of-file-fixer` | 保证文件以换行结尾（排除 `.snap` 和 `THIRD-PARTY-LICENSES.txt`） |
-| `check-yaml` / `check-toml` / `check-json` | 语法校验 |
+| `check-yaml` / `check-toml` / `check-json` | 语法校验；`check-yaml` 带 `--allow-multiple-documents`，因为 pnpm 写出的 `pnpm-lock.yaml` 由两个 YAML 文档组成 |
 | `check-added-large-files` | 阻止误提交大文件（排除生成的许可证文件） |
 
 这些 hook 由 [pre-commit.ci](https://pre-commit.ci) 在云端对 PR 运行，并会**自动向 PR 推送修复提交**（`autofix_prs: true`）。Rust/JS 的格式化与 lint 不在这里重复，统一交给 Husky hook 与 CI。hook 版本由 Renovate 更新，pre-commit.ci 自身的 autoupdate 设为最慢的 `quarterly`。
@@ -159,8 +163,10 @@ pnpm build:css        # 仅构建 CSS（复制 shared 包、生成 design tokens
 | i18n 完整性 | `pnpm check:i18n` | `ci.yml` / `security.yml` |
 | ESLint | `pnpm lint` | `ci.yml` / `security.yml` |
 | JSDoc 类型检查 | `pnpm typecheck` | `ci.yml` / `security.yml` |
+| CodeMirror 打包是否最新 | `pnpm --filter @zephyr/desktop run build:cm6` 后 `git diff -- apps/desktop/src/cm6.bundle.js` 应无变化 | `ci.yml`（frontend job） |
 | 前端测试 | `pnpm test` | `ci.yml` / `security.yml` |
 | 第三方许可证 | `./scripts/generate-licenses.sh`（改动依赖后） | `ci.yml`（licenses job） |
+| 基准测试（可选） | `cargo bench -p zephyr-core` | `codspeed.yml` |
 
 ---
 
@@ -175,7 +181,7 @@ pnpm build:css        # 仅构建 CSS（复制 shared 包、生成 design tokens
 | 框架 | [Vitest](https://vitest.dev) `5.x` |
 | 运行环境 | `happy-dom`（`apps/desktop/vitest.config.js`） |
 | 测试文件 | `apps/desktop/src/**/*.test.js`，与被测源码放在同一目录 |
-| 测试辅助 | `apps/desktop/src/test/index-dom.js`：`readSrc()` 读取源码文件、`parseIndex()` 以惰性方式解析 `index.html`（不加载脚本和样式），用于针对真实页面结构的测试 |
+| 测试辅助 | `apps/desktop/src/test/index-dom.js`：`readSrc()` 读取源码文件、`parseIndex()` 以惰性方式解析 `index.html`（不加载脚本和样式），用于针对真实页面结构的测试；`apps/desktop/src/test/yaml.js`：以模块方式加载随应用分发的 `js-yaml.min.js` 并导出 `yaml`（不会自动挂到 `globalThis`，由各测试自行决定被测代码能否拿到 YAML 解析器） |
 | 运行 | `pnpm test`（或 `pnpm --filter @zephyr/desktop test`） |
 | 覆盖率 | `pnpm --filter @zephyr/desktop run test:coverage`（`@vitest/coverage-v8`，输出 lcov + 文本报告） |
 
@@ -212,7 +218,19 @@ INSTA_UPDATE=always cargo test --workspace --exclude zephyr-core-ffi
 - 测试中可以使用 `unwrap`/`expect`/索引/`panic`：desktop crate 在 `lib.rs` 顶部通过 `#![cfg_attr(test, allow(...))]` 统一放行，其他测试模块可用 `#[allow(clippy::unwrap_used)]` 等局部放行
 - 测试辅助依赖：`mockall`、`tempfile`、`insta`、`tokio`（`test-util`）
 
-> **Windows 注意**：desktop crate 的 lib 测试二进制在 Windows 上缺少 Tauri 为应用嵌入的清单，加载时会以 `STATUS_ENTRYPOINT_NOT_FOUND` 退出。因此 CI 在 Windows 上只运行其他 workspace 成员的测试（`cargo test --workspace --exclude Zephyr`），desktop crate 仅编译测试（`cargo test -p Zephyr --no-run`）。在 Windows 本地开发时也请这样运行。
+> **Windows 说明**：tauri-build 默认只把应用清单（Common Controls v6 依赖）嵌入应用二进制，desktop crate 的 lib 单元测试二进制因此会在加载时以 `STATUS_ENTRYPOINT_NOT_FOUND` 退出。现在 `apps/desktop/src-tauri/build.rs` 在 Windows MSVC 目标上关闭 tauri-build 自带的清单，改由 MSVC 链接器（`/MANIFEST:EMBED` + `/MANIFESTINPUT:windows-app-manifest.xml`）把同一份清单嵌入所有链接产物，测试二进制也能正常加载。因此 Windows 上直接运行 `cargo test --workspace` 即可，CI 的 Windows 任务也运行全部成员的测试，不再排除 desktop crate。
+
+### 基准测试 (divan + CodSpeed)
+
+| 项目 | 配置 |
+|------|------|
+| 位置 | `crates/core/benches/core_bench.rs`（`crates/core/Cargo.toml`：`[[bench]] name = "core_bench"`、`harness = false`） |
+| 框架 | divan 接口，dev-dependency `divan = { version = "6.0.0", package = "codspeed-divan-compat" }` |
+| 覆盖范围 | `zephyr-core` 的热点路径：配置清洗（危险键 / 控制面键）、`merge_yaml`、TUN 字段读写、订阅解析（Base64 解码、规则名提取、Fake-IP 判断等）、URL 解码与校验、加解密、Smart 评分与排序；多数用例以 10 / 100 / 1000 个节点的配置为参数 |
+| 本地运行 | `cargo bench -p zephyr-core` |
+| CI | `codspeed.yml`：`cargo codspeed build -m simulation -p zephyr-core --locked` → `cargo codspeed run -p zephyr-core`（CodSpeed 模拟模式） |
+
+基准中的夹具构造失败必须让运行直接报错（文件顶部 `#![allow(clippy::expect_used)]`），不要让基准在"什么都没测"的情况下静默通过。`cargo clippy --workspace --all-targets` 同样会检查 benches 目标。
 
 ### 覆盖率 (Codecov)
 
@@ -369,10 +387,10 @@ i18n 系统特性：`@@变量@@` 插值、基于 `Intl.PluralRules` 的 CLDR 复
 
 | Job | 平台 | 内容 |
 |-----|------|------|
-| `frontend` | ubuntu-latest | `pnpm install --frozen-lockfile --ignore-scripts` → `pnpm check:i18n` → `pnpm lint` → `pnpm typecheck` → `test:coverage` → 上传 Codecov（flag `frontend`） |
+| `frontend` | ubuntu-latest | `pnpm install --frozen-lockfile --ignore-scripts && pnpm rebuild esbuild @parcel/watcher` → `pnpm check:i18n` → `pnpm lint` → `pnpm typecheck` → 重新执行 `build:cm6`，`apps/desktop/src/cm6.bundle.js` 未被提交或与提交版本不同即失败 → `test:coverage` → 上传 Codecov（flag `frontend`） |
 | `licenses` | ubuntu-latest | 运行 `scripts/generate-licenses.sh`，`THIRD-PARTY-LICENSES.txt` 有差异即失败 |
 | `rust-linux` | ubuntu-latest | `cargo fmt --all -- --check` → `cargo clippy --workspace --all-targets --locked -- -D warnings` → `cargo llvm-cov --workspace --locked`（测试 + 覆盖率）→ 上传 Codecov（flag `rust`） |
-| `rust-platform` | windows-latest、macos-latest | `cargo test --workspace --locked`（Windows 上排除 desktop crate 的测试运行，仅编译，见[上文](#rust-测试)） |
+| `rust-platform` | windows-latest、macos-latest | `cargo test --workspace --locked`（两个平台相同；Windows 上能运行 desktop crate 测试的原因见[上文](#rust-测试)） |
 
 `insta` 在 CI 中默认 `INSTA_UPDATE=no`，缺失或过期的快照会直接导致测试失败。
 
@@ -416,7 +434,7 @@ graph LR
 
 | Job | 说明 |
 |-----|------|
-| `rust-dependency-audit` | `cargo audit`（忽略列表见 `.cargo/audit.toml`） |
+| `rust-dependency-audit` | 在仓库根目录执行 `cargo audit`，审计整个 workspace 共用的根 `Cargo.lock`（忽略列表见 `.cargo/audit.toml`） |
 | `cargo-deny` | `cargo deny check`：许可证、来源、禁用项与安全公告（见 [deny.toml](#许可证合规-denytoml)） |
 | `rust-clippy` | `cargo clippy --all-targets -- -D warnings` |
 | `rust-fmt` | `cargo fmt --all -- --check` |
@@ -425,8 +443,8 @@ graph LR
 | `semgrep` | Semgrep `1.170.0`，`--config auto` + `.semgrep.yml`，结果以 SARIF 上传到 GitHub Security（该步骤 `continue-on-error`，不阻断） |
 | `secret-scan` | Trufflehog + 正则源码扫描（见 [Secret Detection](#secret-detection-多层检测策略)） |
 | `scorecard` | OSSF Scorecard 供应链健康检查，SARIF 上传 + 保留 90 天的 artifact |
-| `tauri-security` | 检查 `tauri.conf.json`（devtools、通配 WebSocket 端口、`withGlobalTauri`）、capabilities 文件以及 lockfile 是否存在（缺少 `pnpm-lock.yaml` 时失败） |
-| `build-verification` | 依赖 clippy/fmt：`check:i18n` → ESLint → typecheck → `build:css` → `cargo build --workspace --exclude zephyr-core-ffi --release --locked` → release 测试并校验 Golden 快照与 `Cargo.lock` 未被改动 → 前端测试 |
+| `tauri-security` | 检查 `tauri.conf.json`（devtools、通配 WebSocket 端口、`withGlobalTauri`）、capabilities 文件以及 lockfile 是否存在（检查仓库根目录的 `Cargo.lock`，缺失仅警告；缺少 `pnpm-lock.yaml` 时失败） |
+| `build-verification` | 依赖 clippy/fmt：`check:i18n` → ESLint → typecheck → `build:frontend` → `cargo build --workspace --exclude zephyr-core-ffi --release --locked` → release 测试并校验 Golden 快照与 `Cargo.lock` 未被改动 → 前端测试 |
 | `macos-build-check` | 依赖 clippy/fmt：在 macOS runner 上 `cargo check` x86_64 与 aarch64 两个目标 |
 | `windows-build-check` | 依赖 clippy/fmt：在 Windows runner 上 `cargo check --target x86_64-pc-windows-msvc`，覆盖 Windows 专属代码 |
 | `sbom` | 用 `cargo-cyclonedx` 与 `cdxgen` 生成 Rust + NPM 的 CycloneDX SBOM，合并后作为 artifact 保留 90 天 |
@@ -436,6 +454,7 @@ graph LR
 | 工作流 | 触发 | 说明 |
 |--------|------|------|
 | `codeql.yml` | 推送 / PR 到 `main`、每周一 UTC 02:00、手动 | CodeQL 分析 `javascript` 与 `rust` |
+| `codspeed.yml` | 推送到 `main`、PR、手动 | 运行 `zephyr-core` 基准并通过 OIDC 上报 CodSpeed（见[基准测试](#基准测试-divan--codspeed)）；来自 fork 的 PR 拿不到 OIDC 令牌，直接跳过；PR 上的新推送会取消旧运行，`main` 上的运行不取消（每次推送都是基线） |
 | `gitguardian.yml` | 推送到 `main`/`dev`、PR 到 `main`、手动 | ggshield 密钥扫描；未配置 `GITGUARDIAN_API_KEY` 时跳过 |
 | `snyk.yml` | `package.json` / `pnpm-lock.yaml` / `pnpm-workspace.yaml` 变化时的推送与 PR、每周一 UTC 04:00、手动 | `snyk test --all-projects`（high 及以上）+ Snyk Code；未配置 `SNYK_TOKEN` 时跳过 |
 | `test-badges.yml` | 推送到 `main`、手动 | 更新 README 中 Rust / JS 测试数徽章 |
@@ -508,6 +527,9 @@ ignore = [
   "RUSTSEC-2024-0429",
   # h2 空 DATA 帧（经 Tauri 的 reqwest/hyper 间接依赖，等待上游）
   "RUSTSEC-2026-0258",
+  # chrono 不再维护（仅维护状态公告，无漏洞、无修复版本）；既是直接依赖，
+  # 也经 clash-prism-* 引入，而 unmaintained = "workspace" 会对直接依赖报错
+  "RUSTSEC-2026-0543",
 ]
 unmaintained = "workspace"
 
@@ -533,7 +555,7 @@ unknown-git = "deny"
 
 | 部分 | 策略 |
 |------|------|
-| `[advisories]` | 安全漏洞默认阻断；`unmaintained = "workspace"` 只对 workspace 直接依赖的"不再维护"公告报错，间接依赖不阻断；`ignore` 中的公告均附有原因说明，复查期限为 2027-12-31（与 `osv-scanner.toml` 的 `ignoreUntil` 对齐，`.cargo/audit.toml` 中维护同一组忽略项） |
+| `[advisories]` | 安全漏洞默认阻断；`unmaintained = "workspace"` 只对 workspace 直接依赖的"不再维护"公告报错，间接依赖不阻断；`ignore` 中的公告均附有原因说明，复查期限为 2027-12-31（与 `osv-scanner.toml` 的 `ignoreUntil` 对齐，`.cargo/audit.toml` 中维护同一组忽略项；`RUSTSEC-2026-0543` 已同时加入这三处） |
 | `[licenses]` | 仅允许白名单中的许可证。`MPL-2.0` 为文件级弱 Copyleft，`LGPL-3.0` 用于 GTK 系统库相关依赖 |
 | `[bans]` | 禁止通配符版本依赖；同一 crate 存在多个版本时仅警告 |
 | `[sources]` | 只允许 crates.io，拒绝未知注册源与 Git 依赖 |
@@ -562,7 +584,9 @@ Source: `deny.toml`
 | GitHub Actions | 额外标签 `github-actions` |
 | `webview2-com` | **禁用**更新：该 crate 必须与 tauri/wry 使用的版本完全一致（见 `apps/desktop/src-tauri/Cargo.toml` 中的说明），升级 Tauri 时手动同步 |
 
-此外，`pnpm-workspace.yaml` 的 `overrides` 中固定了若干存在安全公告的间接 npm 依赖版本（如 `brace-expansion`、`ws`、`undici`、`tar` 等），并通过 `onlyBuiltDependencies` 只允许 `esbuild` 与 `@parcel/watcher` 执行构建脚本；CI 统一使用 `pnpm install --ignore-scripts` 再显式 `pnpm rebuild esbuild @parcel/watcher`。
+此外，`pnpm-workspace.yaml` 的 `overrides` 中固定了若干间接 npm 依赖版本：存在安全公告的 `brace-expansion`、`ws`、`undici`、`tar`、`fast-uri`、`minimatch`；与之配套的 `glob@13`（改用基于 minimatch 11 的 14.x，否则 style-dictionary 会写出空的 Token 文件）；`nanoid@3`（改用 6.x，依赖 Node ≥ 22.12 可通过 `require()` 加载同步 ES 模块，这也是 `engines.node` 下限的来源）；以及 `@lezer/common`、`@lezer/highlight`、`@lezer/lr` 各只保留一份（CodeMirror 按对象身份匹配语法树属性与高亮标签，多份副本会破坏 YAML / JavaScript 的折叠与高亮）。修改这些覆盖项前请先阅读文件中的注释。
+
+`pnpm-workspace.yaml` 通过 `allowBuilds` 只允许 `esbuild` 与 `@parcel/watcher` 执行构建脚本；CI 统一使用 `pnpm install --ignore-scripts` 再显式 `pnpm rebuild esbuild @parcel/watcher`。
 
 ---
 
@@ -573,7 +597,7 @@ Source: `deny.toml`
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
 flowchart TD
-    A["推送版本 Tag<br/>例如 v2.5.0"] --> V["版本同步<br/>更新 3 个文件的版本号"]
+    A["推送版本 Tag<br/>例如 v2.6.0"] --> V["版本同步<br/>更新 3 个文件的版本号"]
     V --> L["重新生成<br/>THIRD-PARTY-LICENSES.txt"]
     L --> M["获取最新 Mihomo Release<br/>SHA256 校验（缺少摘要即中止）"]
     M --> G["下载 geoip.dat / geosite.dat / Country.mmdb<br/>SHA256 校验"]
@@ -601,7 +625,7 @@ flowchart TD
 | `windows-latest` | 默认（x86_64-pc-windows-msvc） | x64 |
 | `windows-latest` | `aarch64-pc-windows-msvc` | arm64 |
 
-Release 流水线使用 `stable` Rust 工具链（CI 使用固定的 `1.96.0`）。为避免缓存投毒，持有签名密钥的发布 job 不使用 pnpm 缓存，每次都从干净环境安装依赖。
+Release 流水线使用 `stable` Rust 工具链（CI 使用固定的 `1.100.1`）。为避免缓存投毒，持有签名密钥的发布 job 不使用 pnpm 缓存，每次都从干净环境安装依赖。
 
 ### 版本同步机制
 
@@ -651,15 +675,15 @@ macOS 与 Linux 产物没有平台代码签名（未做 Apple 公证）。
 
 ### 产物命名与上传
 
-产物在 Tauri 默认文件名的基础上追加 `-full` / `-lite` 后缀，例如：
+收集产物时，流水线把 Tauri 默认文件名中的架构部分改写为 `<系统>-<架构>` 形式，再追加 `-full` / `-lite` 后缀：
 
-| 平台 | Full | Lite | 便携版 |
-|------|------|------|--------|
-| Windows | `Zephyr_{版本}_{arch}-setup-full.exe`、`Zephyr_{版本}_{arch}_*-full.msi` | `...-setup-lite.exe`、`...-lite.msi` | `Zephyr_{arch}-portable.zip` |
-| macOS | `Zephyr_{版本}_{arch}-full.dmg`、`Zephyr.app` 压缩包 `*-full.tar.gz` | `...-lite.dmg`、`...-lite.tar.gz` | — |
-| Linux | `*-full.deb`、`*-full.rpm`、`*-full.AppImage` | `*-lite.deb`、`*-lite.rpm`、`*-lite.AppImage` | `Zephyr-linux-{arch}-portable.tar.gz` |
+| 平台 | 改写规则 | 结果示例（Full；Lite 将 `-full` 换为 `-lite`） | 便携版 |
+|------|---------|-----------------------------------------------|--------|
+| Windows | NSIS / MSI 中的 `_x64` → `_windows-x86_64`，`_arm64` → `_windows-aarch64` | `Zephyr_{版本}_windows-x86_64-setup-full.exe`、`Zephyr_{版本}_windows-x86_64_zh-CN-full.msi` | `Zephyr_{x64,arm64}-portable.zip`（不改写） |
+| macOS | DMG 中的 `_x64.` → `_macos-x86_64.`，`_aarch64.` → `_macos-aarch64.`（`bundle/macos/*.tar.gz` 若存在也按同一规则处理） | `Zephyr_{版本}_macos-aarch64-full.dmg` | — |
+| Linux | deb 中的 `_amd64.` → `_linux-x86_64.`，`_arm64.` → `_linux-aarch64.`；AppImage 与 rpm 只追加后缀 | `Zephyr_{版本}_linux-x86_64-full.deb`、`Zephyr_{版本}_amd64-full.AppImage`、`Zephyr-{版本}-1.x86_64-full.rpm` | `Zephyr-linux-{x64,arm64}-portable.tar.gz` |
 
-（`{arch}` 的具体写法由 Tauri 打包器决定，如 Windows 的 `x64`/`arm64`、Debian 包的 `amd64`/`arm64`。）
+文件名中的 `<系统>-<架构>` 与客户端更新器 `client_target_triple()` 的格式（`windows-x86_64`、`macos-aarch64`、`linux-x86_64` 等）一致，应用内更新据此挑选本机的安装包；`update-aur.yml` 下载的是 `Zephyr_{版本}_linux-x86_64-full.deb`，`CODE_SIGNING_POLICY.md` 中列出的签名文件名也使用这种形式。**修改产物命名时，需要同步检查这些位置。**
 
 所有产物及其 `.minisig` 通过 `softprops/action-gh-release` 上传到 **Draft Release**；独立的 SBOM job 再把 CycloneDX SBOM（`*.cdx.json`）附加到同一 Release。维护者审核后手动发布，发布后 winget / Scoop / AUR 的更新工作流自动运行。
 
@@ -673,7 +697,7 @@ Zephyr 遵循 [语义化版本](https://semver.org/lang/zh-CN/)：
 - **次版本号 (MINOR)**：向下兼容的功能新增
 - **修订号 (PATCH)**：向下兼容的问题修复
 
-Tag 格式：`v{MAJOR}.{MINOR}.{PATCH}`，例如 `v2.5.0`。
+Tag 格式：`v{MAJOR}.{MINOR}.{PATCH}`，例如 `v2.6.0`。
 
 ---
 
@@ -716,8 +740,8 @@ Tag 格式：`v{MAJOR}.{MINOR}.{PATCH}`，例如 `v2.5.0`。
 ## 环境信息
 - 操作系统: [例如 Windows 11 / macOS 15 / Ubuntu 24.04]
 - 架构: [x64 / arm64]
-- Zephyr 版本: [例如 v2.5.0]
-- 安装版本: [Full / Lite / 便携版]
+- Zephyr 版本: [例如 v2.6.0]
+- 安装版本: [Full / Lite / 便携版 / Flatpak]
 - Mihomo 内核版本: [设置 → 关于 中显示]
 - 代理方式: [系统代理 / TUN]
 
