@@ -1,6 +1,6 @@
 # 系统架构
 
-> Zephyr 采用 Tauri v2 混合架构，以 Rust 后端为核心引擎、原生 JavaScript 前端为交互层、Mihomo 内核为代理执行层，三层协同工作，实现高性能、低资源占用的代理管理体验。本页描述 v2.6.0 的代码结构。
+> Zephyr 采用 Tauri v2 混合架构，以 Rust 后端为核心引擎、原生 JavaScript 前端为交互层、Mihomo 内核为代理执行层，三层协同工作，实现高性能、低资源占用的代理管理体验。本页描述 v2.6.1 的代码结构。
 
 ---
 
@@ -1128,7 +1128,7 @@ await listen('core-download-status', (event) => {
 
 - **级别**：Fatal / Error / Warn / Info
 - **模块**（11 个）：Core、Subscription、Prism、Config、Plugin、System、Updater、Override、Rule、Smart、Frontend
-- **错误码**：`codes` 模块中共 98 个（如 Subscription 号段的 `SUB_UA_INVALID` = 2017），按模块划分号段（Core 1000–1999、Subscription 2000–2999 … Frontend 11000–11999）
+- **错误码**：`codes` 模块中共 100 个（如 Subscription 号段的 `SUB_UA_INVALID` = 2017），按模块划分号段（Core 1000–1999、Subscription 2000–2999 … Frontend 11000–11999）
 - 消息中的应用数据路径在发出前被脱敏；开启 `log_app_enabled` 后同时写入 `logs/app/` 每日轮转文件
 
 ---
@@ -1204,6 +1204,8 @@ pub struct CoreStartResult {
     pub secret: String,
     pub port: u16,
     pub active_config: Option<String>,  // 实际加载的订阅（None 表示最小配置）
+    pub already_running: bool,          // 复用了同一配置下已在运行的内核（轻量模式重开、WebView2 崩溃恢复）
+    pub prism_already_applied: bool,    // 该内核实例上已确认完成 Prism + 覆写的合并重建
 }
 
 pub struct ReadLogResult {
@@ -1521,8 +1523,8 @@ flowchart TD
 
 | 子模块 | 行数 | 职责 |
 |--------|------|------|
-| `mod.rs` | ~425 | 共享类型（`CoreData`、`MihomoState`、`AppPaths`、`ConfigInfo`、`ProxyEndpoint`、`CoreStartResult`、`ReadLogResult`）、启动锁（`CORE_START_LOCK`、`wait_for_start_lock`）、全局原子变量、re-export |
-| `core_process.rs` | ~5,650 | 内核启动 / 停止 / 版本 / uptime、运行配置生成与全局偏好注入、`mihomo -t` 预检、认证健康检查、孤儿进程防护（Windows Job Object / Unix 进程组 + `PR_SET_PDEATHSIG`）、便携模式路径 |
+| `mod.rs` | ~435 | 共享类型（`CoreData`、`MihomoState`、`AppPaths`、`ConfigInfo`、`ProxyEndpoint`、`CoreStartResult`、`ReadLogResult`）、启动锁（`CORE_START_LOCK`、`wait_for_start_lock`）、全局原子变量、re-export |
+| `core_process.rs` | ~5,750 | 内核启动 / 停止 / 版本 / uptime、运行配置生成与全局偏好注入、`mihomo -t` 预检、认证健康检查、孤儿进程防护（Windows Job Object / Unix 进程组 + `PR_SET_PDEATHSIG`）、便携模式路径 |
 | `subscription.rs` | ~6,850 | 订阅下载（三层策略、DNS pinning、细粒度错误分类、URL 脱敏）、`switch_mode` / `switch_global_node` 的实现、临时全局模式的恢复标记与校准 |
 | `subscription_scheduler.rs` | ~630 | 按每个订阅的间隔后台自动更新 |
 | `fetch_util.rs` | ~1,350 | HTTP 客户端构建、SSRF 错误类型、重定向上限、经托管内核的代理回退 |
@@ -1557,7 +1559,7 @@ flowchart TD
 | `overrides/overrides_store.rs` | ~535 | 覆写持久化（`overrides/meta.json`） |
 | `overrides_commands.rs` | ~2,580 | 覆写 IPC 命令（13 个）；Prism YAML 覆写保存前清除危险键；切换配置时重新应用 |
 | `pipeline.rs` | ~1,585 | 脚本执行 + 配置写回 + 热重载的共享管道；`RUN_CONFIG_LOCK`、`CoreStartGuard` |
-| `host.rs` | ~1,745 | `ZephyrPrismHost`：把 Zephyr 状态桥接给 Prism Engine，发出 `prism-event` |
+| `host.rs` | ~2,100 | `ZephyrPrismHost`：把 Zephyr 状态桥接给 Prism Engine，发出 `prism-event` |
 | `types.rs` | ~975 | 共享类型与输入校验（文件名、插件 ID、输入大小） |
 | `rate_limiter.rs` | ~215 | 滑动窗口限流器 |
 | `*_tests.rs` | — | `smart_state_tests.rs`、`overrides_commands_tests.rs`、`overrides/overrides_model_tests.rs` |
@@ -1654,7 +1656,7 @@ flowchart TD
 
 | 模块 | 职责 |
 |------|------|
-| `backend_event.rs` | `BackendEvent`、`emit_error!/emit_warn!/emit_info!` 宏、98 个错误码、路径脱敏、应用日志写入、`lock_critical` / `lock_best_effort` 锁辅助 |
+| `backend_event.rs` | `BackendEvent`、`emit_error!/emit_warn!/emit_info!` 宏、100 个错误码、路径脱敏、应用日志写入、`lock_critical` / `lock_best_effort` 锁辅助 |
 | `core_event_bridge.rs` | 实现 `zephyr-core` 的 `CoreEventCallback`，把 core crate 事件转发到 Tauri |
 | `deep_link.rs` | 解析 `clash://install-config`，名称清洗（路径穿越、Windows 保留名、长度 128），排队投递 |
 | `global_shortcut.rs` | 注册 / 注销全局快捷键，触发时发出 `global-shortcut` |
@@ -1664,7 +1666,7 @@ flowchart TD
 | `runtime_dns.rs` | 运行时 DNS 覆盖层（见[运行时 DNS 覆盖层](#运行时-dns-覆盖层)）、`switch_proxy_node`、读取已确认的 `tunnels` |
 | `speed_test.rs` | 向运行配置注入隐藏 select 组 `ZEPHYR-SPEED-TEST` 与 loopback mixed 监听器 `zephyr-speed-test`，经其选择节点并下载测速（每 500ms 发出 `speed-test-progress`）；出口 IP 查询；配置变化时发出 `diagnostics-invalidated` |
 | `uwp_loopback.rs` | Windows UWP 应用环回免除 |
-| `webview_recovery.rs` | Windows WebView2 崩溃恢复第一层：监听 `ProcessFailed`，渲染进程崩溃时 reload，浏览器进程退出或崩溃循环时重建窗口 |
+| `webview_recovery.rs` | Windows WebView2 崩溃恢复。第一层监听 `ProcessFailed`：渲染进程退出时 reload（10 秒内 3 次升级为重建窗口），30 秒内连续 3 次无响应强制 reload，GPU 进程 60 秒内退出 5 次升级为重建窗口，浏览器进程退出时重建窗口。第 1.5 层在显示窗口前于主线程外探测浏览器进程健康，并由每 5 秒一次的看门狗处理「所有线程挂起」的僵尸 `msedgewebview2.exe`：主窗口同时无响应时 2 个周期（浏览器窗口仅挂起未暂停时为 4 个周期）即结束该进程以解除主线程死锁，主窗口正常时连续 3 个周期（约 15 秒）也会主动结束它。进程身份按窗口代次、PID 与创建时间核对，不会误杀无关进程 |
 
 ### crates/core -- zephyr-core
 
@@ -1790,7 +1792,7 @@ Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也�
 |------|------|------|
 | `connections.js` | ~2,090 | 活动 / 已关闭连接列表、轮询、delta 流量累积、搜索与批量操作 |
 | `traffic-chart.js` | ~560 | Canvas 2D 平滑面积图（60 数据点） |
-| `startup-rebuild.js` | ~20 | 限定启动时界面等待 Prism 重建的时长（默认 10 秒），重建本身继续在后台运行 |
+| `startup-rebuild.js` | ~45 | 限定启动时界面等待 Prism 重建的时长（默认 10 秒），重建本身继续在后台运行；`start_core` 返回 `already_running` 且 `prism_already_applied` 时跳过冗余的启动重建，`already_running` 时跳过 Windows TCP 优化等仅冷启动执行的自动应用 |
 | `backend-events.js` | ~540 | 全局监听 `backend-event` / `prism-event`，缓存供日志页渲染，错误级事件弹出 Toast；监听 `diagnostics-invalidated` |
 
 ### 工具模块（src/utils/）
@@ -2019,7 +2021,7 @@ graph TD
 | `libc` / `glib` | 0.2 / ≥0.20 | Unix：`PR_SET_PDEATHSIG` 等 |
 | `unicode-normalization` | 0.1 | 订阅文件名的 Unicode 规范化比较 |
 
-工具链固定为 Rust 1.100.1（`rust-toolchain.toml`），crate 声明 `rust-version = "1.95"`。截至 v2.6.0 的 `Cargo.lock` 中，`tauri` 解析为 2.12.7、`reqwest` 0.13.5、`tokio` 1.54.1。`crates/core` 依赖 `aes-gcm` 0.11、`rand` 0.10、`thiserror` 2、`memchr` 2、`uniffi` 0.33（可选）以及 `clash-prism-core` / `clash-prism-smart`。
+工具链固定为 Rust 1.100.1（`rust-toolchain.toml`），crate 声明 `rust-version = "1.95"`。截至 v2.6.1 的 `Cargo.lock` 中，`tauri` 解析为 2.12.7、`reqwest` 0.13.5、`tokio` 1.54.1。`crates/core` 依赖 `aes-gcm` 0.11、`rand` 0.10、`thiserror` 2、`memchr` 2、`uniffi` 0.33（可选）以及 `clash-prism-core` / `clash-prism-smart`。
 
 ### 前端（package.json）
 

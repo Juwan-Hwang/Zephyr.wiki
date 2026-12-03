@@ -1,6 +1,6 @@
 # 常见问题解答 (FAQ)
 
-本文档汇总了 Zephyr 使用过程中的常见问题与解答（对应 v2.6.0）。如果本文档未能解决你的问题，请在 [GitHub Issues](https://github.com/Juwan-Hwang/Zephyr/issues) 中提交。
+本文档汇总了 Zephyr 使用过程中的常见问题与解答（对应 v2.6.1）。如果本文档未能解决你的问题，请在 [GitHub Issues](https://github.com/Juwan-Hwang/Zephyr/issues) 中提交。
 
 ## 目录
 
@@ -398,7 +398,7 @@ clash://install-config?url=<URL 编码的订阅地址>&name=<URL 编码的名称
 - 启动时随命令行传入，或在页面加载期间到达的链接会排队保存（最多 8 条），页面就绪后按顺序逐条确认
 - 如果这是第一个订阅，导入后会自动启用
 
-> 注意：v2.6.0 的安装包配置中没有向系统注册 `clash://` 协议。如果在浏览器中点击 `clash://` 链接没有反应，可以复制链接中的订阅地址，在 订阅管理 → 添加订阅 中手动添加。
+> 注意：v2.6.1 的安装包配置中没有向系统注册 `clash://` 协议。如果在浏览器中点击 `clash://` 链接没有反应，可以复制链接中的订阅地址，在 订阅管理 → 添加订阅 中手动添加。
 
 ### Q26: 如何检查和安装更新？
 
@@ -544,7 +544,7 @@ dns:
 **A:** 发布页的每个文件都附带一个同名的 `.minisig` 签名文件（Minisign / Ed25519）。使用 [minisign](https://jedisct1.github.io/minisign/) 和 Zephyr 的公钥验证：
 
 ```bash
-minisign -Vm Zephyr_2.6.0_windows-x86_64-setup-full.exe \
+minisign -Vm Zephyr_2.6.1_windows-x86_64-setup-full.exe \
   -P RWRkVQqGWolsGBbhZRpFQ3sPG/i4A2dGlf2E0NXJvZAviVd/I+sUzw1Z
 ```
 
@@ -552,12 +552,12 @@ minisign -Vm Zephyr_2.6.0_windows-x86_64-setup-full.exe \
 
 **Windows (PowerShell):**
 ```powershell
-Get-FileHash .\Zephyr_2.6.0_windows-x86_64-setup-full.exe -Algorithm SHA256
+Get-FileHash .\Zephyr_2.6.1_windows-x86_64-setup-full.exe -Algorithm SHA256
 ```
 
 **macOS / Linux:**
 ```bash
-shasum -a 256 Zephyr_2.6.0_macos-aarch64-full.dmg   # Linux 可用 sha256sum
+shasum -a 256 Zephyr_2.6.1_macos-aarch64-full.dmg   # Linux 可用 sha256sum
 ```
 
 Windows 安装包还可以检查 Authenticode 签名，见 [Q3](#q3-安装时被杀毒软件拦截怎么办)。每个 Release 还附带 CycloneDX 格式的 SBOM（软件物料清单）。
