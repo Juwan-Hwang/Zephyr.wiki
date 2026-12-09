@@ -2020,7 +2020,7 @@ element.innerHTML = safeHtml`<div>${htmlContent}</div>`;
 - `innerHTML` / `outerHTML` 赋值
 - `insertAdjacentHTML` / `document.write` / `writeln` 调用
 
-只有字面量、或经 `html`/`safeHtml`/`escapeHtml`/`escapeAttr`/`sanitizeHtml` 处理的表达式才被认为安全。同时开启 `no-eval`、`no-implied-eval`、`no-new-func`、`no-script-url`。确需例外的位置必须以 `eslint-disable-next-line` 加注释说明理由（例如 `sanitizeHtml` 内部对惰性 `<template>` 的赋值；第三方许可证查看器正文通过 `textContent` 设置）。
+只有字面量、或经 `html`/`safeHtml`/`escapeHtml`/`escapeAttr`/`sanitizeHtml` 处理的表达式才被认为安全。同时开启 `no-eval`、`no-implied-eval`、`no-new-func`、`no-script-url`。确需例外的位置必须以 `eslint-disable-next-line` 加注释说明理由（例如 `sanitizeHtml` 内部对惰性 `<template>` 的赋值；第三方许可证查看器正文通过 `textContent` 设置）。v2.6.2 起 `bind()` 不再支持 `innerHTML` 属性，折叠面板（`createCollapsible`）的图标改为传入 DOM 元素并克隆，这两处原有的例外已删除。
 
 ### DOM ID 生成：CSPRNG 替代 Math.random
 
@@ -2367,6 +2367,8 @@ fn shell_escape_single(value: &str) -> String {
 ```
 
 **日志文件防符号链接提权**：root 内核的日志写入 `/Library/Logs/Zephyr/`。写入前，非特权侧若发现日志路径是符号链接先删除；特权脚本中若日志目录本身是符号链接则删除并重建为 `root:wheel 0755`，日志文件 `rm -f` 后重新创建，再 `chown` 给当前用户、`chmod 600`。这阻止了"预先放置符号链接，让 root 进程写入/截断任意文件"的攻击。
+
+**普通内核日志防重定向**（v2.6.2）：非 root 内核的日志目录 `logs/core`、`logs/core/runtime` 逐段检查，任何一段是符号链接、Windows 名称代理类重解析点（junction 等）或不是目录即放弃该目录，规范化后的路径还必须位于数据目录之内；打开日志文件时拒绝符号链接、重解析点和非普通文件（Unix 以 `O_NOFOLLOW`、权限 `0600` 打开），运行期临时日志以 `create_new` 独占新建。启动时的清理只删除文件名符合 `zephyr-mihomo-<PID>-…-run.log` / `-retry.log` 且所属进程已退出的文件，不会经重定向目录删除外部文件。Windows 上日志句柄不允许共享删除，内核写入期间外部清理工具无法删掉当前日志。
 
 **绝对路径启动**：内核以绝对路径启动（而不是 `cd` 后 `./name`），使 `ps comm` 报告精确的可执行文件路径，便于后续识别。
 
@@ -2811,15 +2813,15 @@ allowBuilds:
   esbuild: true
 
 overrides:
-  vite: 8.4.0
-  brace-expansion: 5.1.0    # CVE-2024-4068 ReDoS
+  vite: 8.4.1
+  brace-expansion: 5.1.2    # CVE-2024-4068 ReDoS
   ws: 8.23.1                # CVE-2024-37890 DoS
   nanoid@3: 6.0.2           # postcss 仍以 require 加载 nanoid；Node >= 22.12 可 require 同步 ESM
-  undici: 8.14.0            # CRLF/cookie 注入、缓存投毒、响应失步等
-  tar: 7.5.24               # CVE-2026-69152 无界递归 DoS
+  undici: 8.14.1            # CRLF/cookie 注入、缓存投毒、响应失步等
+  tar: 8.1.3                # 无界递归、UnpackSync 挂起与路径预留 DoS
   fast-uri: 4.2.4           # URI 规范化中的 scheme 伪造、主机混淆等（经 ajv / cdxgen）
-  minimatch: 11.0.9         # globparts 放大 DoS，10.x 无修复
-  glob@13: 14.0.6           # glob 13 与 minimatch 11 不兼容（静默匹配为空），改用基于 minimatch 11 的 14
+  minimatch: 11.0.10        # globparts 放大 DoS，10.x 无修复
+  glob@13: 14.0.7           # glob 13 与 minimatch 11 不兼容（静默匹配为空），改用基于 minimatch 11 的 14
   '@lezer/common': 1.5.7    # Lezer 核心包只保留一份：CodeMirror 按对象身份匹配语法树属性与高亮标签
   '@lezer/highlight': 1.2.5
   '@lezer/lr': 1.4.13

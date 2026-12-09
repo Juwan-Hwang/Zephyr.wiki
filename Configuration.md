@@ -1,6 +1,6 @@
 # 配置说明
 
-> 本页描述 Zephyr **v2.6.1** 的配置体系：设置页面结构、`settings.json` 字段、数据目录、订阅下载、运行时注入、覆写、延迟与下载测速、系统代理、托盘与热重载等。内容以当前代码行为为准。
+> 本页描述 Zephyr **v2.6.2** 的配置体系：设置页面结构、`settings.json` 字段、数据目录、订阅下载、运行时注入、覆写、延迟与下载测速、系统代理、托盘与热重载等。内容以当前代码行为为准。
 
 ---
 
@@ -248,7 +248,9 @@ com.zephyr.desktop/
 │   └── metadata.json.bak          # 旧版恢复副本（仅在存在时读取）
 ├── logs/
 │   ├── app/YYYY-MM-DD.log         # 超出大小上限后为 YYYY-MM-DD-N.log
-│   └── core/YYYY-MM-DD.log
+│   └── core/
+│       ├── YYYY-MM-DD.log         # 开启「保存内核日志」时写入
+│       └── runtime/               # 未开启时本次运行的内核日志（下次启动时清理）
 ├── prism/
 │   ├── *.prism.yaml               # 规则文件（停用时为 .disabled 副本）
 │   ├── groups.json

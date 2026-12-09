@@ -105,7 +105,7 @@ flowchart LR
 |------|------|------|
 | Rust | `1.100.1`（含 `rustfmt`、`clippy` 组件） | `rust-toolchain.toml`（CI 中与之保持一致）；desktop crate 声明的最低 `rust-version` 为 `1.95` |
 | Node.js | `^22.13.0 \|\| ^24.0.0 \|\| >=26.0.0` | 根 `package.json` 的 `engines.node` |
-| pnpm | `12.23.0` | 根 `package.json` 的 `packageManager`（可通过 `corepack enable` 自动使用，也可直接安装该版本） |
+| pnpm | `12.27.0` | 根 `package.json` 的 `packageManager`（可通过 `corepack enable` 自动使用，也可直接安装该版本） |
 
 Linux 上还需要 Tauri 的系统依赖（`libwebkit2gtk-4.1-dev`、`libappindicator3-dev`、`librsvg2-dev`、`patchelf` 等），详见 [[BuildGuide]]。
 
@@ -371,7 +371,7 @@ i18n 系统特性：`@@变量@@` 插值、基于 `Intl.PluralRules` 的 CLDR 复
 **改动了 Rust 或 JS 依赖（包括 lockfile）后**，请在本地重新生成并提交：
 
 ```bash
-# 前置：cargo-about（CI 使用 0.9.2）、Rust 工具链、Node.js、pnpm，并已执行 pnpm install
+# 前置：cargo-about（CI 使用 0.9.3）、Rust 工具链、Node.js、pnpm，并已执行 pnpm install
 ./scripts/generate-licenses.sh
 ```
 

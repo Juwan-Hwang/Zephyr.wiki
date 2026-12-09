@@ -1,6 +1,6 @@
 # 系统架构
 
-> Zephyr 采用 Tauri v2 混合架构，以 Rust 后端为核心引擎、原生 JavaScript 前端为交互层、Mihomo 内核为代理执行层，三层协同工作，实现高性能、低资源占用的代理管理体验。本页描述 v2.6.1 的代码结构。
+> Zephyr 采用 Tauri v2 混合架构，以 Rust 后端为核心引擎、原生 JavaScript 前端为交互层、Mihomo 内核为代理执行层，三层协同工作，实现高性能、低资源占用的代理管理体验。本页描述 v2.6.2 的代码结构。
 
 ---
 
@@ -1369,7 +1369,7 @@ graph TD
 
 ## Rust 后端模块详解
 
-桌面端 Rust 代码位于 `apps/desktop/src-tauri/src/`，共 69 个 `.rs` 文件、约 6.59 万行（含测试）。`lib.rs` 声明 20 个顶层模块。
+桌面端 Rust 代码位于 `apps/desktop/src-tauri/src/`，共 70 个 `.rs` 文件、约 7.31 万行（含测试）。`lib.rs` 声明 21 个顶层模块。
 
 ### 文件树
 
@@ -1416,6 +1416,7 @@ src-tauri/src/
 ├── minisign_verify.rs         # Minisign 签名校验
 ├── uwp_loopback.rs            # Windows UWP 环回免除
 ├── webview_recovery.rs        # Windows WebView2 崩溃恢复（仅 Windows 编译）
+├── windows_window_guard.rs    # Windows 主窗口拖动守卫与会话结束监听（仅 Windows 编译）
 └── snapshots/                 # insta 快照
 ```
 
@@ -1436,7 +1437,7 @@ graph TB
     LIB --> PI["process_icon.rs<br/>应用图标"]
     LIB --> NCO["network_coordinator/<br/>网络切换协调"]
     LIB --> RT["runtime_dns.rs · speed_test.rs<br/>运行时 DNS · 测速 / 出口 IP"]
-    LIB --> MISC["deep_link · global_shortcut<br/>os_notification · backup<br/>uwp_loopback · webview_recovery"]
+    LIB --> MISC["deep_link · global_shortcut<br/>os_notification · backup<br/>uwp_loopback · webview_recovery<br/>windows_window_guard"]
     LIB --> BE["backend_event.rs<br/>结构化事件"]
 
     TR --> SP
@@ -1477,7 +1478,7 @@ graph TB
 
 ### lib.rs -- 应用入口与生命周期
 
-`lib.rs`（约 3,050 行）是 Rust 后端的入口文件。
+`lib.rs`（约 4,320 行）是 Rust 后端的入口文件。
 
 | 职责 | 说明 |
 |------|------|
@@ -1519,12 +1520,12 @@ flowchart TD
 
 ### core_manager.rs → core/ 模块
 
-`core_manager.rs`（约 105 行）通过 `#[path = "core/mod.rs"] pub mod core;` 引入 `core/` 目录，并 re-export 常用函数、类型与常量。`core/` 共 15 个 `.rs` 文件、约 2.49 万行。
+`core_manager.rs`（约 105 行）通过 `#[path = "core/mod.rs"] pub mod core;` 引入 `core/` 目录，并 re-export 常用函数、类型与常量。`core/` 共 15 个 `.rs` 文件、约 2.59 万行。
 
 | 子模块 | 行数 | 职责 |
 |--------|------|------|
 | `mod.rs` | ~435 | 共享类型（`CoreData`、`MihomoState`、`AppPaths`、`ConfigInfo`、`ProxyEndpoint`、`CoreStartResult`、`ReadLogResult`）、启动锁（`CORE_START_LOCK`、`wait_for_start_lock`）、全局原子变量、re-export |
-| `core_process.rs` | ~5,750 | 内核启动 / 停止 / 版本 / uptime、运行配置生成与全局偏好注入、`mihomo -t` 预检、认证健康检查、孤儿进程防护（Windows Job Object / Unix 进程组 + `PR_SET_PDEATHSIG`）、便携模式路径 |
+| `core_process.rs` | ~6,280 | 内核启动 / 停止 / 版本 / uptime、运行配置生成与全局偏好注入、`mihomo -t` 预检、认证健康检查、孤儿进程防护（Windows Job Object / Unix 进程组 + `PR_SET_PDEATHSIG`）、便携模式路径、内核日志文件的打开与清理（见下文「内核日志文件」） |
 | `subscription.rs` | ~6,850 | 订阅下载（三层策略、DNS pinning、细粒度错误分类、URL 脱敏）、`switch_mode` / `switch_global_node` 的实现、临时全局模式的恢复标记与校准 |
 | `subscription_scheduler.rs` | ~630 | 按每个订阅的间隔后台自动更新 |
 | `fetch_util.rs` | ~1,350 | HTTP 客户端构建、SSRF 错误类型、重定向上限、经托管内核的代理回退 |
@@ -1534,13 +1535,15 @@ flowchart TD
 | `network_optim.rs` | ~1,090 | TCP 参数优化 apply / revert / status（三个平台各一套实现） |
 | `network_optim_tests.rs` | ~45 | Linux 优化脚本快照测试（conservative / balanced / aggressive） |
 | `secure_io.rs` | ~640 | 安全写入（Unix 0o600 / Windows DACL）、原子写入与替换 |
-| `core_log.rs` | ~185 | 内核日志增量读取（含轮转检测） |
+| `core_log.rs` | ~595 | 内核日志增量读取（含轮转检测；单行超过 64 KB 截断为 `... [truncated]` 并跳到下一行；内核运行中但日志无法打开时返回明确错误，而非「内核未启动」） |
 | `log_writer.rs` | ~220 | 每日轮转日志、按保留天数清理、按日期收集 |
 | `start_lock_test.rs` | ~105 | 启动锁有界 / 无界等待测试 |
 
+**内核日志文件**（v2.6.2）：开启「保存内核日志」时写入 `logs/core/YYYY-MM-DD.log`（按大小续写 `-2`、`-3`…）；未开启时不再写到系统临时目录，而是写入数据目录下的 `logs/core/runtime/zephyr-mihomo-<PID>-<毫秒时间戳>-<序号>-run|retry.log`，每次新建前只保留最近 4 个，启动时后台删除所属进程已退出的旧文件；`logs/core/runtime/` 不可用时才退回系统临时目录。日志目录逐段检查，遇到符号链接或 Windows 重解析点（junction 等）即不使用；持久化目录不可用时退回临时日志。
+
 ### prism.rs → prism/ 模块
 
-`prism.rs`（约 420 行）定义 `PrismState`，桥接 `clash-prism-*` crate 到 Zephyr，并注册 Prism 限流规则。`prism/` 目录包含 21 个 `.rs` 文件（约 1.28 万行）。
+`prism.rs`（约 460 行）定义 `PrismState`，桥接 `clash-prism-*` crate 到 Zephyr，并注册 Prism 限流规则。`prism/` 目录包含 21 个 `.rs` 文件（约 1.35 万行）。
 
 | 子模块 | 行数 | 职责 |
 |--------|------|------|
@@ -1557,9 +1560,9 @@ flowchart TD
 | `overrides.rs` | ~30 | 覆写系统入口，以 `#[path]` 引入 `overrides_commands.rs` |
 | `overrides/overrides_model.rs` | ~155 | 覆写数据模型（OverrideItem / OverrideLog 等） |
 | `overrides/overrides_store.rs` | ~535 | 覆写持久化（`overrides/meta.json`） |
-| `overrides_commands.rs` | ~2,580 | 覆写 IPC 命令（13 个）；Prism YAML 覆写保存前清除危险键；切换配置时重新应用 |
-| `pipeline.rs` | ~1,585 | 脚本执行 + 配置写回 + 热重载的共享管道；`RUN_CONFIG_LOCK`、`CoreStartGuard` |
-| `host.rs` | ~2,100 | `ZephyrPrismHost`：把 Zephyr 状态桥接给 Prism Engine，发出 `prism-event` |
+| `overrides_commands.rs` | ~2,620 | 覆写 IPC 命令（13 个）；Prism YAML 覆写保存前清除危险键；切换配置时重新应用 |
+| `pipeline.rs` | ~1,630 | 脚本执行 + 配置写回 + 热重载的共享管道；`RUN_CONFIG_LOCK`、`CoreStartGuard`；应用退出期间跳过热重载（`ReloadError::shutdown_skipped`），已保存的配置保留，不记为失败 |
+| `host.rs` | ~2,140 | `ZephyrPrismHost`：把 Zephyr 状态桥接给 Prism Engine，发出 `prism-event` |
 | `types.rs` | ~975 | 共享类型与输入校验（文件名、插件 ID、输入大小） |
 | `rate_limiter.rs` | ~215 | 滑动窗口限流器 |
 | `*_tests.rs` | — | `smart_state_tests.rs`、`overrides_commands_tests.rs`、`overrides/overrides_model_tests.rs` |
@@ -1571,10 +1574,10 @@ flowchart TD
 | 文件 | 职责 |
 |------|------|
 | `network_coordinator.rs` | 入口，`get_network_state` / `notify_network_change` 命令 |
-| `coordinator.rs` | 单飞（single-flight）协调器：去抖、失败计数、网络变化后自动应用 Prism 规则，发出 `network-state-changed`；`ExternalApplyGuard` 标记前端 Prism 重建正在进行，期间协调器等待而不自行重载 |
-| `detector.rs` | 网络状态检测（接口类型、连通性、SSID）与短时缓存 |
+| `coordinator.rs` | 单飞（single-flight）协调器：去抖、失败计数、网络变化后自动应用 Prism 规则，发出 `network-state-changed`；`ExternalApplyGuard` 标记前端 Prism 重建正在进行，期间协调器等待而不自行重载；`shutdown()` 在应用退出、托盘「退出」或 Windows 会话结束时停止轮询、原生事件监听与排队中的规则重应用 |
+| `detector.rs` | 网络状态检测（接口类型、连通性、SSID）与短时缓存；Windows 的 SSID 通过 Native Wi-Fi API（`wlanapi.dll`，仅从 System32 加载）读取，不再启动 `netsh` |
 | `types.rs` | `NetworkState`、`NetworkChangeReason` 等类型 |
-| `platform/` | 平台原生网络事件监听（Windows 有原生 watcher） |
+| `platform/` | 平台原生网络事件监听（Windows 有原生 watcher：`NotifyUnicastIpAddressChange`，退出时由 `CancelMibChangeNotify2` 同步注销） |
 | `tests.rs` | 协调器测试 |
 
 ### elevation.rs -- Windows 管理员重启
@@ -1666,6 +1669,7 @@ flowchart TD
 | `runtime_dns.rs` | 运行时 DNS 覆盖层（见[运行时 DNS 覆盖层](#运行时-dns-覆盖层)）、`switch_proxy_node`、读取已确认的 `tunnels` |
 | `speed_test.rs` | 向运行配置注入隐藏 select 组 `ZEPHYR-SPEED-TEST` 与 loopback mixed 监听器 `zephyr-speed-test`，经其选择节点并下载测速（每 500ms 发出 `speed-test-progress`）；出口 IP 查询；配置变化时发出 `diagnostics-invalidated` |
 | `uwp_loopback.rs` | Windows UWP 应用环回免除 |
+| `windows_window_guard.rs` | Windows 专用（v2.6.2）。主窗口子类：拖动标题栏或边框后未进入系统移动 / 缩放循环时，补发 `WM_EXITSIZEMOVE`，避免窗口此后再也拖不动（规避 tao 的 `dragging` 状态卡住，源码注释记为 tao 0.37.3 的问题）。会话结束监听：启动时创建隐藏的顶层窗口接收 `WM_ENDSESSION`（轻量模式销毁主窗口后仍有效），确认注销 / 关机时停止 WebView2 看门狗与网络协调器，被取消的关机不处理 |
 | `webview_recovery.rs` | Windows WebView2 崩溃恢复。第一层监听 `ProcessFailed`：渲染进程退出时 reload（10 秒内 3 次升级为重建窗口），30 秒内连续 3 次无响应强制 reload，GPU 进程 60 秒内退出 5 次升级为重建窗口，浏览器进程退出时重建窗口。第 1.5 层在显示窗口前于主线程外探测浏览器进程健康，并由每 5 秒一次的看门狗处理「所有线程挂起」的僵尸 `msedgewebview2.exe`：主窗口同时无响应时 2 个周期（浏览器窗口仅挂起未暂停时为 4 个周期）即结束该进程以解除主线程死锁，主窗口正常时连续 3 个周期（约 15 秒）也会主动结束它。进程身份按窗口代次、PID 与创建时间核对，不会误杀无关进程 |
 
 ### crates/core -- zephyr-core
@@ -1977,7 +1981,7 @@ graph TD
     subgraph Shutdown["退出阶段"]
         Q1["托盘「退出」或关闭（close_to_tray 关闭）<br/>设置 ExplicitExitFlag"]
         Q2["停止内核<br/>清除系统代理与所有权标记"]
-        Q3["RunEvent::Exit<br/>关闭订阅调度器 → note_user_stop()<br/>Windows 会话结束：suspend_sys_proxy(Exit)<br/>kill_cores_on_exit()"]
+        Q3["RunEvent::Exit<br/>关闭订阅调度器与网络协调器 → note_user_stop()<br/>Windows 会话结束：suspend_sys_proxy(Exit)<br/>kill_cores_on_exit()"]
         Q4["macOS：仅清理本应用确认过的 root 内核"]
         Q5["进程退出"]
         Q1 --> Q2 --> Q3 --> Q4 --> Q5
@@ -1994,7 +1998,7 @@ graph TD
     style Shutdown fill:#fce4ec,stroke:#c62828,color:#b71c1c
 ```
 
-`ExitRequested` 在未设置 `ExplicitExitFlag` 时会被阻止，因此轻量模式销毁最后一个窗口或隐藏到托盘都不会让应用退出。`RunEvent::Exit` 把退出记为一次用户停止（`note_user_stop`），使仍在等待启动锁的后台重启（如唤醒检查）不再拉起内核；Windows 注销 / 关机 / 重启时未设置该标志，会先以 `suspend_sys_proxy(SuspendFor::Exit)` 关闭系统代理并保留所有权标记，下次启动再恢复。`kill_cores_on_exit` 在 Windows 上不等待任何锁，经 Job Object 结束内核，其他平台即 `kill_mihomo`。
+`ExitRequested` 在未设置 `ExplicitExitFlag` 时会被阻止，因此轻量模式销毁最后一个窗口或隐藏到托盘都不会让应用退出。`RunEvent::Exit` 把退出记为一次用户停止（`note_user_stop`），使仍在等待启动锁的后台重启（如唤醒检查）不再拉起内核；Windows 注销 / 关机 / 重启时未设置该标志，会先以 `suspend_sys_proxy(SuspendFor::Exit)` 关闭系统代理并保留所有权标记，下次启动再恢复。`kill_cores_on_exit` 在 Windows 上不等待任何锁，经 Job Object 结束内核，其他平台即 `kill_mihomo`。托盘「退出」、主窗口关闭退出与 `RunEvent::Exit` 都会调用网络协调器的 `shutdown()`；Windows 上会话结束监听收到确认的 `WM_ENDSESSION` 时同样调用，此后后台 Prism 重建与运行时 DNS 恢复不再向内核发送重载请求。
 
 ---
 
@@ -2016,23 +2020,23 @@ graph TD
 | `minisign` | 0.10 | 客户端更新签名校验 |
 | `clash-prism-core` / `-extension` / `-plugin` / `-script` / `-smart` | 0.1.5 / 0.1.9（watcher） / 0.1.1 / 0.1.3 / 0.1.1 | Prism Engine |
 | `dashmap` / `chrono` / `toml` / `arboard` | 6.0 / 0.4 / 1.1 / 3.3 | 并发 Map、时间、TOML、剪贴板（Linux 启用 Wayland） |
-| `windows-sys` / `winreg` / `webview2-com` | 0.61 / 0.56 / =0.39.1 | Windows API；webview2-com 固定为与 tauri/wry 一致的版本 |
+| `windows-sys` / `winreg` / `webview2-com` | 0.101 / 0.56 / =0.39.1 | Windows API；webview2-com 固定为与 tauri/wry 一致的版本 |
 | `plist` | 1 | macOS：读取 `.app` 的 Info.plist（应用图标） |
 | `libc` / `glib` | 0.2 / ≥0.20 | Unix：`PR_SET_PDEATHSIG` 等 |
 | `unicode-normalization` | 0.1 | 订阅文件名的 Unicode 规范化比较 |
 
-工具链固定为 Rust 1.100.1（`rust-toolchain.toml`），crate 声明 `rust-version = "1.95"`。截至 v2.6.1 的 `Cargo.lock` 中，`tauri` 解析为 2.12.7、`reqwest` 0.13.5、`tokio` 1.54.1。`crates/core` 依赖 `aes-gcm` 0.11、`rand` 0.10、`thiserror` 2、`memchr` 2、`uniffi` 0.33（可选）以及 `clash-prism-core` / `clash-prism-smart`。
+工具链固定为 Rust 1.100.1（`rust-toolchain.toml`），crate 声明 `rust-version = "1.95"`。截至 v2.6.2 的 `Cargo.lock` 中，`tauri` 解析为 2.13.0、`reqwest` 0.13.5、`tokio` 1.54.1。`crates/core` 依赖 `aes-gcm` 0.11、`rand` 0.10、`thiserror` 2、`memchr` 2、`uniffi` 0.33（可选）以及 `clash-prism-core` / `clash-prism-smart`。
 
 ### 前端（package.json）
 
 | 依赖 | 版本 | 用途 |
 |------|------|------|
-| `@tauri-apps/cli` | 2.12.6 | Tauri CLI |
+| `@tauri-apps/cli` | 2.13.0 | Tauri CLI |
 | `@tauri-apps/plugin-autostart` | 2.7.0 | 开机自启 JS 绑定 |
 | `@codemirror/*` | ^6（view ^6.44.2、state ^6.7.6、language ^6.13.1、commands ^6.11.2 等） | 规则 / 覆写编辑器 |
 | `vitest` / `@vitest/coverage-v8` | 5.1.2 | 单元测试与覆盖率 |
 | `happy-dom` | ^21.0.4 | 测试 DOM 环境 |
-| `vite` | 8.4.0（pnpm overrides 同样固定为 8.4.0） | Vitest 依赖 |
+| `vite` | 8.4.1（pnpm overrides 同样固定为 8.4.1） | Vitest 依赖 |
 | `typescript` | ^7.0.2 | `tsc --noEmit` JSDoc 类型检查 |
 | `eslint` | 10.16.0 | 代码检查 |
 | `unocss` / `@unocss/cli` / `@unocss/preset-wind4` | ^66.13.0 | 原子化 CSS |
@@ -2040,7 +2044,7 @@ graph TD
 | `esbuild` | ^0.28.2 | 打包 CodeMirror bundle |
 | `@cyclonedx/cdxgen` | 12.9.3 | SBOM 生成 |
 
-包管理器为 `pnpm@12.23.0`，要求 Node.js `^22.13.0 || ^24.0.0 || >=26.0.0`。仓库内各 manifest 中的版本号（1.2.0）为占位值，发布时由 CI 写入实际版本。
+包管理器为 `pnpm@12.27.0`，要求 Node.js `^22.13.0 || ^24.0.0 || >=26.0.0`。仓库内各 manifest 中的版本号（1.2.0）为占位值，发布时由 CI 写入实际版本。
 
 ---
 

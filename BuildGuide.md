@@ -94,9 +94,9 @@ graph TB
 | 工具 | 版本 | 来源 / 说明 |
 |------|------|-------------|
 | Node.js | `^22.13.0 \|\| ^24.0.0 \|\| >=26.0.0` | `package.json` 的 `engines.node`；CI 使用当前 LTS |
-| pnpm | 12.23.0 | `package.json` 的 `packageManager`，推荐通过 Corepack 启用，也可直接安装该版本 |
+| pnpm | 12.27.0 | `package.json` 的 `packageManager`，推荐通过 Corepack 启用，也可直接安装该版本 |
 | Rust | 1.100.1（含 rustfmt、clippy） | `rust-toolchain.toml` 固定版本，rustup 进入仓库目录时自动安装；`apps/desktop/src-tauri/Cargo.toml` 声明的最低 `rust-version` 为 1.95 |
-| Tauri CLI | 2.12.6 | 作为根 `devDependencies` 安装，**无需全局安装** |
+| Tauri CLI | 2.13.0 | 作为根 `devDependencies` 安装，**无需全局安装** |
 
 > 仓库**不使用 npm**：所有前端命令都应通过 pnpm 执行。
 >
@@ -124,9 +124,9 @@ rustup target add aarch64-pc-windows-msvc   # Windows ARM64
 # 任选一种 Node 版本管理器安装 Node 22.13+、24.x 或 26+（当前 LTS 即可）
 fnm install --lts      # 或 nvm install --lts
 
-# 通过 Corepack 启用 package.json 指定的 pnpm 版本（或直接安装 pnpm 12.23.0）
+# 通过 Corepack 启用 package.json 指定的 pnpm 版本（或直接安装 pnpm 12.27.0）
 corepack enable
-pnpm --version         # 12.23.0
+pnpm --version         # 12.27.0
 ```
 
 ---
@@ -482,8 +482,8 @@ flowchart TD
 `apps/desktop/src-tauri/THIRD-PARTY-LICENSES.txt` 随所有安装包与便携版分发，也是应用内"设置 → 关于 → 第三方许可证"查看器的数据来源。它由脚本生成，**不要手动编辑**：
 
 ```bash
-# 前置条件：cargo-about 0.9.2、Rust 工具链、Node.js + pnpm，且已执行 pnpm install
-cargo install cargo-about --version 0.9.2 --locked
+# 前置条件：cargo-about 0.9.3、Rust 工具链、Node.js + pnpm，且已执行 pnpm install；需联网
+cargo install cargo-about --version 0.9.3 --locked
 ./scripts/generate-licenses.sh
 ```
 
@@ -491,11 +491,11 @@ cargo install cargo-about --version 0.9.2 --locked
 
 | 部分 | 来源 |
 |------|------|
-| Part 1 — Rust 组件 | `cargo about generate`（`about.toml` 定义可接受许可证，`about.hbs` 为模板），基于仓库根目录的 `Cargo.lock`；工作区自身的 crate（`Zephyr`、`zephyr-core`、`zephyr-core-ffi`）会被剔除 |
+| Part 1 — Rust 组件 | `cargo about generate`（`about.toml` 定义可接受许可证，`about.hbs` 为模板），基于仓库根目录的 `Cargo.lock`；工作区自身的 crate（`Zephyr`、`zephyr-core`、`zephyr-core-ffi`）声明了 `publish = false`，由 `about.toml` 的 `private = { ignore = true }` 排除，若仍出现在输出中脚本会失败。部分未自带可识别许可证文本的 crate 由 `about.toml` 的 `clarify` 指定真实文本（来自 crate 自身、`scripts/licenses/` 或其仓库的 raw.githubusercontent.com 地址，因此生成时需要联网） |
 | Part 2 — JavaScript 组件 | `scripts/generate-licenses-js.mjs`，读取 `pnpm licenses list --prod` 的生产依赖并逐个读取包内许可证全文（缺少许可证文本的包会使生成失败）；脚本不接受参数，结果写到标准输出，由 `generate-licenses.sh` 重定向到临时文件；找不到 `pnpm` 时直接报错退出 |
 | Part 3 — 内置组件与其他材料 | 手工维护的 `scripts/third-party-assets-licenses.txt`（mihomo 内核、Geo 数据、字体子集等） |
 
-CI 的 `licenses` 任务会重新生成并在文件与提交版本不一致时失败。**修改 Rust 或 JS 依赖（lockfile 变化）后，需要重新运行脚本并提交结果。** 发布流水线在构建前也会重新生成一次，确保随包文件与当次构建的 lockfile 完全一致。
+拼接完成后，脚本会检查整份文件是否残留许可证模板的版权占位符（如 `<year> <copyright holders>`、`<owner>`、`[year] [fullname]`），发现即报错并指出所在的许可证块。CI 的 `licenses` 任务会重新生成并在文件与提交版本不一致时失败。**修改 Rust 或 JS 依赖（lockfile 变化）后，需要重新运行脚本并提交结果。** 发布流水线在构建前也会重新生成一次，确保随包文件与当次构建的 lockfile 完全一致。
 
 ---
 
@@ -619,7 +619,7 @@ flowchart TD
 
 ### Q: CI 的 "Third-party licenses (up to date)" 失败
 
-**A:** 依赖变化后许可证文件过期。安装 `cargo-about 0.9.2`，执行 `pnpm install` 和 `./scripts/generate-licenses.sh`，提交更新后的 `apps/desktop/src-tauri/THIRD-PARTY-LICENSES.txt`。
+**A:** 依赖变化后许可证文件过期。安装 `cargo-about 0.9.3`，执行 `pnpm install` 和 `./scripts/generate-licenses.sh`，提交更新后的 `apps/desktop/src-tauri/THIRD-PARTY-LICENSES.txt`。
 
 ### Q: CI 提示 "apps/desktop/src/cm6.bundle.js is out of date"
 

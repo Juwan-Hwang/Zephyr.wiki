@@ -4,7 +4,7 @@
 
 Zephyr 是一款基于 Tauri v2 框架与原生 Web 技术构建的跨平台桌面代理管理客户端，专为 [Mihomo](https://github.com/MetaCubeX/mihomo)（Clash Meta）内核设计。项目采用 Rust 后端 + 原生 JavaScript 前端的极简架构，在保持功能完备的同时实现了极低的资源占用与良好的运行时性能。
 
-本 Wiki 描述的是 **v2.6.1** 版本的代码。
+本 Wiki 描述的是 **v2.6.2** 版本的代码。
 
 ---
 
@@ -84,7 +84,7 @@ Zephyr 是一款基于 Tauri v2 框架与原生 Web 技术构建的跨平台桌�
 - **Full** —— 内置 Mihomo 内核与 Geo 数据，开箱即用
 - **Lite** —— 不含内核，需要自行放置内核文件
 
-Windows 与 Linux 另提供便携版。安装包文件名带平台与架构，例如 `Zephyr_2.6.1_windows-x86_64-setup-full.exe`、`Zephyr_2.6.1_macos-aarch64-full.dmg`、`Zephyr_2.6.1_linux-x86_64-lite.deb`。下载与安装方式见 [[Installation]]。
+Windows 与 Linux 另提供便携版。安装包文件名带平台与架构，例如 `Zephyr_2.6.2_windows-x86_64-setup-full.exe`、`Zephyr_2.6.2_macos-aarch64-full.dmg`、`Zephyr_2.6.2_linux-x86_64-lite.deb`。下载与安装方式见 [[Installation]]。
 
 ---
 
@@ -180,7 +180,7 @@ graph LR
 | 前端 ES Module | 129 |
 | 界面语言 | 14 |
 | i18n 键（每种语言） | 约 1,160 |
-| 错误码 | 98 |
+| 错误码 | 100 |
 
 ---
 

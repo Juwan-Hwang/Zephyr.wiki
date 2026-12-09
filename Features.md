@@ -1,6 +1,6 @@
 # 功能特性
 
-> Zephyr 提供了一套完整的代理管理功能集，涵盖实时流量监控、智能节点选择、高级安全防护与跨平台适配。本文档描述 **v2.6.1** 的功能实现，并通过 Mermaid 图表直观展示数据流与处理逻辑。章节标题中的版本号表示该功能新增或重做于哪个版本，标注 `(v2.6.0)` 的章节为本版本新增或重做的功能。
+> Zephyr 提供了一套完整的代理管理功能集，涵盖实时流量监控、智能节点选择、高级安全防护与跨平台适配。本文档描述 **v2.6.2** 的功能实现，并通过 Mermaid 图表直观展示数据流与处理逻辑。章节标题中的版本号表示该功能新增或重做于哪个版本，标注 `(v2.6.0)` 的章节为本版本新增或重做的功能。
 
 ---
 
@@ -983,6 +983,8 @@ Zephyr 基于 Tauri v2，在 Windows、macOS 和 Linux 上提供一致的功能�
 - **WebView2 崩溃恢复**：监听 `ProcessFailed`；Render 进程退出时 `reload()`，10 秒内 3 次则升级为完整窗口重建；30 秒内连续 3 次无响应时强制 `reload()`；GPU 进程 60 秒内退出 5 次升级为窗口重建；Browser 进程退出时重建窗口。另有每 5 秒运行的看门狗：WebView2 浏览器进程所有线程被挂起（例如内存不足时崩溃转储中断）导致界面或托盘点击卡死时，自动结束该僵尸进程并恢复窗口
 - **重建后不重复启动**：轻量模式重开窗口或崩溃恢复重建窗口时，前端复用正在运行的内核；若该内核上已确认完成 Prism + 覆写重建，则跳过启动重建
 - **UWP 环回免除**：为非框架 UWP 应用添加环回免除，使其可以走代理；操作前确认，5 分钟限流
+- **标题栏拖动修复**：快速点按标题栏或在最大化时拖动边框后，窗口不会再出现之后拖不动的情况（`windows_window_guard.rs`）
+- **注销 / 关机时及时停止后台任务**：即使处于轻量模式（没有主窗口），Windows 结束会话时也会停止 WebView2 看门狗与网络切换检测；取消关机不受影响
 
 ```mermaid
 %%{init: {'themeVariables': {'fontSize': '9px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
@@ -1329,7 +1331,8 @@ sequenceDiagram
 | **跳到最新** | 向上滚动后出现「跳到最新」胶囊，并显示新增行数 |
 | **结构化行** | 每条日志按字段结构化渲染，而非原始文本 |
 | **搜索高亮** | `ui/log-highlight.js` 在已转义文本上标记匹配项 |
-| **增量读取** | `offset` 增量读取，自动检测日志轮转 |
+| **增量读取** | `offset` 增量读取，自动检测日志轮转；单行超过 64 KB 时截断显示 |
+| **读取失败提示** | 内核运行中但日志文件无法打开或读取时，顶部显示「无法读取核心日志」及原因；内核未启动时不提示 |
 | **环形缓冲区** | 内存中最多 2,000 行；轮询间隔 1 秒 |
 
 ### 安全设计
@@ -1556,14 +1559,13 @@ Zephyr 集成了 **Clash Prism Engine**，一个基于 `.prism.yaml` 声明式�
 
 ### WiFi SSID 条件
 
-- **平台检测**：`netsh` / `networksetup` / `iwconfig` 获取当前 SSID
-- **缓存**：4 秒 TTL（含 `None` 结果），断网时不会反复 spawn 子进程
-- **解析**：跳过 BSSID 行，仅匹配 `SSID` 前缀
+- **平台检测**：Windows 通过 Native Wi-Fi API（`wlanapi.dll`，仅从 System32 加载）读取当前连接的 SSID，不再启动 `netsh`，避免注销 / 关机时弹出 `netsh.exe` 应用程序错误；macOS 使用 `networksetup`；Linux 先用 `nmcli`，再回退 `iwconfig`
+- **缓存**：4 秒 TTL（含 `None` 结果），断网时不会反复检测；Windows 上 `wlanapi.dll` 加载失败后 60 秒内不再重试
 - **联动**：集成到 NetworkChangeCoordinator，网络切换时自动重新编译
 
 ### 网络切换协调器
 
-NetworkChangeCoordinator：Windows 使用 `NotifyAddrChange`，全平台另有回退轮询；2 秒去抖动；单飞行状态机；fail-closed 验证（HTTP 2xx + ACK 双确认）。
+NetworkChangeCoordinator：Windows 使用 `NotifyUnicastIpAddressChange`（IPv4 / IPv6 地址变化，退出时同步注销），全平台另有回退轮询；2 秒去抖动；单飞行状态机；fail-closed 验证（HTTP 2xx + ACK 双确认）。
 
 ### 技术架构
 

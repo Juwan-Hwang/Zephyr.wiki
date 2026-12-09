@@ -1,6 +1,6 @@
 # 常见问题解答 (FAQ)
 
-本文档汇总了 Zephyr 使用过程中的常见问题与解答（对应 v2.6.1）。如果本文档未能解决你的问题，请在 [GitHub Issues](https://github.com/Juwan-Hwang/Zephyr/issues) 中提交。
+本文档汇总了 Zephyr 使用过程中的常见问题与解答（对应 v2.6.2）。如果本文档未能解决你的问题，请在 [GitHub Issues](https://github.com/Juwan-Hwang/Zephyr/issues) 中提交。
 
 ## 目录
 
@@ -398,7 +398,7 @@ clash://install-config?url=<URL 编码的订阅地址>&name=<URL 编码的名称
 - 启动时随命令行传入，或在页面加载期间到达的链接会排队保存（最多 8 条），页面就绪后按顺序逐条确认
 - 如果这是第一个订阅，导入后会自动启用
 
-> 注意：v2.6.1 的安装包配置中没有向系统注册 `clash://` 协议。如果在浏览器中点击 `clash://` 链接没有反应，可以复制链接中的订阅地址，在 订阅管理 → 添加订阅 中手动添加。
+> 注意：v2.6.2 的安装包配置中没有向系统注册 `clash://` 协议。如果在浏览器中点击 `clash://` 链接没有反应，可以复制链接中的订阅地址，在 订阅管理 → 添加订阅 中手动添加。
 
 ### Q26: 如何检查和安装更新？
 
@@ -442,7 +442,7 @@ clash://install-config?url=<URL 编码的订阅地址>&name=<URL 编码的名称
 | `settings.json` | 应用设置 |
 | `core/` | 内核、Geo 数据与运行时配置 `run_config.yaml` |
 | `profiles/` | 订阅与本地配置文件 |
-| `logs/app/`、`logs/core/` | 开启日志持久化后写入的应用日志与内核日志 |
+| `logs/app/`、`logs/core/` | 开启日志持久化后写入的应用日志与内核日志；未开启「保存内核日志」时，本次运行的内核日志临时写在 `logs/core/runtime/` |
 
 在 设置 → 数据与安全 → **配置文件夹** 中可以直接打开该目录；「备份与恢复」可导出或导入配置。
 
@@ -524,10 +524,12 @@ dns:
 | 情况 | 内核日志位置 |
 |------|-------------|
 | 已开启「保存内核日志」 | 数据目录下 `logs/core/YYYY-MM-DD.log`，超过单文件上限后依次写入 `YYYY-MM-DD-2.log` 等 |
-| 未开启 | 系统临时目录中的 `zephyr-mihomo-*.log` |
+| 未开启 | 数据目录下 `logs/core/runtime/zephyr-mihomo-*.log`，只保留最近几次启动的文件，下次启动 Zephyr 时自动清理；该目录不可用时才写到系统临时目录 |
 | macOS TUN（root 内核） | `/Library/Logs/Zephyr/tun.log` |
 
 开启「保存应用日志」后，应用日志写入数据目录下的 `logs/app/`。两项开关在 设置 → 数据与安全 → **日志** 一行的「设置」中，另可设置保留天数（1–30 天，默认 3 天）和单文件大小上限（1–500 MB，默认 50 MB）；「导出…」可按日期导出日志。Zephyr 不对内核日志内容进行修改。
+
+内核正在运行但日志文件无法打开或读取时，内核日志标签顶部会显示「无法读取核心日志」及具体原因；内核尚未启动时不显示该提示。
 
 ### Q35: 日志页如何筛选？会影响性能吗？
 
@@ -544,7 +546,7 @@ dns:
 **A:** 发布页的每个文件都附带一个同名的 `.minisig` 签名文件（Minisign / Ed25519）。使用 [minisign](https://jedisct1.github.io/minisign/) 和 Zephyr 的公钥验证：
 
 ```bash
-minisign -Vm Zephyr_2.6.1_windows-x86_64-setup-full.exe \
+minisign -Vm Zephyr_2.6.2_windows-x86_64-setup-full.exe \
   -P RWRkVQqGWolsGBbhZRpFQ3sPG/i4A2dGlf2E0NXJvZAviVd/I+sUzw1Z
 ```
 
@@ -552,12 +554,12 @@ minisign -Vm Zephyr_2.6.1_windows-x86_64-setup-full.exe \
 
 **Windows (PowerShell):**
 ```powershell
-Get-FileHash .\Zephyr_2.6.1_windows-x86_64-setup-full.exe -Algorithm SHA256
+Get-FileHash .\Zephyr_2.6.2_windows-x86_64-setup-full.exe -Algorithm SHA256
 ```
 
 **macOS / Linux:**
 ```bash
-shasum -a 256 Zephyr_2.6.1_macos-aarch64-full.dmg   # Linux 可用 sha256sum
+shasum -a 256 Zephyr_2.6.2_macos-aarch64-full.dmg   # Linux 可用 sha256sum
 ```
 
 Windows 安装包还可以检查 Authenticode 签名，见 [Q3](#q3-安装时被杀毒软件拦截怎么办)。每个 Release 还附带 CycloneDX 格式的 SBOM（软件物料清单）。
