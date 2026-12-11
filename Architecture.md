@@ -1,6 +1,6 @@
 # 系统架构
 
-> Zephyr 采用 Tauri v2 混合架构，以 Rust 后端为核心引擎、原生 JavaScript 前端为交互层、Mihomo 内核为代理执行层，三层协同工作，实现高性能、低资源占用的代理管理体验。本页描述 v2.6.2 的代码结构。
+> Zephyr 采用 Tauri v2 混合架构，以 Rust 后端为核心引擎、原生 JavaScript 前端为交互层、Mihomo 内核为代理执行层，三层协同工作，实现高性能、低资源占用的代理管理体验。本页描述 v2.6.3 的代码结构。
 
 ---
 
@@ -838,8 +838,8 @@ fn encrypt_persistent_string(s: &str, key_bytes: &[u8], persisted: bool) -> Resu
 | 命令 | 用户参数 | 返回类型 | 说明 |
 |------|---------|---------|------|
 | `take_pending_deep_links` | -- | `Vec<DeepLinkPayload>` | 取出排队中的 `clash://` 链接（每次最多 1 条） |
-| `rate_limited_register_shortcut` | `action, accelerator` | `Result<(), String>` | 注册全局快捷键（500ms 冷却） |
-| `rate_limited_unregister_shortcut` | `action` | `Result<(), String>` | 注销全局快捷键（500ms 冷却） |
+| `rate_limited_register_shortcut` | `action, accelerator` | `Result<(), String>` | 注册全局快捷键（每个动作 500ms 冷却；只接受 6 个受支持的动作） |
+| `rate_limited_unregister_shortcut` | `action` | `Result<(), String>` | 注销全局快捷键（每个动作 500ms 冷却；只接受 6 个受支持的动作） |
 | `rate_limited_send_notification` | `title, body` | `Result<(), String>` | 原生系统通知（1s 冷却） |
 | `exempt_uwp_apps` | -- | `Result<String, String>` | Windows UWP 环回免除（5 分钟冷却） |
 | `get_process_icon` | `path, fresh?` | `Option<String>` | 连接对应进程的真实应用图标（`data:` URL） |
@@ -1013,8 +1013,8 @@ fn encrypt_persistent_string(s: &str, key_bytes: &[u8], persisted: bool) -> Resu
 | 命令 | 限制 | 实现 | 防护目标 |
 |------|------|------|---------|
 | `download_sub` | 5 秒 1 次 | `RateLimiter`（lib.rs） | 防止订阅下载过于频繁 |
-| `rate_limited_register_shortcut` | 500ms 1 次 | `RateLimiter` | 防止快捷键注册过于频繁 |
-| `rate_limited_unregister_shortcut` | 500ms 1 次 | `RateLimiter` | 防止快捷键注销过于频繁 |
+| `rate_limited_register_shortcut` | 每个动作 500ms 1 次 | `RateLimiter` | 防止快捷键注册过于频繁；未知动作名直接拒绝 |
+| `rate_limited_unregister_shortcut` | 每个动作 500ms 1 次 | `RateLimiter` | 防止快捷键注销过于频繁；未知动作名直接拒绝 |
 | `rate_limited_send_notification` | 1 秒 1 次 | `RateLimiter` | 防止通知轰炸 |
 | `exempt_uwp_apps` | 5 分钟 1 次 | 模块内原子时间戳 | UWP 免除涉及系统级修改 |
 | `script_execute` | 10 次 / 10 秒 | Prism 滑动窗口限流器 | 防止脚本执行 DoS |
@@ -1619,7 +1619,7 @@ Windows 上 TUN 需要提权进程（内核要创建 Wintun 适配器并改写�
 
 ### updater.rs -- 更新
 
-`updater.rs`（约 3,400 行）负责 Mihomo 内核、Geo 数据与 Zephyr 客户端的更新。所有更新流量都是先直连、失败后经托管内核代理，不使用系统 / 环境代理。
+`updater.rs`（约 3,400 行）负责 Mihomo 内核、Geo 数据与 Zephyr 客户端的更新。所有更新流量都是先直连、失败后经托管内核代理，不使用系统 / 环境代理。请求或下载失败时，错误信息带上 reqwest 错误的完整原因链（`fetch_util::format_error_chain`：DNS、连接被拒、TLS、超时等）；直连失败后经内核仍返回非 2xx 时，报错同时保留直连的失败原因与内核路线的状态码。
 
 #### 内核更新流程
 
@@ -1662,7 +1662,7 @@ flowchart TD
 | `backend_event.rs` | `BackendEvent`、`emit_error!/emit_warn!/emit_info!` 宏、100 个错误码、路径脱敏、应用日志写入、`lock_critical` / `lock_best_effort` 锁辅助 |
 | `core_event_bridge.rs` | 实现 `zephyr-core` 的 `CoreEventCallback`，把 core crate 事件转发到 Tauri |
 | `deep_link.rs` | 解析 `clash://install-config`，名称清洗（路径穿越、Windows 保留名、长度 128），排队投递 |
-| `global_shortcut.rs` | 注册 / 注销全局快捷键，触发时发出 `global-shortcut` |
+| `global_shortcut.rs` | 注册 / 注销全局快捷键，触发时发出 `global-shortcut`；`KNOWN_ACTIONS` 列出 6 个可绑定的动作（与前端 `SUPPORTED_ACTIONS` 一致）。更换组合键时先释放旧键，系统不肯释放就保留原登记并报错；同一动作再次注册相同组合键时直接返回成功；插件已不再持有的组合键视为已释放 |
 | `os_notification.rs` | 原生通知，标题截断至 128 字符、正文 1024 字符 |
 | `backup.rs` | 备份导出（settings.json、run_config.yaml、订阅文件、metadata → ZIP + manifest.json + SHA-256）与三阶段事务导入（校验 → 暂存 → 提交，失败回滚）；导入的加密订阅无法清洗时移入 `{app_data_dir}/quarantine/`，不会被加载 |
 | `minisign_verify.rs` | Minisign Ed25519 签名校验 |
@@ -1699,26 +1699,26 @@ flowchart TD
 
 ## 前端架构
 
-Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也不经过打包器：`tauri.conf.json` 的 `frontendDist` 直接指向 `apps/desktop/src`。自有代码共 **129 个** ES Module（不含测试与预构建第三方库）：
+Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也不经过打包器：`tauri.conf.json` 的 `frontendDist` 直接指向 `apps/desktop/src`。自有代码共 **132 个** ES Module（不含测试与预构建第三方库）：
 
 | 位置 | 数量 | 内容 |
 |------|:----:|------|
 | `src/` 根目录 | 6 | `main.js`、`api.js`、`websocket.js`、`i18n.js`、`rules.js`、`latency-defaults.js` |
-| `src/ui/` | 93 | 70 个顶层模块 + `settings/` 14 + `editor/` 4 + `rule-library/` 5 |
+| `src/ui/` | 96 | 73 个顶层模块 + `settings/` 14 + `editor/` 4 + `rule-library/` 5 |
 | `src/modules/` | 4 | `connections.js`、`traffic-chart.js`、`backend-events.js`、`startup-rebuild.js` |
 | `src/utils/` | 25 | 工具模块 |
 | `src/types/` | 1 | `guards.js`（另有 `guards.d.ts`、`tauri.d.ts`） |
 
-预构建第三方库：`cm6.bundle.js`（CodeMirror 6，由 `ui/editor/cm6-entry.js` 经 esbuild 打包）、`js-yaml.min.js`。测试为与源码同目录的 122 个 `*.test.js`（Vitest + happy-dom），`src/test/index-dom.js` 为测试辅助。
+预构建第三方库：`cm6.bundle.js`（CodeMirror 6，由 `ui/editor/cm6-entry.js` 经 esbuild 打包）、`js-yaml.min.js`。测试为与源码同目录的 125 个 `*.test.js`（Vitest + happy-dom），`src/test/index-dom.js` 为测试辅助。
 
 ### 核心模块（src/ 根目录）
 
 | 模块 | 行数 | 职责 |
 |------|------|------|
-| `main.js` | ~925 | 应用初始化编排、内核启动与 TUN 失败回退、自动更新检查、唤醒重启后的恢复、心跳 |
+| `main.js` | ~975 | 应用初始化编排、内核启动与 TUN 失败回退、自动更新检查、唤醒重启后的恢复、心跳 |
 | `api.js` | ~1,900 | Tauri IPC 桥接（`window.__TAURI_INTERNALS__`）、`listen()`、Mihomo REST API 封装、`ApiError` |
 | `websocket.js` | ~495 | `/traffic` 流连接管理（fetch ReadableStream）、状态机、指数退避重连（1s 起，最多 30s、15 次）、30s 静默判定断线 |
-| `i18n.js` | ~16,970 | 14 种语言翻译（en、zh、ja、ko、ru、es、fa、tk、my、ar、ur、sw、tr、vi）与运行时切换 |
+| `i18n.js` | ~17,010 | 14 种语言翻译（en、zh、ja、ko、ru、es、fa、tk、my、ar、ur、sw、tr、vi）与运行时切换 |
 | `rules.js` | ~95 | Shadowrocket 规则转 Clash 规则 |
 | `latency-defaults.js` | ~10 | 内置延迟测试地址（`https://www.gstatic.com/generate_204`）与地址规范化 |
 
@@ -1728,7 +1728,7 @@ Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也�
 
 | 模块 | 行数 | 职责 |
 |------|------|------|
-| `settings.js` | ~4,600 | 设置页主逻辑 |
+| `settings.js` | ~4,540 | 设置页主逻辑 |
 | `settings/subscriptions.js` | ~2,360 | 订阅列表、添加 / 更新 / 排序 |
 | `settings/auto-switch.js` | ~395 | 节点自动切换等代理行为开关 |
 | `settings/theme.js` | ~305 | 主题色、明暗 / 自动模式 |
@@ -1736,12 +1736,12 @@ Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也�
 | `settings/client-version-fetch.js` | ~190 | 伪装客户端版本查询的重试控制 |
 | `settings/reset-merge.js` · `settings/sub-download-gate.js` | 小 | 恢复默认时的合并规则；订阅下载 5 秒间隔的前端门控 |
 | `settings/core-toggle.js` · `settings/core-toggle-runtime.js` | ~385 / ~15 | 修改内核配置的开关（统一延迟、IPv6、允许局域网）：经 `update_config` 应用后写入 settings.json；被其他字段的重载顶替确认时补做确认 |
-| `settings/speed-settings.js` | ~620 | 「延迟测试地址」与「下载测速」设置（测速默认关闭） |
+| `settings/speed-settings.js` | ~640 | 「延迟测试地址」与「下载测速」设置（测速默认关闭） |
 | `settings/sys-proxy-bypass.js` | ~170 | 「忽略的主机与域」设置行与对话框，系统代理开启时立即套用 |
 | `settings/profile-rule-binding.js` | ~275 | 规则文档 `__when__.profile` 与订阅的绑定读写 |
 | `settings/ua-triple.js` · `settings/flatpak-updates.js` | ~150 / ~45 | 把后端接受的 User-Agent 映射回伪装客户端三元组；Flatpak 构建在「关于」中改为提示由 Flatpak 更新 |
 | `settings-nav.js` · `settings-helpers.js` | ~205 / ~170 | 设置页分节索引；`patch_settings` 串行写入队列 |
-| `proxies.js` | ~4,690 | 代理组 / 节点列表、延迟测试、排序 |
+| `proxies.js` | ~4,780 | 代理组 / 节点列表、延迟测试、排序 |
 | `proxy-groups.js` · `proxy-memory.js` · `observed-group.js` · `group-mismatch.js` | — | 主策略组判定；按订阅记忆并恢复节点选择；从连接推断实际使用的组；组不一致提示 |
 | `console-home.js` | ~3,070 | 控制台首页（信息密集型仪表盘） |
 | `home-stats.js` · `home-node-picker.js` · `home-profile.js` · `status-ring.js` | — / ~915 / ~310 / — | 极简首页数据条；从当前节点栏向上展开的节点列表；流量卡片左上角的订阅菜单（含用量与剩余天数）；环形进度指示 |
@@ -1751,11 +1751,11 @@ Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也�
 | `rule-library.js` | ~2,660 | Prism 规则库页面 |
 | `rule-library/yaml-utils.js` · `rule-library/rule-form.js` | ~805 / ~270 | 规则文件 YAML 解析与重建；规则表单共享组件 |
 | `rule-library/active-rules.js` · `rule-library/write-queue.js` · `rule-library/yaml-schema.js` | ~135 / ~5 / ~45 | 内核 `/rules` 中正在运行的规则分组展示；规则卡片与规则库共用的串行读写队列；自定义 YAML 标签的识别与保留 |
-| `plugins.js` | ~2,490 | 覆写管理（订阅页） |
+| `plugins.js` | ~2,550 | 覆写管理（订阅页） |
 | `plugins-smart.js` | ~725 | 插件 / 脚本 / Smart / Failover 页面逻辑 |
 | `prism.js` | ~750 | Prism IPC 包装器 |
 | `editor/` | — | CodeMirror 6 编辑器工厂、Prism DSL 高亮与补全 |
-| `logs.js` · `log-highlight.js` · `app-log-format.js` | ~1,040 / ~230 / ~215 | 日志页（虚拟滚动）；日志行渲染与搜索高亮；应用日志格式化 |
+| `logs.js` · `log-highlight.js` · `app-log-format.js` | ~1,180 / ~230 / ~215 | 日志页（虚拟滚动）；日志行渲染与搜索高亮；应用日志格式化 |
 | `advanced.js` · `rules.js` · `dns-shared.js` · `dns.js` | — | 高级配置编辑；自定义规则；DNS 配置与重写（单一来源） |
 | `update-dialog.js` | ~865 | 更新对话框（检查、下载进度、安装各状态） |
 
@@ -1787,6 +1787,7 @@ Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也�
 | `navigation.js` · `nav-tooltip.js` · `header-fit.js` | 页面切换；侧栏提示；标题空间不足时逐级缩小 |
 | `sidebar.js` · `window-resize-corners.js` | 侧栏展开 / 收起（图标旁显示短标签）；无边框窗口四角的缩放热区 |
 | `notifications.js` · `dropdown.js` · `collapsible.js` · `seg-control.js` | Toast / 模态框；自定义下拉框；折叠面板；分段控件 |
+| `seg-tabs.js` · `reserve-width.js` · `dialog-motion.js` | 分段标签（`.seg-tabs`）的滑动指示块，选中标签加粗时不挤动相邻标签；文字会切换的按钮（暂停 / 继续、全部关闭 / 正在关闭…、测速进度等）保持宽度不变；对话框卡片（`.dialog-card`）统一的进入 / 退出动画 |
 | `tablist-keys.js` · `input-modality.js` | tablist 键盘行为；仅键盘操作时显示焦点环 |
 | `window-controls.js` · `theme.js` · `icons.js` · `3d-effect.js` · `console-width.js` | 窗口按钮；主题；SVG 图标；悬停 3D 效果；控制台断点 |
 
@@ -1794,7 +1795,7 @@ Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也�
 
 | 模块 | 行数 | 职责 |
 |------|------|------|
-| `connections.js` | ~2,090 | 活动 / 已关闭连接列表、轮询、delta 流量累积、搜索与批量操作 |
+| `connections.js` | ~2,190 | 活动 / 已关闭连接列表、轮询、delta 流量累积、搜索与批量操作 |
 | `traffic-chart.js` | ~560 | Canvas 2D 平滑面积图（60 数据点） |
 | `startup-rebuild.js` | ~45 | 限定启动时界面等待 Prism 重建的时长（默认 10 秒），重建本身继续在后台运行；`start_core` 返回 `already_running` 且 `prism_already_applied` 时跳过冗余的启动重建，`already_running` 时跳过 Windows TCP 优化等仅冷启动执行的自动应用 |
 | `backend-events.js` | ~540 | 全局监听 `backend-event` / `prism-event`，缓存供日志页渲染，错误级事件弹出 Toast；监听 `diagnostics-invalidated` |
@@ -2017,7 +2018,7 @@ graph TD
 | `base64` | 0.23 | Base64 编解码 |
 | `rand` | 0.10.1 | 随机数 |
 | `zip` / `flate2` / `tar` | 9.0 / 1 / 0.4 | 解压与备份 |
-| `minisign` | 0.10 | 客户端更新签名校验 |
+| `minisign` | 0.11 | 客户端更新签名校验 |
 | `clash-prism-core` / `-extension` / `-plugin` / `-script` / `-smart` | 0.1.5 / 0.1.9（watcher） / 0.1.1 / 0.1.3 / 0.1.1 | Prism Engine |
 | `dashmap` / `chrono` / `toml` / `arboard` | 6.0 / 0.4 / 1.1 / 3.3 | 并发 Map、时间、TOML、剪贴板（Linux 启用 Wayland） |
 | `windows-sys` / `winreg` / `webview2-com` | 0.101 / 0.56 / =0.39.1 | Windows API；webview2-com 固定为与 tauri/wry 一致的版本 |
@@ -2025,7 +2026,7 @@ graph TD
 | `libc` / `glib` | 0.2 / ≥0.20 | Unix：`PR_SET_PDEATHSIG` 等 |
 | `unicode-normalization` | 0.1 | 订阅文件名的 Unicode 规范化比较 |
 
-工具链固定为 Rust 1.100.1（`rust-toolchain.toml`），crate 声明 `rust-version = "1.95"`。截至 v2.6.2 的 `Cargo.lock` 中，`tauri` 解析为 2.13.0、`reqwest` 0.13.5、`tokio` 1.54.1。`crates/core` 依赖 `aes-gcm` 0.11、`rand` 0.10、`thiserror` 2、`memchr` 2、`uniffi` 0.33（可选）以及 `clash-prism-core` / `clash-prism-smart`。
+工具链固定为 Rust 1.100.1（`rust-toolchain.toml`），crate 声明 `rust-version = "1.95"`。截至 v2.6.3 的 `Cargo.lock` 中，`tauri` 解析为 2.13.0、`reqwest` 0.13.5、`tokio` 1.54.1。`crates/core` 依赖 `aes-gcm` 0.11、`rand` 0.10、`thiserror` 2、`memchr` 2、`uniffi` 0.33（可选）以及 `clash-prism-core` / `clash-prism-smart`。
 
 ### 前端（package.json）
 

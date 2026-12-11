@@ -495,7 +495,7 @@ cargo install cargo-about --version 0.9.3 --locked
 | Part 2 — JavaScript 组件 | `scripts/generate-licenses-js.mjs`，读取 `pnpm licenses list --prod` 的生产依赖并逐个读取包内许可证全文（缺少许可证文本的包会使生成失败）；脚本不接受参数，结果写到标准输出，由 `generate-licenses.sh` 重定向到临时文件；找不到 `pnpm` 时直接报错退出 |
 | Part 3 — 内置组件与其他材料 | 手工维护的 `scripts/third-party-assets-licenses.txt`（mihomo 内核、Geo 数据、字体子集等） |
 
-拼接完成后，脚本会检查整份文件是否残留许可证模板的版权占位符（如 `<year> <copyright holders>`、`<owner>`、`[year] [fullname]`），发现即报错并指出所在的许可证块。CI 的 `licenses` 任务会重新生成并在文件与提交版本不一致时失败。**修改 Rust 或 JS 依赖（lockfile 变化）后，需要重新运行脚本并提交结果。** 发布流水线在构建前也会重新生成一次，确保随包文件与当次构建的 lockfile 完全一致。
+拼接完成后，脚本会检查整份文件是否残留许可证模板的版权占位符（如 `<year> <copyright holders>`、`<owner>`、`[year] [fullname]`），以及 SPDX 许可证模板标记（`<<beginOptional…>>`、`<<endOptional>>`、`<<var;…>>`），发现即报错并指出所在的许可证块。出现模板标记时，应在 `about.toml` 中为该 crate 添加 `clarify`，指向 `scripts/licenses/` 中的干净文本（例如 `notify` 的 CC0 文本 `scripts/licenses/notify-CC0.txt`）。CI 的 `licenses` 任务会重新生成并在文件与提交版本不一致时失败。**修改 Rust 或 JS 依赖（lockfile 变化）后，需要重新运行脚本并提交结果。** 发布流水线在构建前也会重新生成一次，确保随包文件与当次构建的 lockfile 完全一致。
 
 ---
 

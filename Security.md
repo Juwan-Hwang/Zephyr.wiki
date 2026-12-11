@@ -1691,8 +1691,10 @@ macro_rules! rate_limit {
 |------|---------|------|
 | `download_sub` | 5000 ms | 订阅下载，避免对订阅服务器造成压力 |
 | `rate_limited_send_notification` | 1000 ms | OS 通知，防止通知轰炸（标题 ≤128、正文 ≤1024 字符） |
-| `rate_limited_register_shortcut` | 500 ms | 全局快捷键注册 |
-| `rate_limited_unregister_shortcut` | 500 ms | 全局快捷键注销 |
+| `rate_limited_register_shortcut` | 500 ms（每个动作） | 全局快捷键注册 |
+| `rate_limited_unregister_shortcut` | 500 ms（每个动作） | 全局快捷键注销 |
+
+快捷键的两个命令按动作分别计时（限流键为 `register_shortcut:<动作>` / `unregister_shortcut:<动作>`），启动时连续注册多个快捷键不会互相限流。动作名必须是 `global_shortcut.rs` 中 `KNOWN_ACTIONS` 的 6 个之一，其他名称在限流之前就被拒绝，不能借伪造的动作名绕过限流。
 
 锁中毒时通过 `PoisonError::into_inner` 恢复，一次 panic 不会让限流器永久失效。
 
@@ -2814,14 +2816,14 @@ allowBuilds:
 
 overrides:
   vite: 8.4.1
-  brace-expansion: 5.1.2    # CVE-2024-4068 ReDoS
+  brace-expansion: 5.1.4    # CVE-2024-4068 ReDoS
   ws: 8.23.1                # CVE-2024-37890 DoS
   nanoid@3: 6.0.2           # postcss 仍以 require 加载 nanoid；Node >= 22.12 可 require 同步 ESM
   undici: 8.14.1            # CRLF/cookie 注入、缓存投毒、响应失步等
-  tar: 8.1.3                # 无界递归、UnpackSync 挂起与路径预留 DoS
+  tar: 8.1.4                # 无界递归、UnpackSync 挂起与路径预留 DoS
   fast-uri: 4.2.4           # URI 规范化中的 scheme 伪造、主机混淆等（经 ajv / cdxgen）
   minimatch: 11.0.10        # globparts 放大 DoS，10.x 无修复
-  glob@13: 14.0.7           # glob 13 与 minimatch 11 不兼容（静默匹配为空），改用基于 minimatch 11 的 14
+  glob@13: 14.0.8           # glob 13 与 minimatch 11 不兼容（静默匹配为空），改用基于 minimatch 11 的 14
   '@lezer/common': 1.5.7    # Lezer 核心包只保留一份：CodeMirror 按对象身份匹配语法树属性与高亮标签
   '@lezer/highlight': 1.2.5
   '@lezer/lr': 1.4.13

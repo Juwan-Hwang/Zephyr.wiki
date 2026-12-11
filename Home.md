@@ -4,7 +4,7 @@
 
 Zephyr 是一款基于 Tauri v2 框架与原生 Web 技术构建的跨平台桌面代理管理客户端，专为 [Mihomo](https://github.com/MetaCubeX/mihomo)（Clash Meta）内核设计。项目采用 Rust 后端 + 原生 JavaScript 前端的极简架构，在保持功能完备的同时实现了极低的资源占用与良好的运行时性能。
 
-本 Wiki 描述的是 **v2.6.2** 版本的代码。
+本 Wiki 描述的是 **v2.6.3** 版本的代码。
 
 ---
 
@@ -84,7 +84,7 @@ Zephyr 是一款基于 Tauri v2 框架与原生 Web 技术构建的跨平台桌�
 - **Full** —— 内置 Mihomo 内核与 Geo 数据，开箱即用
 - **Lite** —— 不含内核，需要自行放置内核文件
 
-Windows 与 Linux 另提供便携版。安装包文件名带平台与架构，例如 `Zephyr_2.6.2_windows-x86_64-setup-full.exe`、`Zephyr_2.6.2_macos-aarch64-full.dmg`、`Zephyr_2.6.2_linux-x86_64-lite.deb`。下载与安装方式见 [[Installation]]。
+Windows 与 Linux 另提供便携版。安装包文件名带平台与架构，例如 `Zephyr_2.6.3_windows-x86_64-setup-full.exe`、`Zephyr_2.6.3_macos-aarch64-full.dmg`、`Zephyr_2.6.3_linux-x86_64-lite.deb`。下载与安装方式见 [[Installation]]。
 
 ---
 
@@ -94,7 +94,7 @@ Windows 与 Linux 另提供便携版。安装包文件名带平台与架构，�
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
 graph TB
     subgraph Frontend["前端层 (UI Layer)"]
-        JS["原生 JavaScript<br/>129 个 ES Module"]
+        JS["原生 JavaScript<br/>132 个 ES Module"]
         UNO["UnoCSS presetWind4<br/>原子化样式"]
         CV["Canvas 2D API<br/>流量图表渲染"]
         CM["CodeMirror 6<br/>配置 / 脚本编辑器"]
@@ -151,7 +151,7 @@ graph LR
 ## 设计理念
 
 - **安全优先** —— 多层纵深防御，从 CSP 策略到 CI/CD 自动化扫描。Fail-closed 设计：安全检查失败时拒绝操作，而非降级放行
-- **极简依赖** —— 无前端框架（无 React / Vue / Svelte），无图表库（原生 Canvas 2D）。pnpm monorepo（`apps/desktop` + `packages/shared`），前端共 129 个 ES Module
+- **极简依赖** —— 无前端框架（无 React / Vue / Svelte），无图表库（原生 Canvas 2D）。pnpm monorepo（`apps/desktop` + `packages/shared`），前端共 132 个 ES Module
 - **跨平台一致** —— Windows / macOS / Linux 统一代码库，按平台精准适配（Windows 注册表代理与 UAC 提权、macOS osascript 提权、Linux 多桌面环境检测与 polkit）
 - **配置即代码** —— 安全策略通过 CI/CD 流水线强制执行，确保不会被意外绕过
 
@@ -177,7 +177,7 @@ graph LR
 |------|------|
 | Tauri 命令 | 199 |
 | 后端事件 | 17 |
-| 前端 ES Module | 129 |
+| 前端 ES Module | 132 |
 | 界面语言 | 14 |
 | i18n 键（每种语言） | 约 1,160 |
 | 错误码 | 100 |
