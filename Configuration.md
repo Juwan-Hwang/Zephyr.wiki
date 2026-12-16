@@ -1,6 +1,6 @@
 # 配置说明
 
-> 本页描述 Zephyr **v2.6.3** 的配置体系：设置页面结构、`settings.json` 字段、数据目录、订阅下载、运行时注入、覆写、延迟与下载测速、系统代理、托盘与热重载等。内容以当前代码行为为准。
+> 本页描述 Zephyr **v2.6.4** 的配置体系：设置页面结构、`settings.json` 字段、数据目录、订阅下载、运行时注入、覆写、延迟与下载测速、系统代理、托盘与热重载等。内容以当前代码行为为准。
 
 ---
 
@@ -16,6 +16,7 @@
 - [订阅](#订阅)
 - [运行时配置处理](#运行时配置处理)
 - [DNS 防泄漏覆写](#dns-防泄漏覆写)
+- [WebRTC 防泄漏](#webrtc-防泄漏)
 - [覆写](#覆写)
 - [配置热重载与高级配置页](#配置热重载与高级配置页)
 - [自定义启动参数](#自定义启动参数)
@@ -98,7 +99,7 @@ graph LR
 | 外观 | 语言、主题模式、主题颜色、不透明度、界面缩放、首页模式、显示 IP 地址 |
 | 通用 | 开机自启、静默启动、关闭到托盘、轻量模式、全局快捷键 |
 | 代理 | 自动切换节点、节点评分（“参数”按钮）、定时测速、隐藏超时节点、统一延迟、延迟测试地址、下载测速、测速文件与时长（下载测速关闭时置灰）、高级配置入口 |
-| 网络 | 端口设置、忽略的主机与域、局域网连接、IPv6 支持、DNS 防泄漏（“服务器”按钮）、复制环境变量、端口转发、网络优化、UWP 环回免除（仅 Windows） |
+| 网络 | 端口设置、忽略的主机与域、局域网连接、IPv6 支持、DNS 防泄漏（“服务器”按钮）、WebRTC 防泄漏、复制环境变量、端口转发、网络优化、UWP 环回免除（仅 Windows） |
 | 订阅与规则 | 订阅客户端伪装、规则库、Geo 数据更新 |
 | 数据与安全 | 配置加密、打开配置文件夹、备份导入/导出、日志设置与导出 |
 | 关于 | 应用/内核版本与更新检查、GitHub 主页、第三方许可、隐私政策、**恢复默认** |
@@ -108,7 +109,8 @@ graph LR
 
 - **显示 IP 地址**（`show_exit_ip`，默认关闭）：开启后在当前节点下方显示网站看到的出口 IP 与地区，查询 `https://ip-info.com/json`，失败时改用 `https://www.cloudflare.com/cdn-cgi/trace`。
 - **Flatpak 版本**：检测到 Flatpak 环境（存在 `FLATPAK_ID` 环境变量或 `/.flatpak-info`）时，关于分区显示“由 Flathub 更新”标签，“自动检查应用更新”不可用。
-- **恢复默认** 同时重置测速相关设置、显示 IP 地址与系统代理绕过列表。
+- **WebRTC 防泄漏**（`webrtc_leak_protection`，默认关闭）：见 [WebRTC 防泄漏](#webrtc-防泄漏)。
+- **恢复默认** 同时重置 WebRTC 防泄漏、测速相关设置、显示 IP 地址与系统代理绕过列表。
 
 ---
 
@@ -127,12 +129,12 @@ graph LR
 | `close_to_tray` | bool | `true` | 关闭窗口时最小化到托盘而非退出 |
 | `auto_update` | bool | `false` | 启动 5 秒后检查**内核**更新，仅通知，不自动安装 |
 | `auto_update_client` | bool | `false` | 启动 5 秒后检查**应用**更新，仅通知，不自动安装 |
-| `autostart` | bool | `false` | 开机自启 |
+| `autostart` | bool | `false` | 开机自启（Windows 上注册为登录触发的计划任务，失败时回退到 Run 启动项） |
 | `theme` | string? | `null` → `blue` | 主题颜色：预设名或自定义十六进制色值 |
 | `last_config` | string? | `null` | 当前激活的配置文件名 ※ |
 | `custom_args` | string[] | `[]` | 自定义内核启动参数，每行一个参数 |
-| `dns_nameservers` | string[]? | `null` → 内置 | DNS 覆写主服务器（见 [DNS 防泄漏覆写](#dns-防泄漏覆写)） |
-| `dns_fallbacks` | string[]? | `null` → 内置 | DNS 覆写备用服务器 |
+| `dns_nameservers` | string[]? | `null` → 内置 | DNS 覆写的国内直连 DNS（界面「国内直连 DNS」，见 [DNS 防泄漏覆写](#dns-防泄漏覆写)） |
+| `dns_fallbacks` | string[]? | `null` → 内置 | DNS 覆写的远程防泄漏 DNS（界面「远程防泄漏 DNS」） |
 | `auto_apply` | bool | `false` | 保留字段；规则库“自动应用”开关实际读写 `prism/settings.json` |
 | `ui_scale` | number | `1.0` | 界面缩放：界面提供 `1.0` / `1.1` / `1.25` / `1.5`；`patch_settings` 接受 0.5–2.0 |
 | `config_order` | string[] | `[]` | 配置文件（订阅）列表的排序 |
@@ -149,6 +151,7 @@ graph LR
 | `allow_lan` | bool? | `null` → 跟随配置 | 允许局域网连接 |
 | `unified_delay` | bool? | `null` | 统一延迟（mihomo `unified-delay`） |
 | `dns_rewrite_enabled` | bool? | `null` → 开启 | DNS 覆写开关 |
+| `webrtc_leak_protection` | bool | `false` | WebRTC 防泄漏：规则模式下把 STUN UDP（3478 / 19302）转发到代理（见 [WebRTC 防泄漏](#webrtc-防泄漏)） |
 | `theme_mode` | string? | `null` → `auto` | `light` / `dark` / `auto` |
 | `app_opacity` | u8? | `null` → `100` | 窗口不透明度，界面范围 10–100 |
 | `node_scroll` | bool? | `null` | 保留字段，界面已无对应设置 |
@@ -180,7 +183,7 @@ graph LR
 
 另外，以下字段通过 `patch_settings` 单独写入，`save_settings` 同样保留后端的值：
 
-`latency_test_url`、`speed_test_url`、`speed_test_max_secs`、`speed_test_enabled`、`show_exit_ip`、`sys_proxy_bypass`、`sys_proxy_bypass_local`、`dns_rewrite_enabled`、`dns_nameservers`、`dns_fallbacks`
+`latency_test_url`、`speed_test_url`、`speed_test_max_secs`、`speed_test_enabled`、`show_exit_ip`、`sys_proxy_bypass`、`sys_proxy_bypass_local`、`dns_rewrite_enabled`、`dns_nameservers`、`dns_fallbacks`、`webrtc_leak_protection`
 
 此外，局部更新命令 `patch_settings` 拒绝为 `mode` 或 `tun_enabled` 写入非 `null` 值，并校验 `ui_scale`（0.5–2.0）、测速地址、测速时长与绕过列表；传 `null` 表示重置为“跟随配置”。设置变更总是**先持久化再广播**。
 
@@ -525,20 +528,52 @@ dns:
     - 119.29.29.29
     - 1.1.1.1
     - 8.8.8.8
-  nameserver:            # 可在“服务器”中修改，保存为 dns_nameservers
+  nameserver:            # 国内直连 DNS，可在“服务器”中修改，保存为 dns_nameservers
     - https://doh.pub/dns-query
     - https://dns.alidns.com/dns-query
-  fallback:              # 可在“服务器”中修改，保存为 dns_fallbacks
+  fallback:              # 远程防泄漏 DNS，可在“服务器”中修改，保存为 dns_fallbacks
     - https://dns.cloudflare.com/dns-query
     - https://dns.google/dns-query
 ```
 
 自定义服务器支持 DoH（`https://`）、DoT（`tls://`）、IPv4 与 IPv6（可带端口）格式。`default-nameserver` 必须是 IP，用于解析 DoH/DoT 服务器域名。至少需要一个 nameserver；fallback 留空时使用内置 fallback。
 
+上面是请求中的 DNS 段。应用时 `runtime_dns.rs` 还会结合配置本身决定最终写入内核的形式：
+
+**防泄漏分流（国内与远程两组都非空时）**：若远程防泄漏 DNS 都能经代理发出（不是 `system`、`dhcp://`、`rcode:` 或回环地址；写了 `#名称` 指定出口的，名称必须是能解析到代理的组或节点），且能找到代理出口——配置的 `MATCH` 规则指向能解析到代理的目标，或配置中有可用的代理组（依次找 `select` 组，再找 `url-test` / `fallback` / `load-balance` 组，最后找代理节点；跳过隐藏组、`GLOBAL` 与 `ZEPHYR-SPEED-TEST`），或远程服务器全部已写明 `#出口`——则改写为：
+
+- `nameserver` 换成远程防泄漏 DNS，并设 `respect-rules: true`，按规则经代理解析；`MATCH` 不指向代理（如 `DIRECT`）时改为给每个远程服务器加上 `#<代理组>` 指定出口
+- `fallback` 与 `fallback-filter` 被移除，国内 DNS 不会先于远程 DNS 被查询
+- `nameserver-policy`：配置与覆写自带的条目排在前面，再追加国内 / 私有域名走国内 DNS（标记 `#DIRECT`）：内核目录有非空的 `geosite.dat` 时用 `geosite:cn` 与 `geosite:private`，否则改用后缀规则 `+.cn`、`+.xn--fiqs8s`、`+.xn--fiqz9s`、`*.lan`、`*.local`、`*.localhost`、`*.localdomain`、`*.arpa`（避免内核为下载 GeoSite 而重载失败）
+- `proxy-server-nameserver` 与 `direct-nameserver` 沿用配置中非空的列表，否则默认使用国内 DNS；`direct-nameserver` 由此补出时同时设置 `direct-nameserver-follow-policy: true`（配置已设置的除外）
+- 配置自带的 `proxy-server-nameserver-policy`、`direct-nameserver-follow-policy`、`use-hosts` 会被保留
+
+**单列表模式（其余情况）**：保持上面的 `nameserver` / `fallback` 结构。
+
 - 配置自带的 DNS 路由键（`proxy-server-nameserver`、`proxy-server-nameserver-policy`、`nameserver-policy`、`fallback-filter`、`direct-nameserver`、`direct-nameserver-follow-policy`、`respect-rules`、`use-hosts`）会被保留；配置未设置 `proxy-server-nameserver` 时默认使用 nameserver 列表。
 - 关闭覆写时恢复配置自带的 DNS；若从未应用过覆写则不做任何操作。
 - 每次变更后关闭所有现有连接。
 - 轻量模式下（无窗口）由后端自行重新应用已保存的 DNS 设置。
+
+---
+
+## WebRTC 防泄漏
+
+**网络 → WebRTC 防泄漏**（`webrtc_leak_protection`，默认关闭）。开启前会弹出确认框，说明作用、前提条件与取舍。开启后，生成运行配置时（内核启动、`update_config` 修改规则、Prism 重建）在 `rules` 最前面插入两条规则，把 STUN 常用的 UDP 端口转发到代理：
+
+```yaml
+rules:
+  - AND,((NETWORK,UDP),(DST-PORT,3478)),<代理目标>
+  - AND,((NETWORK,UDP),(DST-PORT,19302)),<代理目标>
+  # ……配置原有规则
+```
+
+- **代理目标**：优先用 `MATCH` 规则的目标（须能解析到支持 UDP 的代理）；否则依次取第一个可用的 `select` 组、`url-test` / `fallback` / `load-balance` 组、支持 UDP 的代理节点（跳过隐藏组、`GLOBAL`、`ZEPHYR-SPEED-TEST`，以及名称含逗号的目标）。判断时会参考内核当前的选择，例如当前选到 `DIRECT` 的 Selector 不算代理。找不到时不插入
+- 规则最前面已有把这两个端口送往代理或 `REJECT` 的规则时不再重复插入
+- **仅在开启 TUN 的规则模式下起作用**：系统代理不接管浏览器的 UDP；当前节点也需要支持 UDP 转发
+- **取舍**：原本直连的音视频通话、P2P 应用使用 STUN 时也会绕行代理，可能增加延迟；节点 UDP 不稳定时可能卡顿
+- 重建结果带 `webrtc_protection_active`：开关已开但规则未生效（缺少可用的 UDP 代理目标，或被覆写移除）时，界面提示「保护规则当前未生效」
+- 与 DNS 防泄漏一样由后端持有，`save_settings` 不会覆盖；「恢复默认」会把它关闭
 
 ---
 

@@ -105,7 +105,7 @@ flowchart LR
 |------|------|------|
 | Rust | `1.100.1`（含 `rustfmt`、`clippy` 组件） | `rust-toolchain.toml`（CI 中与之保持一致）；desktop crate 声明的最低 `rust-version` 为 `1.95` |
 | Node.js | `^22.13.0 \|\| ^24.0.0 \|\| >=26.0.0` | 根 `package.json` 的 `engines.node` |
-| pnpm | `12.27.0` | 根 `package.json` 的 `packageManager`（可通过 `corepack enable` 自动使用，也可直接安装该版本） |
+| pnpm | `12.30.1` | 根 `package.json` 的 `packageManager`（可通过 `corepack enable` 自动使用，也可直接安装该版本） |
 
 Linux 上还需要 Tauri 的系统依赖（`libwebkit2gtk-4.1-dev`、`libappindicator3-dev`、`librsvg2-dev`、`patchelf` 等），详见 [[BuildGuide]]。
 
@@ -212,7 +212,7 @@ cargo test --workspace --exclude zephyr-core-ffi --release --locked
 INSTA_UPDATE=always cargo test --workspace --exclude zephyr-core-ffi
 ```
 
-- Workspace 成员：`apps/desktop/src-tauri`（crate 名 `Zephyr`）、`crates/core`（`zephyr-core`）、`crates/core-ffi`（`zephyr-core-ffi`）
+- Workspace 成员：`apps/desktop/src-tauri`（crate 名 `Zephyr`）、`crates/core`（`zephyr-core`）、`crates/core-ffi`（`zephyr-core-ffi`）、`crates/unlock`（`zephyr-unlock`）
 - 单元测试以内联 `#[cfg(test)] mod tests` 为主，部分模块使用独立的 `*_tests.rs` 文件（如 `tray_tests.rs`、`prism_tests.rs`）
 - Golden（快照）测试使用 [`insta`](https://insta.rs)，`.snap` 文件位于源码旁的 `snapshots/` 目录。**快照输入必须是确定性的**（不能含时间戳、随机值或依赖环境的字符串）；新增或变化的快照必须提交——CI 中缺失或过期的快照会直接导致失败
 - 测试中可以使用 `unwrap`/`expect`/索引/`panic`：desktop crate 在 `lib.rs` 顶部通过 `#![cfg_attr(test, allow(...))]` 统一放行，其他测试模块可用 `#[allow(clippy::unwrap_used)]` 等局部放行
@@ -463,6 +463,7 @@ graph LR
 | `update-winget.yml` / `update-scoop.yml` / `update-aur.yml` | Release 发布后 | 更新 winget、Scoop、AUR 包 |
 | `mac-debug.yml` | 仅手动 | 维护者用：在 macOS 26 runner 上构建当前 ref，并通过 Tailscale 提供 SSH + VNC 远程桌面，用于在真机环境点测未发布代码（依赖仓库所有者的密钥） |
 | `test-signing.yml` / `mobile.yml` | 仅手动 | 代码签名流程测试 / 移动端构建 |
+| `unlock-drift.yml` | 每日 UTC 03:17、手动 | 运行 `zephyr-unlock drift`，检查解锁检测依赖的官方名单与回应特征；有变化时开启或更新 `unlock-drift` Issue，全部恢复后自动关闭（见 `crates/unlock/DRIFT.md`） |
 
 ---
 
@@ -584,7 +585,7 @@ Source: `deny.toml`
 | GitHub Actions | 额外标签 `github-actions` |
 | `webview2-com` | **禁用**更新：该 crate 必须与 tauri/wry 使用的版本完全一致（见 `apps/desktop/src-tauri/Cargo.toml` 中的说明），升级 Tauri 时手动同步 |
 
-此外，`pnpm-workspace.yaml` 的 `overrides` 中固定了若干间接 npm 依赖版本：存在安全公告的 `brace-expansion`、`ws`、`undici`、`tar`、`fast-uri`、`minimatch`；与之配套的 `glob@13`（改用基于 minimatch 11 的 14.x，否则 style-dictionary 会写出空的 Token 文件）；`nanoid@3`（改用 6.x，依赖 Node ≥ 22.12 可通过 `require()` 加载同步 ES 模块，这也是 `engines.node` 下限的来源）；以及 `@lezer/common`、`@lezer/highlight`、`@lezer/lr` 各只保留一份（CodeMirror 按对象身份匹配语法树属性与高亮标签，多份副本会破坏 YAML / JavaScript 的折叠与高亮）。修改这些覆盖项前请先阅读文件中的注释。
+此外，`pnpm-workspace.yaml` 的 `overrides` 中固定了若干间接 npm 依赖版本：存在安全公告的 `brace-expansion`、`ws`、`undici`、`tar`、`fast-uri`、`minimatch`；与之配套的 `glob@13`（改用基于 minimatch 11 的新版本，当前为 15.0.8，否则 style-dictionary 会写出空的 Token 文件）；`nanoid@3`（改用 6.x，依赖 Node ≥ 22.12 可通过 `require()` 加载同步 ES 模块，这也是 `engines.node` 下限的来源）；以及 `@lezer/common`、`@lezer/highlight`、`@lezer/lr` 各只保留一份（CodeMirror 按对象身份匹配语法树属性与高亮标签，多份副本会破坏 YAML / JavaScript 的折叠与高亮）。修改这些覆盖项前请先阅读文件中的注释。
 
 `pnpm-workspace.yaml` 通过 `allowBuilds` 只允许 `esbuild` 与 `@parcel/watcher` 执行构建脚本；CI 统一使用 `pnpm install --ignore-scripts` 再显式 `pnpm rebuild esbuild @parcel/watcher`。
 

@@ -1,6 +1,6 @@
 # 常见问题解答 (FAQ)
 
-本文档汇总了 Zephyr 使用过程中的常见问题与解答（对应 v2.6.3）。如果本文档未能解决你的问题，请在 [GitHub Issues](https://github.com/Juwan-Hwang/Zephyr/issues) 中提交。
+本文档汇总了 Zephyr 使用过程中的常见问题与解答（对应 v2.6.4）。如果本文档未能解决你的问题，请在 [GitHub Issues](https://github.com/Juwan-Hwang/Zephyr/issues) 中提交。
 
 ## 目录
 
@@ -398,7 +398,7 @@ clash://install-config?url=<URL 编码的订阅地址>&name=<URL 编码的名称
 - 启动时随命令行传入，或在页面加载期间到达的链接会排队保存（最多 8 条），页面就绪后按顺序逐条确认
 - 如果这是第一个订阅，导入后会自动启用
 
-> 注意：v2.6.3 的安装包配置中没有向系统注册 `clash://` 协议。如果在浏览器中点击 `clash://` 链接没有反应，可以复制链接中的订阅地址，在 订阅管理 → 添加订阅 中手动添加。
+> 注意：v2.6.4 的安装包配置中没有向系统注册 `clash://` 协议。如果在浏览器中点击 `clash://` 链接没有反应，可以复制链接中的订阅地址，在 订阅管理 → 添加订阅 中手动添加。
 
 ### Q26: 如何检查和安装更新？
 
@@ -486,20 +486,23 @@ dns:
   fake-ip-range: 198.18.0.0/16
   fake-ip-filter: ['*.lan', '*.local', '*.localhost', '*.localdomain', 'stun.*', ...]  # 局域网、游戏主机、连通性检测等
   default-nameserver: [223.5.5.5, 119.29.29.29, 1.1.1.1, 8.8.8.8]
-  nameserver:   # 默认值，可通过开关旁的「服务器」按钮修改
+  nameserver:   # 「国内直连 DNS」默认值，可通过开关旁的「服务器」按钮修改
     - https://doh.pub/dns-query
     - https://dns.alidns.com/dns-query
-  fallback:
+  fallback:     # 「远程防泄漏 DNS」默认值
     - https://dns.cloudflare.com/dns-query
     - https://dns.google/dns-query
 ```
 
-- 配置自身的 DNS 路由类字段（如 `proxy-server-nameserver`、`proxy-server-nameserver-policy` 等）会保留；配置没有 `proxy-server-nameserver` 时默认使用上面的 nameserver 列表解析节点域名
+- 两组服务器都填写、且配置里有可用的代理出口（`MATCH` 指向代理，或存在可用的代理组）时，实际写入内核的是**防泄漏分流**：远程防泄漏 DNS 成为 `nameserver` 并经代理解析（`respect-rules: true`；`MATCH` 不指向代理（如 `DIRECT`）时给服务器加上 `#代理组`），国内与私有域名经 `nameserver-policy` 交给国内直连 DNS，`fallback` / `fallback-filter` 被移除，规则模式下海外和未匹配域名不会再先问国内 DNS。细节见 [[Configuration]] 的「DNS 防泄漏覆写」一节
+- 配置自身的 DNS 路由类字段（如 `proxy-server-nameserver`、`proxy-server-nameserver-policy` 等）会保留；配置没有 `proxy-server-nameserver` 时默认使用国内直连 DNS 列表解析节点域名
 - 「服务器」中至少要有一个 nameserver；fallback 留空时使用内置的 fallback
 - 每次改动后会关闭现有连接，使新的 DNS 立即生效
 - 每次内核重启或配置重新加载后，该设置会自动重新应用（轻量模式下界面已关闭时由后端自行应用）
 
 关闭开关会恢复配置文件自身的 DNS 设置；如果之前没有应用过改写，则不做任何改动。
+
+同一分区还有 **WebRTC 防泄漏**（默认关闭）：开启后在规则模式下把 STUN UDP（端口 3478 / 19302）转发到代理，防止网页经直连的 STUN 服务器探出真实 IP。它只在开启 TUN 时起作用，且节点需要支持 UDP；原本直连的音视频通话也会绕行代理，可能增加延迟。
 
 ### Q32: 如何为某条连接添加规则？
 
@@ -547,7 +550,7 @@ dns:
 **A:** 发布页的每个文件都附带一个同名的 `.minisig` 签名文件（Minisign / Ed25519）。使用 [minisign](https://jedisct1.github.io/minisign/) 和 Zephyr 的公钥验证：
 
 ```bash
-minisign -Vm Zephyr_2.6.3_windows-x86_64-setup-full.exe \
+minisign -Vm Zephyr_2.6.4_windows-x86_64-setup-full.exe \
   -P RWRkVQqGWolsGBbhZRpFQ3sPG/i4A2dGlf2E0NXJvZAviVd/I+sUzw1Z
 ```
 
@@ -555,12 +558,12 @@ minisign -Vm Zephyr_2.6.3_windows-x86_64-setup-full.exe \
 
 **Windows (PowerShell):**
 ```powershell
-Get-FileHash .\Zephyr_2.6.3_windows-x86_64-setup-full.exe -Algorithm SHA256
+Get-FileHash .\Zephyr_2.6.4_windows-x86_64-setup-full.exe -Algorithm SHA256
 ```
 
 **macOS / Linux:**
 ```bash
-shasum -a 256 Zephyr_2.6.3_macos-aarch64-full.dmg   # Linux 可用 sha256sum
+shasum -a 256 Zephyr_2.6.4_macos-aarch64-full.dmg   # Linux 可用 sha256sum
 ```
 
 Windows 安装包还可以检查 Authenticode 签名，见 [Q3](#q3-安装时被杀毒软件拦截怎么办)。每个 Release 还附带 CycloneDX 格式的 SBOM（软件物料清单）。
@@ -575,6 +578,7 @@ Windows 安装包还可以检查 Authenticode 签名，见 [Q3](#q3-安装时被
 - 开启订阅 User-Agent 伪装时，查询 Clash Verge、Mihomo Party、FlClash 在 GitHub 上的最新版本号，用于生成 UA
 - 测试节点延迟（默认 `www.gstatic.com/generate_204`，可在设置中更换）和下载测速（默认 `cachefly.cachefly.net`，只有你开始测速时），均经由被测节点发出
 - 打开「显示 IP 地址」（默认关闭）后，经当前节点查询 `ip-info.com/json`，失败时改用 `www.cloudflare.com/cdn-cgi/trace`，用于显示网站看到的 IP 地址和地区；结果只保存在内存中
+- 只有你开始「解锁检测」时，经被测节点向各 AI 与流媒体服务（ChatGPT、Claude、Netflix 等 26 项）发送检测请求；结果只保存在内存中
 
 每类请求的发送时机和对方能看到什么，详见 [PRIVACY.md](https://github.com/Juwan-Hwang/Zephyr/blob/main/PRIVACY.md)（设置 → 关于 → 隐私政策）。你也可以通过查看源代码或网络监控工具验证。
 

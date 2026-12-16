@@ -44,6 +44,7 @@ graph TB
     subgraph crates["crates/ - 共享 Rust 库"]
         J["core/<br/>zephyr-core 跨平台业务逻辑<br/>（benches/ 基准测试）"]
         K["core-ffi/<br/>zephyr-core-ffi UniFFI 移动端绑定"]
+        K2["unlock/<br/>zephyr-unlock 解锁检测库 + CLI"]
     end
 
     subgraph packages["packages/ - 共享包"]
@@ -76,6 +77,7 @@ graph TB
 | `apps/desktop/src-tauri/THIRD-PARTY-LICENSES.txt` | 随安装包分发的第三方许可证全文（脚本生成，见下文） |
 | `crates/core/` | `zephyr-core`：跨平台纯业务逻辑（配置合并、清洗、订阅等）；`benches/core_bench.rs` 为基准测试 |
 | `crates/core-ffi/` | `zephyr-core-ffi`：UniFFI 移动端绑定入口（cdylib / staticlib） |
+| `crates/unlock/` | `zephyr-unlock`：AI 与流媒体解锁检测库，另含 `zephyr-unlock` 命令行（`cargo run -p zephyr-unlock -- drift` 做规则漂移检查，见 `crates/unlock/DRIFT.md`） |
 | `packages/shared/` | 前后端共享的 IPC 命令名常量（构建时复制到 `src/_shared/`） |
 | `packages/tokens/` | Design Token 源文件与 Style Dictionary 配置 |
 | `packages/scripts/` | `check-i18n.js` i18n 完整性检查器 |
@@ -94,9 +96,9 @@ graph TB
 | 工具 | 版本 | 来源 / 说明 |
 |------|------|-------------|
 | Node.js | `^22.13.0 \|\| ^24.0.0 \|\| >=26.0.0` | `package.json` 的 `engines.node`；CI 使用当前 LTS |
-| pnpm | 12.27.0 | `package.json` 的 `packageManager`，推荐通过 Corepack 启用，也可直接安装该版本 |
+| pnpm | 12.30.1 | `package.json` 的 `packageManager`，推荐通过 Corepack 启用，也可直接安装该版本 |
 | Rust | 1.100.1（含 rustfmt、clippy） | `rust-toolchain.toml` 固定版本，rustup 进入仓库目录时自动安装；`apps/desktop/src-tauri/Cargo.toml` 声明的最低 `rust-version` 为 1.95 |
-| Tauri CLI | 2.13.0 | 作为根 `devDependencies` 安装，**无需全局安装** |
+| Tauri CLI | 2.13.1 | 作为根 `devDependencies` 安装，**无需全局安装** |
 
 > 仓库**不使用 npm**：所有前端命令都应通过 pnpm 执行。
 >
@@ -124,9 +126,9 @@ rustup target add aarch64-pc-windows-msvc   # Windows ARM64
 # 任选一种 Node 版本管理器安装 Node 22.13+、24.x 或 26+（当前 LTS 即可）
 fnm install --lts      # 或 nvm install --lts
 
-# 通过 Corepack 启用 package.json 指定的 pnpm 版本（或直接安装 pnpm 12.27.0）
+# 通过 Corepack 启用 package.json 指定的 pnpm 版本（或直接安装 pnpm 12.30.1）
 corepack enable
-pnpm --version         # 12.27.0
+pnpm --version         # 12.30.1
 ```
 
 ---
@@ -518,6 +520,7 @@ cargo install cargo-about --version 0.9.3 --locked
 | `deploy-demo.yml` | 前端源码变化时 | 部署 GitHub Pages 在线演示 |
 | `test-badges.yml` | 推送到 main | 更新测试数量徽章 |
 | `test-signing.yml` | 手动触发 | SignPath 签名流程测试 |
+| `unlock-drift.yml` | 每日定时（UTC 03:17）、手动触发 | 构建 `zephyr-unlock` 并运行 `drift`，检查解锁检测依赖的官方名单与回应特征；有变化时开启或更新 `unlock-drift` 跟踪 Issue |
 
 CI 中 Rust 工具链固定为 `1.100.1`（与 `rust-toolchain.toml` 同步）；Codecov 覆盖率状态目前仅作提示，不阻塞合并（`codecov.yml`）。
 

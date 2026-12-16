@@ -82,7 +82,7 @@ graph LR
 
 所有安装包均发布在 [GitHub Releases](https://github.com/Juwan-Hwang/Zephyr/releases)。
 
-| 平台 | 文件名（`<版本>` 如 `2.6.3`） |
+| 平台 | 文件名（`<版本>` 如 `2.6.4`） |
 |------|------------------------------|
 | Windows 安装器 | `Zephyr_<版本>_windows-x86_64-setup-full.exe` / `Zephyr_<版本>_windows-x86_64-setup-lite.exe`（ARM64 将 `windows-x86_64` 换为 `windows-aarch64`） |
 | Windows MSI | `Zephyr_<版本>_windows-x86_64_zh-CN-full.msi` / `Zephyr_<版本>_windows-x86_64_zh-CN-lite.msi`（ARM64 同上） |
@@ -100,7 +100,7 @@ graph LR
 - **Minisign**：每个文件都附带同名 `.minisig` 签名文件，可用 [minisign](https://jedisct1.github.io/minisign/) 校验：
 
   ```bash
-  minisign -Vm Zephyr_2.6.3_windows-x86_64-setup-full.exe \
+  minisign -Vm Zephyr_2.6.4_windows-x86_64-setup-full.exe \
     -P RWRkVQqGWolsGBbhZRpFQ3sPG/i4A2dGlf2E0NXJvZAviVd/I+sUzw1Z
   ```
 
@@ -175,16 +175,16 @@ scoop install zephyr
 
 ```bash
 # 以 x64 Full 版为例；ARM64 将 linux-x86_64 换为 linux-aarch64
-wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v2.6.3/Zephyr_2.6.3_linux-x86_64-full.deb
-sudo apt install ./Zephyr_2.6.3_linux-x86_64-full.deb
+wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v2.6.4/Zephyr_2.6.4_linux-x86_64-full.deb
+sudo apt install ./Zephyr_2.6.4_linux-x86_64-full.deb
 ```
 
 ### Fedora / RHEL / openSUSE（.rpm）
 
 ```bash
 # 以 x64 Full 版为例；ARM64 将 x86_64 换为 aarch64
-wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v2.6.3/Zephyr-2.6.3-1.x86_64-full.rpm
-sudo dnf install ./Zephyr-2.6.3-1.x86_64-full.rpm
+wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v2.6.4/Zephyr-2.6.4-1.x86_64-full.rpm
+sudo dnf install ./Zephyr-2.6.4-1.x86_64-full.rpm
 ```
 
 ### Arch Linux（AUR）
@@ -200,9 +200,9 @@ AUR 包 `zephyr-clash-bin` 基于 x64 Full 版 `.deb`（`Zephyr_<版本>_linux-x
 ### AppImage（通用）
 
 ```bash
-wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v2.6.3/Zephyr_2.6.3_amd64-full.AppImage
-chmod +x Zephyr_2.6.3_amd64-full.AppImage
-./Zephyr_2.6.3_amd64-full.AppImage
+wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v2.6.4/Zephyr_2.6.4_amd64-full.AppImage
+chmod +x Zephyr_2.6.4_amd64-full.AppImage
+./Zephyr_2.6.4_amd64-full.AppImage
 ```
 
 AppImage 内含 WebKitGTK 运行库，并已修补其辅助进程路径，可在不同发行版上运行；GPU/Mesa 驱动库不打包，使用宿主系统自带的版本。

@@ -163,9 +163,6 @@ Tauri v2 采用 Capability-based 权限模型。Zephyr 遵循最小权限原则�
   "windows": ["main"],
   "permissions": [
     "opener:default",
-    "autostart:allow-enable",
-    "autostart:allow-disable",
-    "autostart:allow-is-enabled",
     "core:window:allow-close",
     "core:window:allow-start-dragging",
     "core:window:allow-start-resize-dragging",
@@ -198,13 +195,12 @@ Tauri v2 采用 Capability-based 权限模型。Zephyr 遵循最小权限原则�
 | **窗口管理** | close, start-dragging, start-resize-dragging, minimize, maximize, hide, show, set-focus, is-visible, is-maximized, set-title | 无边框窗口的基本交互（`start-resize-dragging` 供 `ui/window-resize-corners.js` 在窗口四角把缩放交给系统）+ 可见性/最大化状态查询 + 标题设置 |
 | **系统托盘** | tray:default | 托盘图标与菜单管理 |
 | **事件系统** | listen, unlisten | 前端监听后端事件（单向接收） |
-| **开机自启** | enable, disable, is-enabled | 用户主动控制的自启管理（前端通过 `plugin:autostart|*` 调用） |
 | **对话框** | message | 显示提示对话框（仅消息类型） |
 | **通知** | notification:default | 系统通知插件默认权限集 |
 | **窗口状态** | window-state:default | 窗口位置/尺寸持久化 |
 | **资源访问** | image, menu, resources, app, opener | 读取应用内置资源 + 打开外部链接 |
 
-> **说明**：前端实际发出的系统通知与全局快捷键注册并不直接调用插件 IPC，而是走带限流的自定义命令 `rate_limited_send_notification`（标题截断至 128 字符、正文截断至 1024 字符）和 `rate_limited_register_shortcut` / `rate_limited_unregister_shortcut`，由 Rust 端再调用插件（见[第八层](#第八层速率限制)）。全局快捷键插件的权限并未授予前端。
+> **说明**：前端实际发出的系统通知与全局快捷键注册并不直接调用插件 IPC，而是走带限流的自定义命令 `rate_limited_send_notification`（标题截断至 128 字符、正文截断至 1024 字符）和 `rate_limited_register_shortcut` / `rate_limited_unregister_shortcut`，由 Rust 端再调用插件（见[第八层](#第八层速率限制)）。全局快捷键插件的权限并未授予前端。开机自启同样改走自定义命令 `autostart_enable` / `autostart_disable` / `autostart_is_enabled`（Windows 由 `autostart.rs` 注册登录计划任务，失败回退 `Run` 启动项；macOS / Linux 转调插件），因此不再授予 `autostart:allow-*` 插件权限。
 
 ### 外部链接打开限制
 
@@ -1944,6 +1940,8 @@ fn strip_secret_within(value: &mut YamlValue, depth: usize) {
 
 **诊断/测速监听器凭据**：测速功能（`speed_test.rs`）向每份运行时配置注入一个只监听 `127.0.0.1` 的 mixed 监听器（`zephyr-speed-test`）和隐藏的选择组，监听器带用户名 `zephyr` 与进程内随机生成、固定不变的密码（UUID），组以随机 owner token 标识归属，防止本机其他程序借它免密使用所有节点。`read_config` 以及在编辑器中读取 `run_config.yaml` 时都会经 `remove_private_listeners_from_response` 剥离这些私有监听器条目（包括 `<<` 合并源中残留的密码），渲染进程拿不到这组凭据。
 
+**解锁检测的出站范围**：解锁检测（`unlock_check`）只经上述固定的测速监听器发出，且检测前后都向内核确认隐藏组仍指向所选节点，内核重启、重载或选择变化时整轮作废（`route_moved`），不会把直连或其他节点的回应当成该节点的结果。`zephyr-unlock` 的 HTTP 层默认不跟随重定向，需要跟随时只跟随到公网主机；跟随重定向的检测（Netflix、YouTube Premium、Prime Video、Windsurf、Viu）要求最终地址仍是该服务自己的 HTTPS 域名，落到门户页或拦截页时不采信。
+
 日志与错误信息中的订阅 URL 经 `redact_url_in_string` / `mask_url` 脱敏后再输出（如 `fetch_text` 失败时的日志）。
 
 ### XSS 防护：escapeHtml + sanitizeHtml + html/safeHtml
@@ -2422,6 +2420,7 @@ let output = std::process::Command::new("pkexec")
 | `gitguardian.yml` | push `main`/`dev`、PR → `main`、手动 | ggshield 密钥扫描（补充 TruffleHog 只报告已验证密钥的不足）；未配置 `GITGUARDIAN_API_KEY` 时跳过 |
 | `snyk.yml` | 依赖清单变更时的 push/PR、每周一 `0 4 * * 1`、手动 | Snyk JS 依赖测试（`--severity-threshold=high`，阻断）+ Snyk Code（观察模式，不阻断）；未配置 `SNYK_TOKEN` 时跳过 |
 | `release.yml` | Release 标签 | 构建、内置资源校验、SignPath 签名、Minisign 签名、SBOM |
+| `unlock-drift.yml` | 每日 `17 3 * * *`（UTC）、手动 | 只读地检查解锁检测依赖的官方名单与回应特征是否变化；顶层 `contents: read`，只有该 Job 申请 `issues: write`，用于开启 / 更新 / 关闭 `unlock-drift` 跟踪 Issue（仅默认分支的运行会写）；checkout 设 `persist-credentials: false` |
 | `mac-debug.yml` | 仅手动 | 交互式 macOS 调试会话（见[调试会话的访问控制](#调试会话的访问控制)） |
 
 此外仓库启用 pre-commit.ci（文件卫生检查：结尾空白、EOF、YAML/TOML/JSON 语法、大文件），依赖更新由 Renovate 负责（见[依赖与许可证治理](#依赖更新策略renovate)）。
@@ -2519,7 +2518,7 @@ cargo clippy --all-targets -- -D warnings
 
 ### 密钥检测
 
-采用 TruffleHog + 自定义 grep 双层策略，另有独立的 GitGuardian 工作流。
+采用 TruffleHog + 自定义 grep 双层策略，另有独立的 GitGuardian 工作流。仓库根的 `.gitguardian.yaml` 只按「Secret SHA」（不含值本身）忽略一项：`crates/unlock/src/streaming.rs` 中的 `DISNEY_AUTH`，即 Disney+ Android 公开客户端在匿名设备注册时发送的客户端密钥，不授予任何账户访问权限。
 
 #### 第一层：TruffleHog（Git 历史扫描）
 
@@ -2528,7 +2527,7 @@ cargo clippy --all-targets -- -D warnings
   with:
     persist-credentials: false
     fetch-depth: 0
-- uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
+- uses: trufflesecurity/trufflehog@1b6c76a75e7c73c7b84fab503cc15fe4d3b1a821 # v3.100.2
   with:
     extra_args: --only-verified
     path: .
@@ -2589,7 +2588,7 @@ graph TD
 - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115         # v6.1.1
 - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1        # v7.1.0
 - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec  # v5.0.1
-- uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
+- uses: trufflesecurity/trufflehog@1b6c76a75e7c73c7b84fab503cc15fe4d3b1a821 # v3.100.2
 - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5     # v2.6.0
 - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
 ```
@@ -2815,18 +2814,18 @@ allowBuilds:
   esbuild: true
 
 overrides:
-  vite: 8.4.1
-  brace-expansion: 5.1.4    # CVE-2024-4068 ReDoS
-  ws: 8.23.1                # CVE-2024-37890 DoS
+  vite: 8.4.4
+  brace-expansion: 5.1.6    # CVE-2024-4068 ReDoS
+  ws: 8.23.4                # CVE-2024-37890 DoS
   nanoid@3: 6.0.2           # postcss 仍以 require 加载 nanoid；Node >= 22.12 可 require 同步 ESM
   undici: 8.14.1            # CRLF/cookie 注入、缓存投毒、响应失步等
-  tar: 8.1.4                # 无界递归、UnpackSync 挂起与路径预留 DoS
+  tar: 8.1.10               # 无界递归、UnpackSync 挂起与路径预留 DoS
   fast-uri: 4.2.4           # URI 规范化中的 scheme 伪造、主机混淆等（经 ajv / cdxgen）
-  minimatch: 11.0.10        # globparts 放大 DoS，10.x 无修复
-  glob@13: 14.0.8           # glob 13 与 minimatch 11 不兼容（静默匹配为空），改用基于 minimatch 11 的 14
+  minimatch: 11.0.18        # globparts 放大 DoS，10.x 无修复
+  glob@13: 15.0.8           # glob 13 与 minimatch 11 不兼容（静默匹配为空），改用基于 minimatch 11 的新版本（锁文件中 15.0.8 依赖 minimatch 11.0.18）
   '@lezer/common': 1.5.7    # Lezer 核心包只保留一份：CodeMirror 按对象身份匹配语法树属性与高亮标签
   '@lezer/highlight': 1.2.5
-  '@lezer/lr': 1.4.13
+  '@lezer/lr': 1.4.14
 ```
 
 根 `package.json` 声明 `engines.node` 为 `^22.13.0 || ^24.0.0 || >=26.0.0`。

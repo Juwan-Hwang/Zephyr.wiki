@@ -1,6 +1,6 @@
 # 系统架构
 
-> Zephyr 采用 Tauri v2 混合架构，以 Rust 后端为核心引擎、原生 JavaScript 前端为交互层、Mihomo 内核为代理执行层，三层协同工作，实现高性能、低资源占用的代理管理体验。本页描述 v2.6.3 的代码结构。
+> Zephyr 采用 Tauri v2 混合架构，以 Rust 后端为核心引擎、原生 JavaScript 前端为交互层、Mihomo 内核为代理执行层，三层协同工作，实现高性能、低资源占用的代理管理体验。本页描述 v2.6.4 的代码结构。
 
 ---
 
@@ -36,17 +36,17 @@ graph TB
     subgraph Frontend["前端层 (Frontend Layer)"]
         direction LR
         main_js["main.js<br/>应用入口"]
-        ui_js["src/ui/<br/>93 个 UI 模块"]
+        ui_js["src/ui/<br/>104 个 UI 模块"]
         api_js["api.js<br/>IPC + REST 封装"]
         ws_js["websocket.js<br/>流量流"]
-        mod_js["src/modules/<br/>连接 / 流量图 / 后端事件 / 启动重建"]
+        mod_js["src/modules/<br/>连接 / 流量图 / 后端事件 / 启动重建 / 订阅更新"]
         i18n_js["i18n.js<br/>14 种语言"]
     end
 
     subgraph Bridge["Tauri IPC 桥接层 (Bridge Layer)"]
         direction LR
-        cmd_registry["generate_handler!<br/>199 个命令"]
-        event_sys["emit_to_main / emit<br/>17 个后端事件"]
+        cmd_registry["generate_handler!<br/>205 个命令"]
+        event_sys["emit_to_main / emit<br/>18 个后端事件"]
         state_mgr["Tauri State<br/>托管状态"]
         rate_lim["RateLimiter<br/>命令限流"]
     end
@@ -59,9 +59,10 @@ graph TB
         sys_proxy["sys_proxy.rs<br/>系统代理"]
         tray_rs["tray.rs<br/>系统托盘"]
         updater["updater.rs<br/>内核 / Geo / 客户端更新"]
-        rt_rs["runtime_dns.rs / speed_test.rs<br/>运行时 DNS 覆盖 · 测速 · 出口 IP"]
+        rt_rs["runtime_dns.rs / speed_test.rs<br/>运行时 DNS 覆盖 · 测速 · 出口 IP · 解锁检测"]
         more_rs["elevation / process_icon /<br/>network_coordinator / backup ..."]
         zcore["crates/core<br/>zephyr-core 纯逻辑"]
+        zunlock["crates/unlock<br/>zephyr-unlock 解锁检测"]
     end
 
     subgraph Core["Mihomo 内核层 (Core Layer)"]
@@ -166,7 +167,7 @@ Zephyr 是 Cargo workspace + pnpm workspace 组成的 monorepo。
 
 ```text
 Zephyr/
-├── Cargo.toml                 # Cargo workspace：apps/desktop/src-tauri、crates/core、crates/core-ffi
+├── Cargo.toml                 # Cargo workspace：apps/desktop/src-tauri、crates/core、crates/core-ffi、crates/unlock
 ├── Cargo.lock                 # 整个 workspace 唯一的锁文件（src-tauri/ 下不再有单独的 Cargo.lock）
 ├── package.json               # pnpm 根（dev / build / lint / test / typecheck 脚本）
 ├── pnpm-workspace.yaml        # packages: apps/*, packages/*
@@ -175,12 +176,12 @@ Zephyr/
 │   └── desktop/               # @zephyr/desktop
 │       ├── src/               # 前端（frontendDist，直接作为 WebView 根目录）
 │       │   ├── index.html · styles.css · main.js · api.js · websocket.js · i18n.js · rules.js · latency-defaults.js
-│       │   ├── ui/            # UI 模块（含 settings/、editor/、rule-library/ 子目录）
-│       │   ├── modules/       # connections / traffic-chart / backend-events / startup-rebuild
+│       │   ├── ui/            # UI 模块（含 settings/、editor/、rule-library/、unlock/ 子目录）
+│       │   ├── modules/       # connections / traffic-chart / backend-events / startup-rebuild / subscription-events
 │       │   ├── utils/         # 工具模块
 │       │   ├── types/         # 类型守卫与 .d.ts
 │       │   └── cm6.bundle.js · js-yaml.min.js   # 预构建的第三方库
-│       ├── scripts/           # build-cm6.mjs：用 esbuild JS API 打包 cm6.bundle.js
+│       ├── scripts/           # build-cm6.mjs：用 esbuild JS API 打包 cm6.bundle.js；build-unlock-logos.mjs：重新生成 ui/unlock/logos.js
 │       └── src-tauri/         # Rust 后端（crate 名 Zephyr，lib 名 my_clash_gui_lib）
 │           ├── src/           # 见「Rust 后端模块详解」
 │           ├── capabilities/  # Tauri v2 权限声明
@@ -192,7 +193,8 @@ Zephyr/
 │           └── Cargo.toml
 ├── crates/
 │   ├── core/                  # zephyr-core：平台无关纯逻辑（可选 uniffi feature）
-│   └── core-ffi/              # zephyr-core-ffi：cdylib/staticlib，供移动端 UniFFI 绑定
+│   ├── core-ffi/              # zephyr-core-ffi：cdylib/staticlib，供移动端 UniFFI 绑定
+│   └── unlock/                # zephyr-unlock：AI 与流媒体解锁检测库 + zephyr-unlock CLI（含 drift 子命令）
 ├── packages/
 │   ├── shared/                # @zephyr/shared：IPC 命令名常量（单一来源）
 │   ├── tokens/                # 设计令牌（style-dictionary → CSS 变量）
@@ -251,7 +253,7 @@ flowchart TD
 |------|------|
 | **内核二进制** | 托管二进制名为 `zephyr-mihomo`（Windows 为 `zephyr-mihomo.exe`），位于 `{app_data_dir}/core/` |
 | **运行配置** | 最终写入 `{app_data_dir}/core/run_config.yaml`；`external-controller` 被固定为 `127.0.0.1:<port>`，缺省时补 `unified-delay: true` |
-| **全局偏好** | `Settings::to_global_prefs()` 把 mode、TUN、端口、IPv6、allow-lan 等用户偏好覆盖到订阅 YAML 上；Windows 在未提权时强制以 TUN 关闭启动 |
+| **全局偏好** | `Settings::to_global_prefs()` 把 mode、TUN、端口、IPv6、allow-lan 等用户偏好覆盖到订阅 YAML 上；开启 `webrtc_leak_protection` 时在 `rules` 最前面插入 STUN UDP（3478 / 19302）走代理的规则；Windows 在未提权时强制以 TUN 关闭启动 |
 | **无订阅** | 无可用订阅时以内置最小配置启动（`MATCH,DIRECT`），前端进入「无订阅」状态 |
 | **macOS 回滚** | macOS 上通过 `RunConfigRestoreGuard` 在启动失败时恢复上一份 `run_config.yaml` |
 | **TUN 失败回退** | 前端在 TUN 启动失败时会记录 TUN 关闭（`record_tun_enabled`）并以非 TUN 方式重试 |
@@ -422,6 +424,7 @@ pub fn merge_yaml(base: &mut YamlValue, patch: &YamlValue, depth: usize) -> Resu
 
 DNS 重写偏好（`dns_rewrite_enabled`、`dns_nameservers`、`dns_fallbacks`）由 `runtime_dns.rs` 作为**运行时覆盖层**作用于内核，不修改订阅文件：
 
+- 国内（`nameserver`）与远程（`fallback`）两组都非空、远程服务器都能经代理发出且能找到代理出口（`MATCH` 目标能解析到代理、存在可用的代理组，或远程服务器全部写明 `#出口`）时，覆盖层走**防泄漏分流**：远程服务器成为 `nameserver`（`respect-rules: true`，`MATCH` 不指向代理时加 `#<代理组>`），国内 / 私有域名由 `nameserver-policy` 交给国内服务器（`#DIRECT`；无 `geosite.dat` 时用后缀规则），`proxy-server-nameserver` / `direct-nameserver` 缺省用国内服务器，移除 `fallback` 与 `fallback-filter`；否则保持单列表并继承配置的 DNS 路由键。
 - `apply_runtime_dns(enabled, dns?, generation?)` 以内核最近一次确认的运行配置（`CoreData.confirmed_runtime_config`）为底，叠加 DNS 设置后热重载；内核正在启动或重载（`core_start_in_progress`）、或上次重载未确认（`runtime_reload_unconfirmed`）时拒绝。是否已叠加记录在 `dns_overlay_applied`。
 - 执行时先取模式锁，再在 5 秒内获取运行配置锁；请求所属的内核代数（`generation`）已变化时放弃。
 - `update_config` 或 Prism 重建成功后，后端通过 `spawn_runtime_dns_restore` 在后台按 settings.json 重新叠加；主窗口存在时由页面自己恢复，后台恢复让步。
@@ -663,7 +666,7 @@ fn encrypt_persistent_string(s: &str, key_bytes: &[u8], persisted: bool) -> Resu
 
 ## Tauri Commands 分类表
 
-`lib.rs` 的 `tauri::generate_handler!` 共注册 **199 个** Tauri Commands：核心与系统功能 103 个，Prism Engine 96 个。下表按功能分组；「用户参数」列为前端需传入的参数（`State`、`AppHandle`、`Window` 由 Tauri 注入，不列出；前端以 camelCase 传参）。
+`lib.rs` 的 `tauri::generate_handler!` 共注册 **205 个** Tauri Commands：核心与系统功能 109 个，Prism Engine 96 个。下表按功能分组；「用户参数」列为前端需传入的参数（`State`、`AppHandle`、`Window` 由 Tauri 注入，不列出；前端以 camelCase 传参）。
 
 | 分组 | 数量 |
 |------|:----:|
@@ -679,10 +682,10 @@ fn encrypt_persistent_string(s: &str, key_bytes: &[u8], persisted: bool) -> Resu
 | 10. 更新 | 8 |
 | 11. 日志 | 4 |
 | 12. 备份与恢复 | 2 |
-| 13. 系统集成 | 6 |
+| 13. 系统集成 | 9 |
 | 14. 应用信息与 WebView 健康 | 5 |
 | 15. 运行时 DNS 覆盖层 | 4 |
-| 16. 测速与出口 IP | 9 |
+| 16. 测速、出口 IP 与解锁检测 | 12 |
 | 17. Prism 核心 | 21 |
 | 18. Prism 规则库 | 18 |
 | 19. Prism 插件 | 11 |
@@ -692,7 +695,7 @@ fn encrypt_persistent_string(s: &str, key_bytes: &[u8], persisted: bool) -> Resu
 | 23. Prism Failover | 5 |
 | 24. Prism KV 存储 | 4 |
 | 25. Prism Trace | 2 |
-| **合计** | **199** |
+| **合计** | **205** |
 
 ### 1. 核心进程与运行模式
 
@@ -843,6 +846,9 @@ fn encrypt_persistent_string(s: &str, key_bytes: &[u8], persisted: bool) -> Resu
 | `rate_limited_send_notification` | `title, body` | `Result<(), String>` | 原生系统通知（1s 冷却） |
 | `exempt_uwp_apps` | -- | `Result<String, String>` | Windows UWP 环回免除（5 分钟冷却） |
 | `get_process_icon` | `path, fresh?` | `Option<String>` | 连接对应进程的真实应用图标（`data:` URL） |
+| `autostart_enable` | -- | `Result<(), String>` | 开启开机自启（Windows 注册当前用户的登录计划任务，失败回退 `Run` 启动项；macOS / Linux 调用插件） |
+| `autostart_disable` | -- | `Result<(), String>` | 关闭开机自启，清理登录计划任务与 `Run` 启动项 |
+| `autostart_is_enabled` | -- | `Result<bool, String>` | 读取系统实际注册的开机自启状态（不读 `settings.json`） |
 
 ### 14. 应用信息与 WebView 健康
 
@@ -863,7 +869,7 @@ fn encrypt_persistent_string(s: &str, key_bytes: &[u8], persisted: bool) -> Resu
 | `read_confirmed_tunnels` | -- | `Result<Value, String>` | 读取已确认运行配置中的 `tunnels` |
 | `switch_proxy_node` | `group, name, generation` | `Result<(), String>` | 切换非 GLOBAL 组的节点，与运行时覆盖重载保持顺序 |
 
-### 16. 测速与出口 IP
+### 16. 测速、出口 IP 与解锁检测
 
 | 命令 | 用户参数 | 返回类型 | 说明 |
 |------|---------|---------|------|
@@ -871,11 +877,14 @@ fn encrypt_persistent_string(s: &str, key_bytes: &[u8], persisted: bool) -> Resu
 | `speed_test_generation` | -- | `u64` | 当前诊断代数（内核重启 / 重载后变化），每次下载都要带上 |
 | `speed_test_ready_generation` | -- | `Result<u64, String>` | 同上，但内核正处于切换过程时返回错误 |
 | `speed_test_group_owned` | -- | `Option<bool>` | 隐藏组 `ZEPHYR-SPEED-TEST` 是否由 Zephyr 注入 |
-| `speed_test_select_node` | `name, generation, run?` | `Result<(), String>` | 让隐藏测速组指向指定节点（与配置重载串行） |
+| `speed_test_select_node` | `name, generation, run?, unlock_generation?` | `Result<(), String>` | 让隐藏测速组指向指定节点（与配置重载串行）；等待运行配置锁期间可被取消，解锁检测的选择在按下「停止」后也会放弃 |
 | `speed_test_cancel` | `run?` | `()` | 取消指定 run 的全部下载；不指定时取消正在进行的全部下载 |
 | `speed_test_download` | `url, max_secs, max_bytes?, id, run?, generation` | `Result<SpeedResult, String>` | 经测速监听器下载并测速（时长限制在 1–60 秒），期间发出 `speed-test-progress` |
 | `lookup_exit_ip` | `port, leaf, generation` | `Result<ExitIp, String>` | 经本地代理查询出口 IP（先 ip-info.com，失败时用 Cloudflare trace；从不直连） |
-| `lookup_exit_ip_cancel` | -- | `()` | 取消出口 IP 查询 |
+| `lookup_exit_ip_cancel` | -- | `()` | 取消出口 IP 查询（前端调用的版本只停出口 IP 查询，不影响进行中的解锁检测） |
+| `unlock_check` | `port, leaf, generation, only?, unlock_generation` | `Result<Vec<CheckResult>, String>` | 经测速监听器对指定节点运行 AI / 流媒体解锁检测（`zephyr_unlock::run`，每项 45 秒上限）；检测前后确认隐藏组仍指向该节点，诊断路由变化时返回 `route_moved` |
+| `unlock_check_cancel` | -- | `()` | 停止进行中的解锁检测（不影响出口 IP 查询） |
+| `unlock_check_generation` | -- | `u64` | 当前解锁检测的取消代数，一轮检测开始时读取并随每次 `unlock_check` 传入 |
 
 ### 17. Prism 核心
 
@@ -1027,7 +1036,7 @@ fn encrypt_persistent_string(s: &str, key_bytes: &[u8], persisted: bool) -> Resu
 
 ## 事件系统
 
-后端通过 `backend_event::emit_to_main()` 向主窗口推送 **15 个**事件，另有 2 个诊断事件（`diagnostics-invalidated`、`speed-test-progress`）由 `app.emit` 直接发出；前端用 `api.js` 中基于 `plugin:event|listen` 的 `listen()` 订阅。前端内部模块之间另有一套 `ui/events.js` 的 Bus 事件总线。
+后端通过 `backend_event::emit_to_main()` 向主窗口推送 **16 个**事件，另有 2 个诊断事件（`diagnostics-invalidated`、`speed-test-progress`）由 `app.emit` 直接发出；前端用 `api.js` 中基于 `plugin:event|listen` 的 `listen()` 订阅。前端内部模块之间另有一套 `ui/events.js` 的 Bus 事件总线。
 
 ### 后端到前端事件一览
 
@@ -1046,6 +1055,7 @@ graph LR
         E9["network-state-changed"]
         E10["diagnostics-invalidated"]
         E11["speed-test-progress"]
+        E12["subscription-updated"]
     end
 
     subgraph Frontend["前端监听模块"]
@@ -1060,6 +1070,7 @@ graph LR
         H9["main.js<br/>记录网络变化日志"]
         H10["modules/backend-events.js<br/>测速 / 出口 IP 失效"]
         H11["ui/speed-test.js<br/>下载进度"]
+        H12["modules/subscription-events.js<br/>刷新订阅列表 / 热重载运行配置"]
     end
 
     E1 --> H1
@@ -1073,6 +1084,7 @@ graph LR
     E9 --> H9
     E10 --> H10
     E11 --> H11
+    E12 --> H12
 
     style Backend fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     style Frontend fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
@@ -1099,6 +1111,7 @@ graph LR
 | 15 | `network-state-changed` | NetworkChangeCoordinator 检测到网络变化 | `{ reason, old_state, new_state }`（SSID 脱敏） | `main.js` |
 | 16 | `diagnostics-invalidated` | 内核重载 / 重启或测速监听器变化，已有的测速与出口 IP 结果失效 | `()` 或对象（如 `{ reloadUnconfirmed }`、`{ restoreRuntime }`、`{ previousGeneration, generation, … }`） | `modules/backend-events.js` |
 | 17 | `speed-test-progress` | 下载测速进行中（每 500ms 一次） | `{ id, run, bytes, bps }` | `ui/speed-test.js` |
+| 18 | `subscription-updated` | 订阅自动更新调度器保存了一个订阅 | `{ name, profileChanged }`（`profileChanged` 按解析后的 YAML 比较，忽略注释与排版、计入键顺序） | `modules/subscription-events.js`（刷新订阅列表、发出 Bus 事件 `SUBSCRIPTION_UPDATED`；内容变化且正在运行时原地重建） |
 
 ### Deep Link 队列
 
@@ -1128,7 +1141,7 @@ await listen('core-download-status', (event) => {
 
 - **级别**：Fatal / Error / Warn / Info
 - **模块**（11 个）：Core、Subscription、Prism、Config、Plugin、System、Updater、Override、Rule、Smart、Frontend
-- **错误码**：`codes` 模块中共 100 个（如 Subscription 号段的 `SUB_UA_INVALID` = 2017），按模块划分号段（Core 1000–1999、Subscription 2000–2999 … Frontend 11000–11999）
+- **错误码**：`codes` 模块中共 101 个（如 Subscription 号段的 `SUB_UA_INVALID` = 2017），按模块划分号段（Core 1000–1999、Subscription 2000–2999 … Frontend 11000–11999）
 - 消息中的应用数据路径在发出前被脱敏；开启 `log_app_enabled` 后同时写入 `logs/app/` 每日轮转文件
 
 ---
@@ -1219,7 +1232,7 @@ pub struct ReadLogResult {
 
 ### Settings -- 持久化设置
 
-`Settings`（`lib.rs`）序列化为 `{app_data_dir}/settings.json`，共 47 个字段，带 `schema_version` 自动迁移（当前版本 1）。主要分组：
+`Settings`（`lib.rs`）序列化为 `{app_data_dir}/settings.json`，共 48 个字段，带 `schema_version` 自动迁移（当前版本 1）。主要分组：
 
 | 分组 | 字段 |
 |------|------|
@@ -1229,12 +1242,12 @@ pub struct ReadLogResult {
 | 订阅 | `last_config`、`config_order`、`last_proxy_selection`、`primary_group_preference`、`subscription_user_agent`、`hide_timeout_nodes` |
 | 测速与诊断 | `latency_test_url`、`speed_test_url`（为空用内置默认值）、`speed_test_max_secs`（1–60 秒）、`speed_test_enabled`（默认关闭）、`show_exit_ip`（默认关闭） |
 | 系统代理 | `sys_proxy_bypass`（自定义绕过条目，最多 500 条）、`sys_proxy_bypass_local`（缺省为开） |
-| 全局内核偏好 | `mode`、`tun_enabled`、`mixed_port`、`socks_port`、`http_port`、`ipv6`、`allow_lan`、`unified_delay`、`dns_rewrite_enabled`、`dns_nameservers`、`dns_fallbacks`、`custom_args` |
+| 全局内核偏好 | `mode`、`tun_enabled`、`mixed_port`、`socks_port`、`http_port`、`ipv6`、`allow_lan`、`unified_delay`、`dns_rewrite_enabled`、`dns_nameservers`、`dns_fallbacks`、`webrtc_leak_protection`（默认关闭）、`custom_args` |
 | 功能开关 | `auto_apply`、`failover_enabled`、`network_optim_auto_apply`、`encrypt_configs` |
 | 日志 | `log_app_enabled`、`log_core_enabled`、`log_retention_days`（默认 3）、`log_max_file_mb`（默认 50） |
 | 其他 | `copy_env_format`（bash/fish/cmd/powershell/nushell）、`schema_version` |
 
-字段归属：`mode` 由 `switch_mode` 写入，`tun_enabled` 由 TUN 命令写入，`encrypt_configs` 由 `patch_settings` 写入；`last_config`、`last_proxy_selection`、`primary_group_preference`、`subscription_user_agent` 只由各自的专用命令写入；测速与诊断字段、`sys_proxy_bypass*` 以及 DNS 相关字段通过 `patch_settings` 写入。整体 `save_settings` 不会覆盖这些字段。
+字段归属：`mode` 由 `switch_mode` 写入，`tun_enabled` 由 TUN 命令写入，`encrypt_configs` 由 `patch_settings` 写入；`last_config`、`last_proxy_selection`、`primary_group_preference`、`subscription_user_agent` 只由各自的专用命令写入；测速与诊断字段、`sys_proxy_bypass*`、DNS 相关字段以及 `webrtc_leak_protection` 通过 `patch_settings` 写入。整体 `save_settings` 不会覆盖这些字段。
 
 ### TrayMenuState -- 托盘菜单状态
 
@@ -1369,7 +1382,7 @@ graph TD
 
 ## Rust 后端模块详解
 
-桌面端 Rust 代码位于 `apps/desktop/src-tauri/src/`，共 70 个 `.rs` 文件、约 7.31 万行（含测试）。`lib.rs` 声明 21 个顶层模块。
+桌面端 Rust 代码位于 `apps/desktop/src-tauri/src/`，共 71 个 `.rs` 文件、约 7.79 万行（含测试）。`lib.rs` 声明 22 个顶层模块。
 
 ### 文件树
 
@@ -1377,6 +1390,7 @@ graph TD
 src-tauri/src/
 ├── main.rs                    # 入口，调用 my_clash_gui_lib::run()
 ├── lib.rs                     # run()、Settings、命令注册、窗口/生命周期事件、心跳与唤醒处理
+├── autostart.rs               # 开机自启（Windows 登录计划任务 / 其他平台插件）
 ├── backend_event.rs           # 结构化事件、错误码、路径脱敏、应用日志写入
 ├── core_event_bridge.rs       # zephyr-core 事件回调 → Tauri 事件
 ├── core_manager.rs            # #[path = "core/mod.rs"] 引入 core/ 并 re-export
@@ -1397,8 +1411,8 @@ src-tauri/src/
 │   ├── testdata/              # 测试用订阅样本
 │   └── snapshots/             # insta 快照
 ├── config_manager.rs          # read_config / update_config（热重载、订阅补丁合并）
-├── runtime_dns.rs             # 运行时 DNS 覆盖层、非 GLOBAL 组节点切换
-├── speed_test.rs              # 下载测速与出口 IP 查询（隐藏测速组 / 监听器）
+├── runtime_dns.rs             # 运行时 DNS 覆盖层（含防泄漏分流）、WebRTC 防泄漏规则、非 GLOBAL 组节点切换
+├── speed_test.rs              # 下载测速、出口 IP 查询与解锁检测（隐藏测速组 / 监听器）
 ├── prism.rs                   # PrismState 与命令层入口
 ├── prism/                     # Prism Engine 集成（21 个 .rs 文件）
 ├── prism_tests.rs
@@ -1436,8 +1450,8 @@ graph TB
     LIB --> ELEV["elevation.rs<br/>Windows 提权重启"]
     LIB --> PI["process_icon.rs<br/>应用图标"]
     LIB --> NCO["network_coordinator/<br/>网络切换协调"]
-    LIB --> RT["runtime_dns.rs · speed_test.rs<br/>运行时 DNS · 测速 / 出口 IP"]
-    LIB --> MISC["deep_link · global_shortcut<br/>os_notification · backup<br/>uwp_loopback · webview_recovery<br/>windows_window_guard"]
+    LIB --> RT["runtime_dns.rs · speed_test.rs<br/>运行时 DNS · 测速 / 出口 IP / 解锁检测"]
+    LIB --> MISC["deep_link · global_shortcut<br/>os_notification · backup · autostart<br/>uwp_loopback · webview_recovery<br/>windows_window_guard"]
     LIB --> BE["backend_event.rs<br/>结构化事件"]
 
     TR --> SP
@@ -1453,12 +1467,13 @@ graph TB
     ELEV --> SP
 
     CM --> ZC["crates/core<br/>zephyr-core"]
+    RT --> ZU["crates/unlock<br/>zephyr-unlock"]
     CFG --> ZC
     PRISM --> ZC
     LIB --> ZC
 
     subgraph TauriPlugins["Tauri 插件"]
-        P1["autostart（便携模式不加载）"]
+        P1["autostart（便携模式不加载；Windows 上仅用于 Run 回退）"]
         P2["dialog · opener"]
         P3["global-shortcut · notification"]
         P4["window-state"]
@@ -1478,7 +1493,7 @@ graph TB
 
 ### lib.rs -- 应用入口与生命周期
 
-`lib.rs`（约 4,320 行）是 Rust 后端的入口文件。
+`lib.rs`（约 4,380 行）是 Rust 后端的入口文件。
 
 | 职责 | 说明 |
 |------|------|
@@ -1498,7 +1513,7 @@ graph TB
 flowchart TD
     A["run()"] --> B["平台预处理<br/>Windows：等待被替换的旧实例退出（提权重启）<br/>Linux：WebKit 渲染 / Wayland 环境变量"]
     B --> C["设置 Panic Hook"]
-    C --> D["加载插件<br/>autostart（非便携）/ dialog / opener<br/>global-shortcut / notification / window-state<br/>single-instance（转发 clash:// 参数）"]
+    C --> D["加载插件<br/>autostart（非便携；Windows 上用于 Run 回退）/ dialog / opener<br/>global-shortcut / notification / window-state<br/>single-instance（转发 clash:// 参数）"]
     D --> E["manage：MihomoState / TrayState / RateLimiter<br/>ShortcutRegistry / WebviewHealth / ExplicitExitFlag"]
     E --> F["setup()"]
     F --> F1["初始化事件句柄与 core 事件桥<br/>Windows AppUserModelID"]
@@ -1508,7 +1523,7 @@ flowchart TD
     F4 --> F5["PrismState / 订阅调度器 / 网络协调器"]
     F5 --> F6["init_tray<br/>Windows 监听任务栏主题"]
     F6 --> F7["处理命令行 deep link<br/>Windows 武装 WebView2 崩溃恢复"]
-    F7 --> G["on_window_event + invoke_handler（199 个命令）"]
+    F7 --> G["on_window_event + invoke_handler（205 个命令）"]
     G --> H["build + run 事件循环<br/>ExitRequested / Exit / Resumed"]
 
     style A fill:#fff3e0,stroke:#e65100,color:#bf360c
@@ -1525,9 +1540,9 @@ flowchart TD
 | 子模块 | 行数 | 职责 |
 |--------|------|------|
 | `mod.rs` | ~435 | 共享类型（`CoreData`、`MihomoState`、`AppPaths`、`ConfigInfo`、`ProxyEndpoint`、`CoreStartResult`、`ReadLogResult`）、启动锁（`CORE_START_LOCK`、`wait_for_start_lock`）、全局原子变量、re-export |
-| `core_process.rs` | ~6,280 | 内核启动 / 停止 / 版本 / uptime、运行配置生成与全局偏好注入、`mihomo -t` 预检、认证健康检查、孤儿进程防护（Windows Job Object / Unix 进程组 + `PR_SET_PDEATHSIG`）、便携模式路径、内核日志文件的打开与清理（见下文「内核日志文件」） |
+| `core_process.rs` | ~6,320 | 内核启动 / 停止 / 版本 / uptime、运行配置生成与全局偏好注入、`mihomo -t` 预检、认证健康检查、孤儿进程防护（Windows Job Object / Unix 进程组 + `PR_SET_PDEATHSIG`）、便携模式路径、内核日志文件的打开与清理（见下文「内核日志文件」） |
 | `subscription.rs` | ~6,850 | 订阅下载（三层策略、DNS pinning、细粒度错误分类、URL 脱敏）、`switch_mode` / `switch_global_node` 的实现、临时全局模式的恢复标记与校准 |
-| `subscription_scheduler.rs` | ~630 | 按每个订阅的间隔后台自动更新 |
+| `subscription_scheduler.rs` | ~770 | 按每个订阅的间隔后台自动更新；保存后向主窗口发出 `subscription-updated`，并比较更新前后解析出的 YAML 判断配置内容是否变化 |
 | `fetch_util.rs` | ~1,350 | HTTP 客户端构建、SSRF 错误类型、重定向上限、经托管内核的代理回退 |
 | `tun_manager.rs` | ~2,980 | TUN 状态与切换锁、实时 TUN 覆盖状态（`apply_runtime_tun`）、macOS root 重启与托管进程清理、Linux pkexec + setcap + polkit 规则授权、Windows TCP 优化 |
 | `crypto.rs` | ~1,940 | 机器密钥、AES-256-GCM、订阅文件读写与批量加 / 解密、metadata 加密、导入的加密订阅清洗 |
@@ -1547,7 +1562,7 @@ flowchart TD
 
 | 子模块 | 行数 | 职责 |
 |--------|------|------|
-| `commands_core.rs` | ~835 | Prism 核心命令（apply / rebuild / status / 规则插入 / watch / trace 报告） |
+| `commands_core.rs` | ~945 | Prism 核心命令（apply / rebuild / status / 规则插入 / watch / trace 报告） |
 | `rule_library.rs` | ~1,510 | 规则库文件 CRUD、导入（文本 / 文件 / URL）、从订阅提取，保存前统一 YAML 清洗 |
 | `rule_groups.rs` | ~170 | 规则分组与自动应用开关 |
 | `plugin_commands.rs` | ~250 | 插件发现 / 加载 / 启停 / 钩子 / 权限 |
@@ -1561,7 +1576,7 @@ flowchart TD
 | `overrides/overrides_model.rs` | ~155 | 覆写数据模型（OverrideItem / OverrideLog 等） |
 | `overrides/overrides_store.rs` | ~535 | 覆写持久化（`overrides/meta.json`） |
 | `overrides_commands.rs` | ~2,620 | 覆写 IPC 命令（13 个）；Prism YAML 覆写保存前清除危险键；切换配置时重新应用 |
-| `pipeline.rs` | ~1,630 | 脚本执行 + 配置写回 + 热重载的共享管道；`RUN_CONFIG_LOCK`、`CoreStartGuard`；应用退出期间跳过热重载（`ReloadError::shutdown_skipped`），已保存的配置保留，不记为失败 |
+| `pipeline.rs` | ~1,770 | 脚本执行 + 配置写回 + 热重载的共享管道；`RUN_CONFIG_LOCK`、`CoreStartGuard`；应用退出期间跳过热重载（`ReloadError::shutdown_skipped`），已保存的配置保留，不记为失败 |
 | `host.rs` | ~2,140 | `ZephyrPrismHost`：把 Zephyr 状态桥接给 Prism Engine，发出 `prism-event` |
 | `types.rs` | ~975 | 共享类型与输入校验（文件名、插件 ID、输入大小） |
 | `rate_limiter.rs` | ~215 | 滑动窗口限流器 |
@@ -1603,7 +1618,7 @@ Windows 上 TUN 需要提权进程（内核要创建 Wintun 适配器并改写�
 
 ### config_manager.rs -- 运行配置热重载
 
-顶层 `config_manager.rs`（约 2,060 行）实现 `read_config`（返回去除 secret 的运行配置）与 `update_config`（见[配置热重载流程](#配置热重载流程)）：启动锁与运行配置锁的有界等待、`expect_profile` / `expect_rules` 校验、把补丁安全合并进订阅文件（`merge_patch_into_profile`）、热重载及其结果确认（`ConfigUpdateResult`）。YAML 合并等纯逻辑委托给 `zephyr_core::config::merge`。
+顶层 `config_manager.rs`（约 2,260 行）实现 `read_config`（返回去除 secret 的运行配置）与 `update_config`（见[配置热重载流程](#配置热重载流程)）：启动锁与运行配置锁的有界等待、`expect_profile` / `expect_rules` 校验、把补丁安全合并进订阅文件（`merge_patch_into_profile`）、热重载及其结果确认（`ConfigUpdateResult`）。YAML 合并等纯逻辑委托给 `zephyr_core::config::merge`。
 
 ### sys_proxy.rs -- 系统代理
 
@@ -1659,15 +1674,16 @@ flowchart TD
 
 | 模块 | 职责 |
 |------|------|
-| `backend_event.rs` | `BackendEvent`、`emit_error!/emit_warn!/emit_info!` 宏、100 个错误码、路径脱敏、应用日志写入、`lock_critical` / `lock_best_effort` 锁辅助 |
+| `backend_event.rs` | `BackendEvent`、`emit_error!/emit_warn!/emit_info!` 宏、101 个错误码、路径脱敏、应用日志写入、`lock_critical` / `lock_best_effort` 锁辅助 |
 | `core_event_bridge.rs` | 实现 `zephyr-core` 的 `CoreEventCallback`，把 core crate 事件转发到 Tauri |
 | `deep_link.rs` | 解析 `clash://install-config`，名称清洗（路径穿越、Windows 保留名、长度 128），排队投递 |
 | `global_shortcut.rs` | 注册 / 注销全局快捷键，触发时发出 `global-shortcut`；`KNOWN_ACTIONS` 列出 6 个可绑定的动作（与前端 `SUPPORTED_ACTIONS` 一致）。更换组合键时先释放旧键，系统不肯释放就保留原登记并报错；同一动作再次注册相同组合键时直接返回成功；插件已不再持有的组合键视为已释放 |
+| `autostart.rs` | 开机自启：Windows 注册当前用户的登录触发计划任务（任务计划程序直接启动，不排在资源管理器启动项队列后；无法创建时回退到当前用户 `Run` 启动项），启动时迁移旧 `Run` 启动项、修复丢失或指向旧路径的任务；macOS / Linux 转调 `tauri-plugin-autostart`。开启 / 关闭命令按调用顺序串行执行 |
 | `os_notification.rs` | 原生通知，标题截断至 128 字符、正文 1024 字符 |
 | `backup.rs` | 备份导出（settings.json、run_config.yaml、订阅文件、metadata → ZIP + manifest.json + SHA-256）与三阶段事务导入（校验 → 暂存 → 提交，失败回滚）；导入的加密订阅无法清洗时移入 `{app_data_dir}/quarantine/`，不会被加载 |
 | `minisign_verify.rs` | Minisign Ed25519 签名校验 |
 | `runtime_dns.rs` | 运行时 DNS 覆盖层（见[运行时 DNS 覆盖层](#运行时-dns-覆盖层)）、`switch_proxy_node`、读取已确认的 `tunnels` |
-| `speed_test.rs` | 向运行配置注入隐藏 select 组 `ZEPHYR-SPEED-TEST` 与 loopback mixed 监听器 `zephyr-speed-test`，经其选择节点并下载测速（每 500ms 发出 `speed-test-progress`）；出口 IP 查询；配置变化时发出 `diagnostics-invalidated` |
+| `speed_test.rs` | 向运行配置注入隐藏 select 组 `ZEPHYR-SPEED-TEST` 与 loopback mixed 监听器 `zephyr-speed-test`，经其选择节点并下载测速（每 500ms 发出 `speed-test-progress`）；出口 IP 查询；配置变化时发出 `diagnostics-invalidated`；AI / 流媒体解锁检测命令（`unlock_check` 等，调用 `zephyr-unlock`），其取消代数与出口 IP 查询分开 |
 | `uwp_loopback.rs` | Windows UWP 应用环回免除 |
 | `windows_window_guard.rs` | Windows 专用（v2.6.2）。主窗口子类：拖动标题栏或边框后未进入系统移动 / 缩放循环时，补发 `WM_EXITSIZEMOVE`，避免窗口此后再也拖不动（规避 tao 的 `dragging` 状态卡住，源码注释记为 tao 0.37.3 的问题）。会话结束监听：启动时创建隐藏的顶层窗口接收 `WM_ENDSESSION`（轻量模式销毁主窗口后仍有效），确认注销 / 关机时停止 WebView2 看门狗与网络协调器，被取消的关机不处理 |
 | `webview_recovery.rs` | Windows WebView2 崩溃恢复。第一层监听 `ProcessFailed`：渲染进程退出时 reload（10 秒内 3 次升级为重建窗口），30 秒内连续 3 次无响应强制 reload，GPU 进程 60 秒内退出 5 次升级为重建窗口，浏览器进程退出时重建窗口。第 1.5 层在显示窗口前于主线程外探测浏览器进程健康，并由每 5 秒一次的看门狗处理「所有线程挂起」的僵尸 `msedgewebview2.exe`：主窗口同时无响应时 2 个周期（浏览器窗口仅挂起未暂停时为 4 个周期）即结束该进程以解除主线程死锁，主窗口正常时连续 3 个周期（约 15 秒）也会主动结束它。进程身份按窗口代次、PID 与创建时间核对，不会误杀无关进程 |
@@ -1695,30 +1711,43 @@ flowchart TD
 
 `crates/core-ffi`（`zephyr-core-ffi`）只是把 `zephyr-core`（启用 `uniffi`）链接为 `cdylib` / `staticlib`，供 uniffi-bindgen 生成移动端绑定。
 
+### crates/unlock -- zephyr-unlock
+
+AI 与流媒体解锁检测库（8 个 `.rs` 文件，约 1.03 万行），桌面端经 `speed_test::unlock_check` 调用；请求所用的 `reqwest::Client` 由调用方构造，因此在 Zephyr 中全部经绑定到被测节点的测速监听器发出。
+
+| 模块 | 职责 |
+|------|------|
+| `lib.rs` | `catalog()`（26 项检测）、`run()`（最多 6 项并发，每项单独限时）、`CheckResult` / `Verdict` / `Basis` 等结果类型 |
+| `ai.rs` · `streaming.rs` | 15 项 AI 服务与 11 项流媒体的检测 |
+| `rules.rs` | 每项检测依赖的信号、核实程度（verified / partial / list_only / unverified）、最后核实日期与回应特征；超过 90 天未核实标为 `rule_stale` |
+| `regions.rs` · `data/regions.json` | 各服务公布的支持地区名单 |
+| `http.rs` | 精简 HTTP 层：响应体上限 16 MiB、默认不跟随重定向（需要时只跟随到公网主机）、按主机缓存 `/cdn-cgi/trace` |
+| `drift.rs` · `bin/zephyr-unlock.rs` | `zephyr-unlock` CLI：直接运行检测，或用 `drift` 子命令重新抓取官方名单并回放回应特征；由 `.github/workflows/unlock-drift.yml` 每日运行 |
+
 ---
 
 ## 前端架构
 
-Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也不经过打包器：`tauri.conf.json` 的 `frontendDist` 直接指向 `apps/desktop/src`。自有代码共 **132 个** ES Module（不含测试与预构建第三方库）：
+Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也不经过打包器：`tauri.conf.json` 的 `frontendDist` 直接指向 `apps/desktop/src`。自有代码共 **141 个** ES Module（不含测试与预构建第三方库）：
 
 | 位置 | 数量 | 内容 |
 |------|:----:|------|
 | `src/` 根目录 | 6 | `main.js`、`api.js`、`websocket.js`、`i18n.js`、`rules.js`、`latency-defaults.js` |
-| `src/ui/` | 96 | 73 个顶层模块 + `settings/` 14 + `editor/` 4 + `rule-library/` 5 |
-| `src/modules/` | 4 | `connections.js`、`traffic-chart.js`、`backend-events.js`、`startup-rebuild.js` |
+| `src/ui/` | 104 | 73 个顶层模块 + `settings/` 15 + `editor/` 4 + `rule-library/` 5 + `unlock/` 7 |
+| `src/modules/` | 5 | `connections.js`、`traffic-chart.js`、`backend-events.js`、`startup-rebuild.js`、`subscription-events.js` |
 | `src/utils/` | 25 | 工具模块 |
 | `src/types/` | 1 | `guards.js`（另有 `guards.d.ts`、`tauri.d.ts`） |
 
-预构建第三方库：`cm6.bundle.js`（CodeMirror 6，由 `ui/editor/cm6-entry.js` 经 esbuild 打包）、`js-yaml.min.js`。测试为与源码同目录的 125 个 `*.test.js`（Vitest + happy-dom），`src/test/index-dom.js` 为测试辅助。
+预构建第三方库：`cm6.bundle.js`（CodeMirror 6，由 `ui/editor/cm6-entry.js` 经 esbuild 打包）、`js-yaml.min.js`。测试为与源码同目录的 134 个 `*.test.js`（Vitest + happy-dom），`src/test/index-dom.js` 为测试辅助。
 
 ### 核心模块（src/ 根目录）
 
 | 模块 | 行数 | 职责 |
 |------|------|------|
-| `main.js` | ~975 | 应用初始化编排、内核启动与 TUN 失败回退、自动更新检查、唤醒重启后的恢复、心跳 |
-| `api.js` | ~1,900 | Tauri IPC 桥接（`window.__TAURI_INTERNALS__`）、`listen()`、Mihomo REST API 封装、`ApiError` |
+| `main.js` | ~1,015 | 应用初始化编排、内核启动与 TUN 失败回退、自动更新检查、唤醒重启后的恢复、心跳 |
+| `api.js` | ~1,930 | Tauri IPC 桥接（`window.__TAURI_INTERNALS__`）、`listen()`、Mihomo REST API 封装、`ApiError` |
 | `websocket.js` | ~495 | `/traffic` 流连接管理（fetch ReadableStream）、状态机、指数退避重连（1s 起，最多 30s、15 次）、30s 静默判定断线 |
-| `i18n.js` | ~17,010 | 14 种语言翻译（en、zh、ja、ko、ru、es、fa、tk、my、ar、ur、sw、tr、vi）与运行时切换 |
+| `i18n.js` | ~19,240 | 14 种语言翻译（en、zh、ja、ko、ru、es、fa、tk、my、ar、ur、sw、tr、vi）与运行时切换 |
 | `rules.js` | ~95 | Shadowrocket 规则转 Clash 规则 |
 | `latency-defaults.js` | ~10 | 内置延迟测试地址（`https://www.gstatic.com/generate_204`）与地址规范化 |
 
@@ -1728,8 +1757,9 @@ Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也�
 
 | 模块 | 行数 | 职责 |
 |------|------|------|
-| `settings.js` | ~4,540 | 设置页主逻辑 |
-| `settings/subscriptions.js` | ~2,360 | 订阅列表、添加 / 更新 / 排序 |
+| `settings.js` | ~4,630 | 设置页主逻辑 |
+| `settings/subscriptions.js` | ~3,210 | 订阅列表、添加 / 更新 / 排序；定时更新后把新内容原地热重载进运行中的内核（`reloadScheduledProfile`） |
+| `settings/webrtc-protection.js` | ~505 | 「WebRTC 防泄漏」开关：开启前确认，保存后重建运行配置，按返回的 `webrtc_protection_active` 提示是否生效 |
 | `settings/auto-switch.js` | ~395 | 节点自动切换等代理行为开关 |
 | `settings/theme.js` | ~305 | 主题色、明暗 / 自动模式 |
 | `settings/tunnels.js` | ~870 | 隧道管理 |
@@ -1741,11 +1771,12 @@ Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也�
 | `settings/profile-rule-binding.js` | ~275 | 规则文档 `__when__.profile` 与订阅的绑定读写 |
 | `settings/ua-triple.js` · `settings/flatpak-updates.js` | ~150 / ~45 | 把后端接受的 User-Agent 映射回伪装客户端三元组；Flatpak 构建在「关于」中改为提示由 Flatpak 更新 |
 | `settings-nav.js` · `settings-helpers.js` | ~205 / ~170 | 设置页分节索引；`patch_settings` 串行写入队列 |
-| `proxies.js` | ~4,780 | 代理组 / 节点列表、延迟测试、排序 |
+| `proxies.js` | ~5,000 | 代理组 / 节点列表、延迟测试、排序；节点卡片与页头的解锁检测入口 |
 | `proxy-groups.js` · `proxy-memory.js` · `observed-group.js` · `group-mismatch.js` | — | 主策略组判定；按订阅记忆并恢复节点选择；从连接推断实际使用的组；组不一致提示 |
 | `console-home.js` | ~3,070 | 控制台首页（信息密集型仪表盘） |
 | `home-stats.js` · `home-node-picker.js` · `home-profile.js` · `status-ring.js` | — / ~915 / ~310 / — | 极简首页数据条；从当前节点栏向上展开的节点列表；流量卡片左上角的订阅菜单（含用量与剩余天数）；环形进度指示 |
 | `speed-test.js` · `exit-ip.js` · `node-details.js` | ~600 / ~360 / ~485 | 代理页下载测速（监听 `speed-test-progress`）；当前节点的出口 IP（设置「显示 IP 地址」，默认关闭）；从 IP 行打开的「节点详情」卡片 |
+| `unlock/page.js` · `unlock/runner.js` · `unlock/entry.js` · `unlock/model.js` | ~950 / ~1,110 / ~340 / ~300 | 解锁检测页（单节点 / 多节点对比）；检测队列与结果（逐节点、节点内最多 6 项并发，结果只存内存）；首页与代理页入口；后端结论到「可用 / 官方拒绝 / 仅自制剧 / 待定」的映射（另有 `icons.js`、`logos.js`、`mark.js`） |
 | `conn-rule.js` | ~1,435 | 连接详情中命中的规则，提供「编辑规则」与「添加规则」 |
 | `no-subscription.js` · `core-error.js` | — | 无订阅状态；内核启动失败的页内错误卡片（含重试） |
 | `rule-library.js` | ~2,660 | Prism 规则库页面 |
@@ -1798,6 +1829,7 @@ Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也�
 | `connections.js` | ~2,190 | 活动 / 已关闭连接列表、轮询、delta 流量累积、搜索与批量操作 |
 | `traffic-chart.js` | ~560 | Canvas 2D 平滑面积图（60 数据点） |
 | `startup-rebuild.js` | ~45 | 限定启动时界面等待 Prism 重建的时长（默认 10 秒），重建本身继续在后台运行；`start_core` 返回 `already_running` 且 `prism_already_applied` 时跳过冗余的启动重建，`already_running` 时跳过 Windows TCP 优化等仅冷启动执行的自动应用 |
+| `subscription-events.js` | ~255 | 监听 `subscription-updated`：清除订阅列表缓存、发出 Bus 事件 `SUBSCRIPTION_UPDATED`，配置内容变化时让运行它的内核原地重载（内核就绪前到达的更新先排队） |
 | `backend-events.js` | ~540 | 全局监听 `backend-event` / `prism-event`，缓存供日志页渲染，错误级事件弹出 Toast；监听 `diagnostics-invalidated` |
 
 ### 工具模块（src/utils/）
@@ -1821,7 +1853,7 @@ Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也�
 
 | 包 | 职责 |
 |----|------|
-| `@zephyr/shared` | `src/index.js` 导出 23 个命名空间（CORE、CONFIG_FILES、SYS_PROXY、TUN、TRAY、UPDATER、SETTINGS、PRISM、RULE、OVERRIDE、NETWORK_COORDINATOR 等）共 198 个 IPC 命令名，并合并为 `COMMANDS`（已注册命令中唯一未收录的是 `script_execute_write`）。前端调用 `invoke()` 时统一引用它，为将来 tauri-specta 自动生成做准备 |
+| `@zephyr/shared` | `src/index.js` 导出 23 个命名空间（CORE、CONFIG_FILES、SYS_PROXY、TUN、TRAY、UPDATER、SETTINGS、PRISM、RULE、OVERRIDE、NETWORK_COORDINATOR 等）共 204 个 IPC 命令名，并合并为 `COMMANDS`（已注册命令中唯一未收录的是 `script_execute_write`）。前端调用 `invoke()` 时统一引用它，为将来 tauri-specta 自动生成做准备 |
 | `tokens` | 设计令牌（primitive / semantic / component JSON），经 style-dictionary 生成 `variables.css`、`theme.css` |
 | `scripts` | `check-i18n.js`：校验各语言翻译键 |
 
@@ -2025,27 +2057,28 @@ graph TD
 | `plist` | 1 | macOS：读取 `.app` 的 Info.plist（应用图标） |
 | `libc` / `glib` | 0.2 / ≥0.20 | Unix：`PR_SET_PDEATHSIG` 等 |
 | `unicode-normalization` | 0.1 | 订阅文件名的 Unicode 规范化比较 |
+| `zephyr-core` / `zephyr-unlock` | 0.1.0（路径依赖） | 共享纯逻辑；AI 与流媒体解锁检测 |
 
-工具链固定为 Rust 1.100.1（`rust-toolchain.toml`），crate 声明 `rust-version = "1.95"`。截至 v2.6.3 的 `Cargo.lock` 中，`tauri` 解析为 2.13.0、`reqwest` 0.13.5、`tokio` 1.54.1。`crates/core` 依赖 `aes-gcm` 0.11、`rand` 0.10、`thiserror` 2、`memchr` 2、`uniffi` 0.33（可选）以及 `clash-prism-core` / `clash-prism-smart`。
+工具链固定为 Rust 1.100.1（`rust-toolchain.toml`），crate 声明 `rust-version = "1.95"`。截至 v2.6.4 的 `Cargo.lock` 中，`tauri` 解析为 2.13.1、`reqwest` 0.13.5、`tokio` 1.55.0。`crates/core` 依赖 `aes-gcm` 0.11、`rand` 0.10、`thiserror` 2、`memchr` 2、`uniffi` 0.33（可选）以及 `clash-prism-core` / `clash-prism-smart`。
 
 ### 前端（package.json）
 
 | 依赖 | 版本 | 用途 |
 |------|------|------|
-| `@tauri-apps/cli` | 2.13.0 | Tauri CLI |
-| `@tauri-apps/plugin-autostart` | 2.7.0 | 开机自启 JS 绑定 |
+| `@tauri-apps/cli` | 2.13.1 | Tauri CLI |
+| `@tauri-apps/plugin-autostart` | 2.7.0 | 开机自启 JS 绑定（前端已改用自定义命令，依赖保留） |
 | `@codemirror/*` | ^6（view ^6.44.2、state ^6.7.6、language ^6.13.1、commands ^6.11.2 等） | 规则 / 覆写编辑器 |
 | `vitest` / `@vitest/coverage-v8` | 5.1.2 | 单元测试与覆盖率 |
 | `happy-dom` | ^21.0.4 | 测试 DOM 环境 |
-| `vite` | 8.4.1（pnpm overrides 同样固定为 8.4.1） | Vitest 依赖 |
+| `vite` | 8.4.4（pnpm overrides 同样固定为 8.4.4） | Vitest 依赖 |
 | `typescript` | ^7.0.2 | `tsc --noEmit` JSDoc 类型检查 |
-| `eslint` | 10.16.0 | 代码检查 |
+| `eslint` | 10.17.0 | 代码检查 |
 | `unocss` / `@unocss/cli` / `@unocss/preset-wind4` | ^66.13.0 | 原子化 CSS |
 | `style-dictionary` | ^5.8.0 | 设计令牌 |
 | `esbuild` | ^0.28.2 | 打包 CodeMirror bundle |
 | `@cyclonedx/cdxgen` | 12.9.3 | SBOM 生成 |
 
-包管理器为 `pnpm@12.27.0`，要求 Node.js `^22.13.0 || ^24.0.0 || >=26.0.0`。仓库内各 manifest 中的版本号（1.2.0）为占位值，发布时由 CI 写入实际版本。
+包管理器为 `pnpm@12.30.1`，要求 Node.js `^22.13.0 || ^24.0.0 || >=26.0.0`。仓库内各 manifest 中的版本号（1.2.0）为占位值，发布时由 CI 写入实际版本。
 
 ---
 
