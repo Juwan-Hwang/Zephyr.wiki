@@ -4,7 +4,7 @@
 
 Zephyr 是一款基于 Tauri v2 框架与原生 Web 技术构建的跨平台桌面代理管理客户端，专为 [Mihomo](https://github.com/MetaCubeX/mihomo)（Clash Meta）内核设计。项目采用 Rust 后端 + 原生 JavaScript 前端的极简架构，在保持功能完备的同时实现了极低的资源占用与良好的运行时性能。
 
-本 Wiki 描述的是 **v2.6.4** 版本的代码。
+本 Wiki 描述的是 **v2.6.5** 版本的代码。
 
 ---
 
@@ -28,7 +28,7 @@ Zephyr 是一款基于 Tauri v2 框架与原生 Web 技术构建的跨平台桌�
 ### 代理与内核
 
 - **一键模式切换** —— 规则 / 全局 / 直连，系统代理与 TUN 可直接在首页切换；托盘同步显示状态（TUN 红橙色图标、系统代理绿色图标）
-- **TUN 模式** —— Windows 上通过 UAC 以管理员身份重启整个应用来开启 TUN（仅对 UAC 拆分令牌的管理员账户提供；未提升启动时 TUN 自动保持关闭）；macOS 通过 osascript 以 root 运行内核；Linux 通过 pkexec + setcap + polkit 规则授权
+- **TUN 模式** —— Windows 上可一次性安装 TUN 服务（只需一次 UAC 授权，之后开启 TUN 无需重启 Zephyr、也不再弹窗），或通过 UAC 以管理员身份重启整个应用（两者都只对 UAC 拆分令牌的管理员账户提供；内核没有管理员权限时 TUN 自动保持关闭）；macOS 通过 osascript 以 root 运行内核；Linux 通过 pkexec + setcap + polkit 规则授权
 - **系统代理守护** —— 带归属标记，被外部关闭时每 10 秒重新应用，崩溃后可恢复；Linux 同时作用于检测到的 GNOME / KDE / XFCE 桌面环境
 - **系统代理绕过** —— 自定义绕过列表（最多 500 条），“忽略本地网络地址”默认开启；写入 Windows / macOS / GNOME / KDE 的系统代理例外设置
 - **节点管理** —— 自适应网格布局，支持默认 / 名称（按地区分组）/ 延迟 / 智能 / 下载速度排序；首页节点条整条可点，点击或按 Enter / Space / ↑ / ↓ 向上展开按延迟排序的节点选择器，方向键导航，切换节点时关闭已有连接；延迟测试地址可自定义（预设 Google / Cloudflare / Apple / 小米）
@@ -86,7 +86,7 @@ Zephyr 是一款基于 Tauri v2 框架与原生 Web 技术构建的跨平台桌�
 - **Full** —— 内置 Mihomo 内核与 Geo 数据，开箱即用
 - **Lite** —— 不含内核，需要自行放置内核文件
 
-Windows 与 Linux 另提供便携版。安装包文件名带平台与架构，例如 `Zephyr_2.6.4_windows-x86_64-setup-full.exe`、`Zephyr_2.6.4_macos-aarch64-full.dmg`、`Zephyr_2.6.4_linux-x86_64-lite.deb`。下载与安装方式见 [[Installation]]。
+Windows 与 Linux 另提供便携版。安装包文件名带平台与架构，例如 `Zephyr_2.6.5_windows-x86_64-setup-full.exe`、`Zephyr_2.6.5_macos-aarch64-full.dmg`、`Zephyr_2.6.5_linux-x86_64-lite.deb`。下载与安装方式见 [[Installation]]。
 
 ---
 
@@ -96,14 +96,14 @@ Windows 与 Linux 另提供便携版。安装包文件名带平台与架构，�
 %%{init: {'themeVariables': {'fontSize': '9px', 'nodeBorder': '1px', 'clusterBorder': '1px', 'edgeLabelHeight': '8px'}}}%%
 graph TB
     subgraph Frontend["前端层 (UI Layer)"]
-        JS["原生 JavaScript<br/>141 个 ES Module"]
+        JS["原生 JavaScript<br/>145 个 ES Module"]
         UNO["UnoCSS presetWind4<br/>原子化样式"]
         CV["Canvas 2D API<br/>流量图表渲染"]
         CM["CodeMirror 6<br/>配置 / 脚本编辑器"]
     end
 
     subgraph IPC["Tauri IPC 桥接层"]
-        CMD["Command Registry<br/>205 个 Tauri Commands"]
+        CMD["Command Registry<br/>211 个 Tauri Commands"]
         EVT["Event System<br/>18 个后端 → 前端事件"]
         STATE["托管状态<br/>MihomoState / SettingsState / TrayState<br/>RateLimiter / PrismState / SchedulerState 等"]
     end
@@ -142,7 +142,7 @@ graph LR
     D --> E["路径遍历防护<br/>文件名净化"]
     E --> F["危险配置清除<br/>script / 外部控制器键"]
     F --> G["更新完整性<br/>SHA-256 + Minisign"]
-    G --> H["特权提升<br/>UAC / osascript / polkit"]
+    G --> H["特权提升<br/>UAC / TUN 服务 / osascript / polkit"]
     H --> I["CI/CD 扫描<br/>security.yml 14 个 Job<br/>+ CodeQL / Snyk / GitGuardian"]
 ```
 
@@ -153,8 +153,8 @@ graph LR
 ## 设计理念
 
 - **安全优先** —— 多层纵深防御，从 CSP 策略到 CI/CD 自动化扫描。Fail-closed 设计：安全检查失败时拒绝操作，而非降级放行
-- **极简依赖** —— 无前端框架（无 React / Vue / Svelte），无图表库（原生 Canvas 2D）。pnpm monorepo（`apps/desktop` + `packages/shared`），前端共 141 个 ES Module
-- **跨平台一致** —— Windows / macOS / Linux 统一代码库，按平台精准适配（Windows 注册表代理与 UAC 提权、macOS osascript 提权、Linux 多桌面环境检测与 polkit）
+- **极简依赖** —— 无前端框架（无 React / Vue / Svelte），无图表库（原生 Canvas 2D）。pnpm monorepo（`apps/desktop` + `packages/shared`），前端共 145 个 ES Module
+- **跨平台一致** —— Windows / macOS / Linux 统一代码库，按平台精准适配（Windows 注册表代理、TUN 服务与 UAC 提权、macOS osascript 提权、Linux 多桌面环境检测与 polkit）
 - **配置即代码** —— 安全策略通过 CI/CD 流水线强制执行，确保不会被意外绕过
 
 ---
@@ -177,12 +177,12 @@ graph LR
 
 | 指标 | 数量 |
 |------|------|
-| Tauri 命令 | 205 |
+| Tauri 命令 | 211 |
 | 后端事件 | 18 |
-| 前端 ES Module | 141 |
+| 前端 ES Module | 145 |
 | 界面语言 | 14 |
-| i18n 键（每种语言） | 约 1,320 |
-| 错误码 | 101 |
+| i18n 键（每种语言） | 约 1,350 |
+| 错误码 | 102 |
 
 ---
 

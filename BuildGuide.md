@@ -45,6 +45,7 @@ graph TB
         J["core/<br/>zephyr-core 跨平台业务逻辑<br/>（benches/ 基准测试）"]
         K["core-ffi/<br/>zephyr-core-ffi UniFFI 移动端绑定"]
         K2["unlock/<br/>zephyr-unlock 解锁检测库 + CLI"]
+        K3["service/<br/>zephyr-service Windows TUN 服务"]
     end
 
     subgraph packages["packages/ - 共享包"]
@@ -73,10 +74,13 @@ graph TB
 | `apps/desktop/src-tauri/build.rs` / `windows-app-manifest.xml` | 构建脚本；Windows MSVC 目标下由链接器把该清单（Common Controls v6 依赖）嵌入所有链接产物，见[平台特定依赖](#windows) |
 | `apps/desktop/src-tauri/tauri.conf.json` | 应用标识 `com.zephyr.desktop`、窗口、CSP、打包目标与安装器配置 |
 | `apps/desktop/src-tauri/tauri.linux.conf.json` | Linux 专用：打包前安装自定义 `linuxdeploy-plugin-gtk.sh`（AppImage 用） |
+| `apps/desktop/src-tauri/tauri.windows.conf.json` | Windows 专用：`resources` 在 `bundled/*`、`THIRD-PARTY-LICENSES.txt` 之外另加 `service/*`（平台文件会整体替换该列表，测试确保保留了基础配置的每一项） |
 | `apps/desktop/src-tauri/bundled/` | Full 版内置资源（mihomo 内核与 Geo 数据），仓库中只有 `.gitkeep` |
+| `apps/desktop/src-tauri/service/` | Windows TUN 服务 `zephyr-service.exe` 的随包位置，仓库中只有 `.gitkeep`；发布流程在打包前构建并放入 |
 | `apps/desktop/src-tauri/THIRD-PARTY-LICENSES.txt` | 随安装包分发的第三方许可证全文（脚本生成，见下文） |
 | `crates/core/` | `zephyr-core`：跨平台纯业务逻辑（配置合并、清洗、订阅等）；`benches/core_bench.rs` 为基准测试 |
 | `crates/core-ffi/` | `zephyr-core-ffi`：UniFFI 移动端绑定入口（cdylib / staticlib） |
+| `crates/service/` | `zephyr-service`：Windows TUN 服务（服务程序 + 应用共用的协议、管道客户端与自定义参数规则）；所有平台都能编译与测试，服务程序只在 Windows 上工作 |
 | `crates/unlock/` | `zephyr-unlock`：AI 与流媒体解锁检测库，另含 `zephyr-unlock` 命令行（`cargo run -p zephyr-unlock -- drift` 做规则漂移检查，见 `crates/unlock/DRIFT.md`） |
 | `packages/shared/` | 前后端共享的 IPC 命令名常量（构建时复制到 `src/_shared/`） |
 | `packages/tokens/` | Design Token 源文件与 Style Dictionary 配置 |
@@ -264,6 +268,7 @@ pnpm tauri build --target aarch64-pc-windows-msvc
 | Linux rpm | 依赖 `webkit2gtk4.1`、`gtk3`、`libayatana-appindicator-gtk3` | |
 | Linux AppImage | `tauri.linux.conf.json` 的 `beforeBundleCommand` 安装 `scripts/linuxdeploy-plugin-gtk.sh` | 剔除 GPU/Mesa 库，并修补 WebKitGTK 辅助进程查找路径，使其在 AppImage 内解析 |
 | 全部 | `resources`：`bundled/*`、`THIRD-PARTY-LICENSES.txt` | 许可证文件随所有安装包分发 |
+| Windows | `tauri.windows.conf.json` 的 `resources` 另加 `service/*` | 随 NSIS / MSI（Full 与 Lite）分发 TUN 服务。本地构建时若 `src-tauri/service/` 中没有 `zephyr-service.exe`，应用会改找与 `Zephyr.exe` 同目录的同名文件（开发时 `cargo build -p zephyr-service` 的产物与应用在同一 `target` 目录）；都没有时安装 TUN 服务报 `service_missing` |
 
 ### Tauri 构建打包流程
 
@@ -493,7 +498,7 @@ cargo install cargo-about --version 0.9.3 --locked
 
 | 部分 | 来源 |
 |------|------|
-| Part 1 — Rust 组件 | `cargo about generate`（`about.toml` 定义可接受许可证，`about.hbs` 为模板），基于仓库根目录的 `Cargo.lock`；工作区自身的 crate（`Zephyr`、`zephyr-core`、`zephyr-core-ffi`）声明了 `publish = false`，由 `about.toml` 的 `private = { ignore = true }` 排除，若仍出现在输出中脚本会失败。部分未自带可识别许可证文本的 crate 由 `about.toml` 的 `clarify` 指定真实文本（来自 crate 自身、`scripts/licenses/` 或其仓库的 raw.githubusercontent.com 地址，因此生成时需要联网） |
+| Part 1 — Rust 组件 | `cargo about generate`（`about.toml` 定义可接受许可证，`about.hbs` 为模板），基于仓库根目录的 `Cargo.lock`；工作区自身的 crate（`Zephyr`、`zephyr-core`、`zephyr-core-ffi`、`zephyr-service`、`zephyr-unlock`）声明了 `publish = false`，由 `about.toml` 的 `private = { ignore = true }` 排除，若仍出现在输出中脚本会失败。部分未自带可识别许可证文本的 crate 由 `about.toml` 的 `clarify` 指定真实文本（来自 crate 自身、`scripts/licenses/` 或其仓库的 raw.githubusercontent.com 地址，因此生成时需要联网） |
 | Part 2 — JavaScript 组件 | `scripts/generate-licenses-js.mjs`，读取 `pnpm licenses list --prod` 的生产依赖并逐个读取包内许可证全文（缺少许可证文本的包会使生成失败）；脚本不接受参数，结果写到标准输出，由 `generate-licenses.sh` 重定向到临时文件；找不到 `pnpm` 时直接报错退出 |
 | Part 3 — 内置组件与其他材料 | 手工维护的 `scripts/third-party-assets-licenses.txt`（mihomo 内核、Geo 数据、字体子集等） |
 
@@ -507,17 +512,16 @@ cargo install cargo-about --version 0.9.3 --locked
 
 | 工作流 | 触发 | 内容 |
 |--------|------|------|
-| `ci.yml` | PR、推送到 main | 前端：i18n 检查、ESLint、typecheck、`src/cm6.bundle.js` 是否与重新打包结果一致、Vitest 覆盖率（上传 Codecov）；许可证文件漂移检查；Rust（Ubuntu）：fmt、clippy、`cargo llvm-cov` 测试（上传 Codecov）；Rust（Windows、macOS）：`cargo test --workspace --locked`（Windows 上也运行 desktop crate 的测试） |
+| `ci.yml` | PR、推送到 main | 前端：i18n 检查、ESLint、typecheck、`src/cm6.bundle.js` 是否与重新打包结果一致、Vitest 覆盖率（上传 Codecov）；许可证文件漂移检查；Rust（Ubuntu）：fmt、clippy、`cargo llvm-cov` 测试（上传 Codecov）；Rust（Windows、macOS）：`cargo test --workspace --locked`（Windows 上也运行 desktop crate 的测试）；MSI 服务 fragment（Windows）：用 tauri-bundler 使用的 WiX 3.14.1 编译链接 `windows/service.wxs`（x64 / arm64，含 ICE 校验）并检查自定义动作的执行顺序 |
 | `codspeed.yml` | 推送到 main、PR（来自 fork 的 PR 跳过）、手动 | 用 `cargo-codspeed` 构建并在 CodSpeed 模拟模式下运行 `zephyr-core` 基准，通过 OIDC 上报结果；main 上的每次推送都作为基线，不会被取消 |
 | `security.yml` | 推送到 main/dev、PR、每日定时 | cargo audit（仓库根目录）、cargo-deny、clippy、fmt、依赖审查、Semgrep、密钥检测、OSSF Scorecard、Tauri 安全配置检查、Linux 构建验证、macOS 构建检查 |
 | `codeql.yml` | 推送/PR 到 main、每周定时 | CodeQL 语义分析 |
 | `snyk.yml` | JS 依赖文件变化时 | Snyk 扫描 |
 | `gitguardian.yml` | 推送到 main/dev、PR 到 main | GitGuardian 密钥扫描 |
 | `release.yml` | 推送 `v*` tag | 全平台构建、签名并创建草稿 Release |
-| `update-aur.yml` / `update-scoop.yml` / `update-winget.yml` | Release 发布后 | 更新 AUR、Scoop bucket、Winget 清单 |
+| `update-aur.yml` / `update-scoop.yml` / `update-winget.yml` | Release 发布后；手动（填入标签补发） | 更新 AUR、Scoop bucket、Winget 清单 |
 | `mac-debug.yml` | 手动触发（仅仓库所有者） | 在 macOS 26 Runner 上构建 Apple Silicon `.app`，通过 Tailscale 开放 SSH 与 VNC 远程桌面，用于在真实 Mac 上手动测试未发布代码 |
 | `mobile.yml` | 手动触发 | Android APK 与 iOS XCFramework（`crates/core-ffi`） |
-| `deploy-demo.yml` | 前端源码变化时 | 部署 GitHub Pages 在线演示 |
 | `test-badges.yml` | 推送到 main | 更新测试数量徽章 |
 | `test-signing.yml` | 手动触发 | SignPath 签名流程测试 |
 | `unlock-drift.yml` | 每日定时（UTC 03:17）、手动触发 | 构建 `zephyr-unlock` 并运行 `drift`，检查解锁检测依赖的官方名单与回应特征；有变化时开启或更新 `unlock-drift` 跟踪 Issue |
@@ -556,11 +560,13 @@ flowchart TD
     A["从 tag 解析版本号<br/>写入 tauri.conf.json / Cargo.toml / package.json"] --> B["安装 pnpm、Node LTS、Rust<br/>pnpm install --ignore-scripts"]
     B --> C["cargo-about 重新生成<br/>THIRD-PARTY-LICENSES.txt"]
     C --> D["下载并校验 mihomo + Geo 数据<br/>→ bundled/"]
-    D --> E["构建 Full 版"]
+    D --> D2["Windows：cargo build -p zephyr-service<br/>→ src-tauri/service/"]
+    D2 --> D3["Windows：tauri build --no-bundle<br/>SignPath 签名 Zephyr.exe + zephyr-service.exe"]
+    D3 --> E["构建 Full 版<br/>（Windows：tauri bundle --no-binary-patching）"]
     E --> F["清空 bundled/<br/>构建 Lite 版"]
     F --> G{"平台"}
     G -- "Linux" --> H["Full AppImage + core/ + .portable<br/>→ 便携版 tar.gz"]
-    G -- "Windows" --> I["SignPath 签名 NSIS / MSI / 便携版 exe<br/>校验签名者为 SignPath Foundation"]
+    G -- "Windows" --> I["SignPath 签名 NSIS / MSI<br/>校验签名者为 SignPath Foundation<br/>解包核对内部二进制已签名"]
     I --> J["签名后的 exe + core/ + .portable<br/>→ 便携版 zip"]
     H --> K["Minisign 为全部产物生成 .minisig"]
     J --> K
@@ -574,11 +580,12 @@ flowchart TD
 要点：
 
 - 发布任务持有签名密钥，因此**不使用依赖缓存**，每次都干净安装。
-- Full 与 Lite 在同一任务中先后构建；便携版复用 Full 构建的二进制，不额外编译。
-- Windows 产物通过 SignPath 签名（证书由 SignPath Foundation 提供），流水线逐个校验 Authenticode 签名有效且签名者为 SignPath Foundation 后才替换未签名文件。详见仓库 `CODE_SIGNING_POLICY.md`。
+- Full 与 Lite 在同一任务中先后构建；便携版复用 Full 构建的二进制，不额外编译。Windows 上只编译一次：先 `tauri build --no-bundle`，签名后 Full 与 Lite 都用 `tauri bundle --no-binary-patching` 从同一组已签名文件打包。
+- Windows 产物通过 SignPath 签名（证书由 SignPath Foundation 提供）：先在打包前签 `Zephyr.exe` 与 `zephyr-service.exe`，再签 NSIS / MSI 安装包；流水线逐个校验 Authenticode 签名有效且签名者为 SignPath Foundation 后才替换未签名文件，最后解开每个安装包核对其中的两个二进制正是已签名的文件。fork 没有 `SIGNPATH_API_TOKEN` / `MINISIGN_PRIVATE_KEY` 时跳过相应签名，上游仓库缺少则失败。详见仓库 `CODE_SIGNING_POLICY.md`。
 - macOS 产物未经 Apple 开发者证书签名与公证。
 - 所有产物另附 Minisign（Ed25519）签名 `.minisig`，客户端内更新会校验该签名。
-- Release 以**草稿**形式创建，由维护者手动发布；发布事件再触发 AUR / Scoop / Winget 更新。
+- Release 以**草稿**形式创建，由维护者手动发布；发布事件再触发 AUR / Scoop / Winget 更新。三个分发工作流读取发布后的正式标签（事件中仍是草稿临时标签 `untagged-…` 时重新查询，最多重试 6 次），拒绝不合规的标签（AUR 只接受 `vX.Y.Z` 正式版；Scoop 的预发布后缀只接受 `-alpha` / `-beta` / `-rc` / `-pre` 加至多一个数字段）、拒绝把渠道中已有的更新版本降级；同一渠道串行执行，也可手动运行（`workflow_dispatch`，填入标签）补发。
+- Windows 构建在打包前按矩阵目标编译 `zephyr-service`（`cargo build -p zephyr-service --release --locked`）并复制到 `src-tauri/service/`，由 `tauri.windows.conf.json` 打进安装包；便携版 zip 不包含它。MSI 通过 `tauri.conf.json` 的 `bundle.windows.wix.fragmentPaths` / `componentGroupRefs` 链接 `windows/service.wxs`（NSIS 对应 `windows/hooks.nsh`）。
 
 ### 发布产物命名
 

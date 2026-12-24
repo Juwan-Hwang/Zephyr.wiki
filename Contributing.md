@@ -212,7 +212,7 @@ cargo test --workspace --exclude zephyr-core-ffi --release --locked
 INSTA_UPDATE=always cargo test --workspace --exclude zephyr-core-ffi
 ```
 
-- Workspace 成员：`apps/desktop/src-tauri`（crate 名 `Zephyr`）、`crates/core`（`zephyr-core`）、`crates/core-ffi`（`zephyr-core-ffi`）、`crates/unlock`（`zephyr-unlock`）
+- Workspace 成员：`apps/desktop/src-tauri`（crate 名 `Zephyr`）、`crates/core`（`zephyr-core`）、`crates/core-ffi`（`zephyr-core-ffi`）、`crates/service`（`zephyr-service`）、`crates/unlock`（`zephyr-unlock`）
 - 单元测试以内联 `#[cfg(test)] mod tests` 为主，部分模块使用独立的 `*_tests.rs` 文件（如 `tray_tests.rs`、`prism_tests.rs`）
 - Golden（快照）测试使用 [`insta`](https://insta.rs)，`.snap` 文件位于源码旁的 `snapshots/` 目录。**快照输入必须是确定性的**（不能含时间戳、随机值或依赖环境的字符串）；新增或变化的快照必须提交——CI 中缺失或过期的快照会直接导致失败
 - 测试中可以使用 `unwrap`/`expect`/索引/`panic`：desktop crate 在 `lib.rs` 顶部通过 `#![cfg_attr(test, allow(...))]` 统一放行，其他测试模块可用 `#[allow(clippy::unwrap_used)]` 等局部放行
@@ -391,6 +391,7 @@ i18n 系统特性：`@@变量@@` 插值、基于 `Intl.PluralRules` 的 CLDR 复
 | `licenses` | ubuntu-latest | 运行 `scripts/generate-licenses.sh`，`THIRD-PARTY-LICENSES.txt` 有差异即失败 |
 | `rust-linux` | ubuntu-latest | `cargo fmt --all -- --check` → `cargo clippy --workspace --all-targets --locked -- -D warnings` → `cargo llvm-cov --workspace --locked`（测试 + 覆盖率）→ 上传 Codecov（flag `rust`） |
 | `rust-platform` | windows-latest、macos-latest | `cargo test --workspace --locked`（两个平台相同；Windows 上能运行 desktop crate 测试的原因见[上文](#rust-测试)） |
+| `msi-fragment` | windows-latest | 下载 tauri-bundler 使用的 WiX 3.14.1（校验 SHA-256），用 `.github/wix/service-fragment-check.wxs` 链接 `apps/desktop/src-tauri/windows/service.wxs`（x64 / arm64，含 ICE 校验），检查各自定义动作在 `InstallExecuteSequence` 中的先后顺序 |
 
 `insta` 在 CI 中默认 `INSTA_UPDATE=no`，缺失或过期的快照会直接导致测试失败。
 
@@ -458,9 +459,8 @@ graph LR
 | `gitguardian.yml` | 推送到 `main`/`dev`、PR 到 `main`、手动 | ggshield 密钥扫描；未配置 `GITGUARDIAN_API_KEY` 时跳过 |
 | `snyk.yml` | `package.json` / `pnpm-lock.yaml` / `pnpm-workspace.yaml` 变化时的推送与 PR、每周一 UTC 04:00、手动 | `snyk test --all-projects`（high 及以上）+ Snyk Code；未配置 `SNYK_TOKEN` 时跳过 |
 | `test-badges.yml` | 推送到 `main`、手动 | 更新 README 中 Rust / JS 测试数徽章 |
-| `deploy-demo.yml` | `apps/desktop/src/**` 等变化时推送到 `main`、手动 | 部署 GitHub Pages 演示页 |
 | `release.yml` | 推送 `v*` tag | 构建并发布，见[发布流程](#发布流程) |
-| `update-winget.yml` / `update-scoop.yml` / `update-aur.yml` | Release 发布后 | 更新 winget、Scoop、AUR 包 |
+| `update-winget.yml` / `update-scoop.yml` / `update-aur.yml` | Release 发布后；手动（填入标签补发） | 更新 winget、Scoop、AUR 包：读取发布的正式标签，拒绝不合规的标签与降级，同一渠道串行执行 |
 | `mac-debug.yml` | 仅手动 | 维护者用：在 macOS 26 runner 上构建当前 ref，并通过 Tailscale 提供 SSH + VNC 远程桌面，用于在真机环境点测未发布代码（依赖仓库所有者的密钥） |
 | `test-signing.yml` / `mobile.yml` | 仅手动 | 代码签名流程测试 / 移动端构建 |
 | `unlock-drift.yml` | 每日 UTC 03:17、手动 | 运行 `zephyr-unlock drift`，检查解锁检测依赖的官方名单与回应特征；有变化时开启或更新 `unlock-drift` Issue，全部恢复后自动关闭（见 `crates/unlock/DRIFT.md`） |
@@ -606,7 +606,7 @@ flowchart TD
     F --> LT["Lite 构建<br/>移除内置资源后再次构建"]
     LT --> P["便携版打包<br/>复用 Full 二进制"]
     P --> W{Windows?}
-    W -->|是| SP["SignPath Authenticode 签名<br/>安装包 + 便携版 exe"]
+    W -->|是| SP["SignPath Authenticode 签名<br/>安装包（内部 Zephyr.exe / zephyr-service.exe 打包前已签名）"]
     W -->|否| MS
     SP --> MS["Minisign 签名所有产物<br/>生成 .minisig"]
     MS --> U["上传到 Draft Release"]
@@ -662,14 +662,15 @@ Release 流水线使用 `stable` Rust 工具链（CI 使用固定的 `1.100.1`�
 | 数据位置 | 系统应用数据目录 | 系统应用数据目录 | 程序所在目录（由 `.portable` 标记文件启用） |
 | 开机自启 | ✅ | ✅ | ❌ |
 | 应用自更新 | ✅ | ✅ | ❌（可单独更新内核，应用需从发布页下载） |
+| Windows TUN 服务 | ✅ | ✅ | ❌（只能以管理员身份重启开启 TUN） |
 
-Lite 构建在 Full 构建之后删除 `bundled/` 中的资源再编译一次；便携版直接复用 Full 构建的二进制（Windows 使用已签名的 exe，Linux 使用 Full AppImage），无需第三次编译，并附带内核、Geo 数据、`THIRD-PARTY-LICENSES.txt` 与 `.portable` 标记。
+Lite 构建在 Full 构建之后删除 `bundled/` 中的资源再构建一次（Windows 上不重新编译，用同一组已签名的二进制重新打包）；便携版直接复用 Full 构建的二进制（Windows 使用已签名的 exe，Linux 使用 Full AppImage），无需第三次编译，并附带内核、Geo 数据、`THIRD-PARTY-LICENSES.txt` 与 `.portable` 标记。Windows 构建在打包前先编译 `zephyr-service`（按矩阵目标）并复制到 `src-tauri/service/`，经 `tauri.windows.conf.json` 打进 Full 与 Lite 安装包；便携版 zip 不包含它。
 
 ### 代码签名与产物签名
 
 | 签名 | 范围 | 说明 |
 |------|------|------|
-| Authenticode（SignPath） | Windows 的 NSIS 安装包、MSI（Full/Lite）以及便携版 exe | 由 [SignPath Foundation](https://signpath.org/) 提供证书，每次签名请求由维护者人工批准，详见 `CODE_SIGNING_POLICY.md` |
+| Authenticode（SignPath） | Windows 的 NSIS 安装包、MSI（Full/Lite），其中的 `Zephyr.exe` 与 `zephyr-service.exe`（打包前签名），以及便携版 exe（即同一个已签名的 `Zephyr.exe`）；内置内核 `zephyr-mihomo.exe` 为上游构建，不签名 | 由 [SignPath Foundation](https://signpath.org/) 提供证书，每次签名请求由维护者人工批准，详见 `CODE_SIGNING_POLICY.md` |
 | Minisign（Ed25519） | 所有平台的**全部**发布产物 | 每个文件生成同名 `.minisig`；应用内的客户端更新会校验 SHA256 与该签名 |
 
 macOS 与 Linux 产物没有平台代码签名（未做 Apple 公证）。

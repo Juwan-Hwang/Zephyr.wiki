@@ -1,6 +1,6 @@
 # 配置说明
 
-> 本页描述 Zephyr **v2.6.4** 的配置体系：设置页面结构、`settings.json` 字段、数据目录、订阅下载、运行时注入、覆写、延迟与下载测速、系统代理、托盘与热重载等。内容以当前代码行为为准。
+> 本页描述 Zephyr **v2.6.5** 的配置体系：设置页面结构、`settings.json` 字段、数据目录、订阅下载、运行时注入、覆写、延迟与下载测速、系统代理、托盘与热重载等。内容以当前代码行为为准。
 
 ---
 
@@ -99,13 +99,15 @@ graph LR
 | 外观 | 语言、主题模式、主题颜色、不透明度、界面缩放、首页模式、显示 IP 地址 |
 | 通用 | 开机自启、静默启动、关闭到托盘、轻量模式、全局快捷键 |
 | 代理 | 自动切换节点、节点评分（“参数”按钮）、定时测速、隐藏超时节点、统一延迟、延迟测试地址、下载测速、测速文件与时长（下载测速关闭时置灰）、高级配置入口 |
-| 网络 | 端口设置、忽略的主机与域、局域网连接、IPv6 支持、DNS 防泄漏（“服务器”按钮）、WebRTC 防泄漏、复制环境变量、端口转发、网络优化、UWP 环回免除（仅 Windows） |
+| 网络 | 端口设置、忽略的主机与域、局域网连接、IPv6 支持、DNS 防泄漏（“服务器”按钮）、WebRTC 防泄漏、复制环境变量、端口转发、网络优化、UWP 环回免除与 TUN 服务（仅 Windows） |
 | 订阅与规则 | 订阅客户端伪装、规则库、Geo 数据更新 |
 | 数据与安全 | 配置加密、打开配置文件夹、备份导入/导出、日志设置与导出 |
 | 关于 | 应用/内核版本与更新检查、GitHub 主页、第三方许可、隐私政策、**恢复默认** |
 | 高级配置（独立页面） | 自定义启动参数、内核配置（运行配置的可视化编辑） |
 
 > 设置页中不再提供 TUN 开关行；TUN 通过主界面切换。
+
+- **TUN 服务**（仅 Windows 安装版，v2.6.5）：位于「网络」分区末尾，显示 Zephyr TUN 服务的状态（已安装并运行 / 未安装 / 已为其他 Windows 账户安装 / 需要更新 / 已安装，但没有响应），并按状态提供「安装」（需要更新时为「更新」）与「移除」，每次操作 Windows 都会弹出一次 UAC。安装后内核由服务以管理员权限运行，开启 TUN 无需重启 Zephyr；「移除」先确认，移除后内核以普通权限重新启动（TUN 随之关闭），之后开启 TUN 需要以管理员身份运行 Zephyr。便携版不显示此行。详见 [[Features]] 的「Windows TUN 服务」。
 
 - **显示 IP 地址**（`show_exit_ip`，默认关闭）：开启后在当前节点下方显示网站看到的出口 IP 与地区，查询 `https://ip-info.com/json`，失败时改用 `https://www.cloudflare.com/cdn-cgi/trace`。
 - **Flatpak 版本**：检测到 Flatpak 环境（存在 `FLATPAK_ID` 环境变量或 `/.flatpak-info`）时，关于分区显示“由 Flathub 更新”标签，“自动检查应用更新”不可用。
@@ -120,7 +122,7 @@ graph LR
 
 ### 全新安装默认值
 
-全新安装时：`close_to_tray = true`、`ui_scale = 1.0`、`log_retention_days = 3`、`log_max_file_mb = 50`、`copy_env_format` 在 Windows 为 `powershell`、其他平台为 `bash`、`schema_version = 1`；其余布尔字段为 `false`，`Option` 字段为 `null`，列表/映射为空。
+全新安装时：`close_to_tray = true`、`ui_scale = 1.0`、`log_retention_days = 3`、`log_max_file_mb = 50`、`copy_env_format` 在 Windows 为 `powershell`、其他平台为 `bash`、`schema_version = 2`；其余布尔字段为 `false`，`Option` 字段为 `null`，列表/映射为空。
 
 ### 字段表
 
@@ -166,7 +168,7 @@ graph LR
 | `log_max_file_mb` | u32 | `50` | 单个日志文件上限（MB），界面范围 1–500 |
 | `copy_env_format` | string | Windows `powershell`，其他 `bash` | 复制环境变量的格式：`bash` / `fish` / `cmd` / `powershell` / `nushell` |
 | `home_page_mode` | string? | `null` → `minimal` | 首页模式：`minimal`（极简）/ `console`（控制台） |
-| `schema_version` | u32 | `1`（缺失视为 `0`） | 设置结构版本，用于自动迁移 |
+| `schema_version` | u32 | `2`（缺失视为 `0`） | 设置结构版本，用于自动迁移 |
 | `latency_test_url` | string? | `null` → 内置地址 | 延迟测试地址（见[延迟测试与下载测速](#延迟测试与下载测速)） |
 | `speed_test_url` | string? | `null` → CacheFly 50 MB | 下载测速文件地址 |
 | `speed_test_max_secs` | u32? | `null` → `10` | 单节点下载测速时长（秒）；界面可选 10 / 20 / 30，后端接受 1–60 |
@@ -192,7 +194,7 @@ graph LR
 | 场景 | 行为 |
 |------|------|
 | `settings.json` 无法解析 | 原文件重命名为 `settings.corrupt.<毫秒时间戳>.json`，然后写入默认设置 |
-| `schema_version` 低于当前版本 | 依次执行迁移；v0 → v1 将 `last_proxy_selection` 中旧的纯节点名字符串转换为 `{"group","node"}` JSON |
+| `schema_version` 低于当前版本 | 依次执行迁移；v0 → v1 将 `last_proxy_selection` 中旧的纯节点名字符串转换为 `{"group","node"}` JSON；v1 → v2（v2.6.5）从 `custom_args` 中删除现在由 Zephyr 保留的参数及其取值（见[自定义启动参数](#自定义启动参数)） |
 | 写入 | 原子写入（先写临时文件再替换），文件权限仅限当前用户 |
 
 示例：
@@ -217,7 +219,7 @@ graph LR
   "log_max_file_mb": 50,
   "copy_env_format": "bash",
   "home_page_mode": "minimal",
-  "schema_version": 1
+  "schema_version": 2
 }
 ```
 
@@ -233,6 +235,8 @@ graph LR
 | macOS | `~/Library/Application Support/com.zephyr.desktop` |
 | Linux | `~/.local/share/com.zephyr.desktop`（Tauri 默认数据目录） |
 | 便携模式 | 可执行文件（或 AppImage）同目录存在 `.portable` 文件时，数据存放在该目录下 |
+
+> **Windows TUN 服务**（v2.6.5，可选安装）的文件不在数据目录中：服务程序 `zephyr-service.exe`、服务日志 `logs\service.log` 与为各账户运行的内核副本 `core\<用户 SID>\zephyr-mihomo.exe` 都在 `%ProgramData%\Zephyr\service`（仅管理员可写）；允许使用服务的账户列表在注册表 `HKLM\SYSTEM\CurrentControlSet\Services\ZephyrService\Parameters` 的 `AuthorizedUsers` 中。内核的工作目录、运行配置与内核日志仍是下面的 `core/` 与 `logs/`。
 
 ### 目录结构
 
@@ -493,7 +497,7 @@ tun:
     - tcp://any:53
 ```
 
-> **Windows**：保存的 TUN 偏好仅在应用以管理员权限运行时生效。
+> **Windows**：保存的 TUN 偏好仅在内核拥有管理员权限时生效：应用以管理员身份运行，或内核经 TUN 服务启动（v2.6.5）。否则运行配置中的 TUN 一律写为关闭。
 
 ---
 
@@ -622,14 +626,20 @@ sequenceDiagram
 
 ## 自定义启动参数
 
-每行作为**一个**独立参数传给内核。以下参数（包括 `--参数=值` 形式）被禁止，出现时内核启动失败并提示错误：
+每行作为**一个**独立参数传给内核（首尾空白去除，空行忽略）。Zephyr 在所有平台上都以 `-d . -f run_config.yaml` 启动内核，并自行把控制器与密钥写入 `run_config.yaml`，因此以下参数由 Zephyr 保留（一个或两个短横线均可，大小写不敏感，也匹配 `参数=值` 形式）；Windows TUN 服务执行同一规则：
 
-| 禁止参数 | 原因 |
+| 保留参数 | 原因 |
 |----------|------|
-| `-d`、`--directory` | 由 Zephyr 管理工作目录 |
-| `-f`、`--config` | 由 Zephyr 管理配置文件 |
-| `-ext-ctl`、`--external-controller` | 由 Zephyr 管理控制接口 |
-| `-secret`、`--secret` | 密钥每次启动自动生成 |
+| `-d`、`-directory` | 由 Zephyr 管理工作目录 |
+| `-f`、`-config` | 由 Zephyr 管理配置文件（`-config` 还可以直接传入整份配置） |
+| `-ext-ctl`、`-external-controller`、`-ext-ctl-tls`、`-ext-ctl-unix`、`-ext-ctl-pipe` | 由 Zephyr 管理控制接口，不允许另开控制器、Unix 套接字或命名管道 |
+| `-ext-ui` | 不允许另行提供控制面板 UI |
+| `-secret` | 密钥每次启动自动生成 |
+
+- 「应用并重启内核」时包含保留参数：直接提示「“…”不能作为自定义启动参数：核心的目录、配置、控制器和密钥由 Zephyr 自行设置。请删除后再应用。」，不保存也不重启；提示中只出现参数名，不出现 `=` 后的值
+- 设置页整体保存时，输入框中若含保留参数，自定义参数不随之保存，保留原来的值；后端 `patch_settings` 同样拒绝含保留参数的 `custom_args`
+- 已保存的参数含保留参数时内核启动失败，错误卡片说明是哪一个参数；点击「重试」会先删除它（以及紧随其后的取值）再启动
+- 升级时设置迁移（schema v1 → v2）自动删除已保存的保留参数及其取值
 
 ---
 

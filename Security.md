@@ -62,7 +62,7 @@ graph TB
     end
 
     subgraph L4["特权边界"]
-        Elev["Windows UAC 重启<br/>macOS 管理员授权 + PID 复核<br/>Linux setcap + polkit"]
+        Elev["Windows TUN 服务 / UAC 重启<br/>macOS 管理员授权 + PID 复核<br/>Linux setcap + polkit"]
     end
 
     subgraph L5["更新完整性"]
@@ -1340,20 +1340,28 @@ pub fn restore_security_settings(yaml: &mut YamlValue, settings: &SecuritySettin
 
 ### 自定义参数过滤
 
-用户提供的内核自定义启动参数经过过滤，阻止覆盖安全关键配置（大小写不敏感，同时匹配 `--flag=value` 形式）：
+用户提供的内核自定义启动参数经过过滤，阻止覆盖安全关键配置。规则在 `crates/service/src/core_args.rs`（`zephyr_service::core_args`），由应用（所有平台）与 Windows TUN 服务共用；一个或两个短横线均匹配，大小写不敏感，也匹配 `flag=value` 形式：
 
 ```rust
+pub const RESERVED_FLAGS: [&str; 11] = [
+    "d", "directory",                    // 工作目录（路径遍历）
+    "f", "config",                       // 配置文件路径 / 内联整份配置（绕过安全检查）
+    "ext-ctl", "external-controller",    // API 监听地址（绑定 0.0.0.0）
+    "ext-ctl-tls", "ext-ctl-unix", "ext-ctl-pipe", // 另开 TLS 控制器、Unix 套接字或命名管道
+    "ext-ui",                            // 另行提供控制面板 UI
+    "secret",                            // API 认证密钥（绕过认证）
+];
+
 fn validate_custom_args(custom_args: &[String]) -> Result<Vec<String>, String> {
-    let blocked_args = [
-        "-d", "--directory",                 // 工作目录（路径遍历）
-        "-f", "--config",                    // 配置文件路径（绕过安全检查）
-        "-ext-ctl", "--external-controller", // API 监听地址（绑定 0.0.0.0）
-        "-secret", "--secret",               // API 认证密钥（绕过认证）
-    ];
-    // 命中则返回 "Argument '...' is not allowed for security reasons"
-    // ...
+    if let Some(arg) = zephyr_service::core_args::first_reserved(custom_args) {
+        return Err(reserved_core_arg_error(arg)); // "reserved_core_arg: <flag>"
+    }
+    // 其余参数去除首尾空白、丢弃空行
 }
 ```
+
+- 错误与界面提示中只出现参数名：`first_reserved` 去掉 `=` 后的值，粘贴的 `--secret=x` 不会进入错误信息或日志
+- 拒绝发生在三处：前端保存前（`find_reserved_core_arg`）、`patch_settings` 写入 `custom_args` 时、每次内核启动时；设置迁移 v1 → v2 删除旧版本保存的保留参数及其取值（内核按 Go `flag` 规则把下一个参数当作取值，即使它以 `-` 开头，因此一并删除）
 
 ---
 
@@ -1634,10 +1642,14 @@ let temp_exe_path = paths.core_dir.join(format!("{}_{}.tmp", core_manager::core_
 
 Windows 发布产物通过 [SignPath Foundation](https://signpath.org/) 进行 Authenticode 代码签名，覆盖 x64 与 ARM64 架构。Release 工作流的签名步骤：
 
-1. **暂存**：收集 5 个 Windows 产物（`Zephyr_*_windows-x86_64-setup-full.exe` / `-setup-lite.exe`、`-full.msi` / `-lite.msi`，ARM64 为 `windows-aarch64`，以及 `portable.exe`）到 `unsigned-staging/`，每个模式必须**恰好**匹配 1 个文件
+0. **先签内部二进制**（v2.6.5）：Windows 先以 `tauri build --no-bundle` 只编译应用，把 `Zephyr.exe` 与 `zephyr-service.exe` 送 SignPath 签名（可由仓库变量 `SIGNPATH_BINARIES_ARTIFACT_CONFIGURATION` 指定工件配置），验证签名后放回原位，再以 `tauri bundle --no-binary-patching` 用已签名的文件打包 Full 与 Lite（不做二进制修补，以免改写主程序破坏签名）。`zephyr-mihomo.exe` 是上游构建，不使用本项目证书签名。`zephyr-service.exe` 由 `crates/service/build.rs` 从 `tauri.conf.json` 写入与应用一致的产品名与版本资源，签名策略要求如此
+1. **暂存**：收集 4 个 Windows 安装包（`Zephyr_*_windows-x86_64-setup-full.exe` / `-setup-lite.exe`、`-full.msi` / `-lite.msi`，ARM64 为 `windows-aarch64`）到 `unsigned-staging/`，每个模式必须**恰好**匹配 1 个文件；便携版 exe 即上一步已签名的 `Zephyr.exe`，不再重复送签
 2. **上传**：通过 `actions/upload-artifact` 上传未签名产物（保留 3 天），获得 `artifact-id`
 3. **签名**：`signpath/github-action-submit-signing-request` 提交 `release-signing` 策略的签名请求，同步等待，超时 60 分钟
 4. **验证替换**：PowerShell 逐个验证已签名产物的 Authenticode 状态为 `Valid` 且签名者为 `SignPath Foundation`，验证通过后才替换 `dist-artifacts/` 中的未签名文件；Portable ZIP 由签名后的 exe 打包
+5. **端到端校验**：用 7-Zip 解开每个 MSI（流与内嵌 cabinet）和 NSIS 安装包，按 SHA-256 找到其中的 `Zephyr.exe` 与 `zephyr-service.exe`，确认正是已签名的那两个文件且签名有效；便携版 exe 同样校验
+
+**缺少密钥时**：没有 `SIGNPATH_API_TOKEN` 的 fork 跳过所有 SignPath 步骤并发布未签名产物（安装包是否齐全仍会检查）；上游仓库 `Juwan-Hwang/Zephyr` 缺少该密钥则直接失败。Minisign 签名同理：fork 缺少 `MINISIGN_PRIVATE_KEY` 时不生成 `.minisig`，上游仓库缺少则失败。
 
 **部分签名防护**：任何一个产物签名缺失或验证失败，整个流程立即报错退出，防止未签名二进制混入最终 Release。
 
@@ -2184,32 +2196,28 @@ pub const MAX_RECURSION_DEPTH: u32 = 512;
 |------|--------|--------|------|
 | 执行时间 | 100 ms | 300 s | 防止长时间占用 QuickJS 线程 |
 | 内存 | 1 MB | 512 MB | 防止内存耗尽 |
-| 循环迭代 | 1,000 | 10,000,000 | 防止无限循环 |
-| 递归深度 | 8 | 512 | 防止栈溢出 |
+| 循环迭代（`max_loop_iterations`） | 1,000 | 10,000,000 | 防止死循环；实际是中断检查次数上限：QuickJS 约每执行 1 万条字节码检查一次中断，所以不是循环次数，死循环通常先被执行时间上限终止 |
+| 递归深度（`max_recursion_depth`） | 8 | 512 | `fn.call()` / `fn.apply()` 的最大嵌套深度；普通递归不受此项限制，由 QuickJS 调用栈上限（1 MiB）兜底，超出时抛出 RangeError |
 
 超出范围的值会被拒绝并返回包含实际值与合法范围的错误信息。
 
-### 沙盒权限提升审计
+### 沙盒标志记录
 
-`script_set_sandbox` 的变更通过 `PRISM_SANDBOX_CHANGED`（事件码 3007）进行结构化审计日志记录，按权限变更方向分级：
-
-- **权限提升**（新授予 `allow_filesystem` 或 `allow_child_process`）→ `WARN` 级别，高可见性安全审计
-- **其他变更** → `INFO` 级别
+`script_set_sandbox` 保留以兼容现有调用方，变更一律以 `INFO` 级 `PRISM_SANDBOX_CHANGED`（事件码 3007）记录，日志如实说明这些标志只是静态预检开关（v2.6.5 起；此前新开启 `allow_filesystem` / `allow_child_process` 时按「高权限授予」发 `WARN`）：
 
 ```rust
-let newly_elevated = (!prev_fs && allow_filesystem) || (!prev_cp && allow_child_process);
-if newly_elevated {
-    emit_warn!(Prism, PRISM_SANDBOX_CHANGED,
-        "[SECURITY WARNING] High-privilege script sandbox permissions granted: ...");
-} else {
-    emit_info!(Prism, PRISM_SANDBOX_CHANGED, "[SECURITY] Script sandbox config updated: ...");
-}
+emit_info!(Prism, PRISM_SANDBOX_CHANGED, "{message}");
+// "Script sandbox pre-check flags updated: skip_network_check=…, skip_filesystem_check=…,
+//  skip_child_process_check=…, skip_workers_check=…. These flags grant no capability: …"
 ```
 
-前端保存处理（`ui/plugins-smart.js`）实现了三重防护：
-- **fresh-state 确认**：保存前重新读取后端当前配置，仅当文件系统或子进程权限从"关"变为"开"时弹出安全确认对话框
-- **in-flight 守卫**：保存进行中忽略重复点击
-- **取消回滚**：用户取消时重新加载后端配置，恢复界面状态
+`script_grant_plugin` / `script_revoke_plugin` / `script_check_plugin_permission` 记录的插件级标志同样只是记录，脚本运行时从不读取。Zephyr 创建脚本运行时（`ScriptRuntime::with_context`）时不传入这些标志，所有脚本始终按 `SandboxConfig::strict()` 的严格预检执行；测试 `relaxed_sandbox_flags_grant_scripts_no_runtime_capability` 验证四个标志全开时 `fetch`、`XMLHttpRequest`、`WebSocket`、`Worker`、`require`、`std` / `os`、`process` 在运行时仍不可用。
+
+> 自 Prism Engine 0.3.1（`clash-prism-script` 的 `sandbox.rs`）起，`allow_network` / `allow_filesystem` / `allow_child_process` / `allow_workers` **不会给脚本增加任何能力**：QuickJS 运行时本身没有文件、网络、子进程与模块加载 API。标志为 `false` 时，执行前的静态检查额外拒绝提到对应 API 名称（如 `fetch(`、`XMLHttpRequest`）的脚本，以便尽早给出明确报错；为 `true` 时跳过这些检查，调用仍会在运行时失败。隔离由运行时加固保证：执行前删除 `eval`，普通 / async / generator / async generator 函数原型上的 `constructor` 被替换为只会抛错且不可改写的函数（0.1.3 只锁定了 `Object`、`Array` 等内置构造器原型上的 `constructor`，没有锁定这几个函数原型，运行时拼接属性名即可取回 Function 构造器、绕过沙箱；v2.6.5 随 0.3.1 修复），`Reflect`、`Proxy`、`WebAssembly` 等全局名不可用；静态检查只看去掉注释与字符串后的代码，只负责尽早报错，不是安全边界。
+>
+> Prism Engine 0.3.1 依赖的 `rquickjs` / `rquickjs-sys` 为 0.15.0（`Cargo.lock`），修复 [RUSTSEC-2026-0709](https://rustsec.org/advisories/RUSTSEC-2026-0709.html)：`rquickjs-sys` 0.15.0 之前内置的 quickjs-ng 快照存在多个 use-after-free 等内存安全问题，对执行不可信脚本的嵌入方可导致沙箱逃逸。
+
+前端不再提供沙箱标志的设置与「降低沙箱隔离」的安全确认（`ui/plugins-smart.js` 移除了相关逻辑，14 种语言的 `sandboxSecurityWarningTitle` / `sandboxSecurityWarningDesc` 一并删除）。
 
 ### 网络切换 Fail-Closed 协议验证
 
@@ -2312,13 +2320,13 @@ TUN 模式需要创建虚拟网卡并改写路由，三个平台的特权模型�
 
 | 平台 | 特权方式 | 实现 |
 |------|---------|------|
-| Windows | 整个应用经 UAC 以管理员身份重启 | `elevation.rs` |
+| Windows | 一次性安装的 TUN 服务以用户的提升令牌运行内核（v2.6.5），或整个应用经 UAC 以管理员身份重启 | `service_mode.rs` + `crates/service`（见 12.4）；`elevation.rs` |
 | macOS | 仅内核经管理员授权以 root 运行 | `core/tun_manager.rs`（`osascript ... with administrator privileges`） |
 | Linux | 一次性为内核二进制授予 capability | `core/tun_manager.rs`（`pkexec` + `setcap` + polkit 规则） |
 
 ### 12.1 Windows：UAC 管理员重启
 
-Windows 上内核继承应用的令牌，且应用通过管道与 Job Object 管理内核，无法单独提升内核，因此整个应用经 `ShellExecuteExW` + `runas` 动词重启。
+不使用 TUN 服务时，Windows 上内核继承应用的令牌，且应用通过管道与 Job Object 管理内核，无法单独提升内核，因此整个应用经 `ShellExecuteExW` + `runas` 动词重启。
 
 应用平时以普通权限运行：`build.rs` 经 MSVC 链接器嵌入的 `windows-app-manifest.xml` 只声明对 Common Controls v6 的依赖（与 tauri-build 默认清单相同，缺少它时导入 `TaskDialogIndirect` 的二进制会在加载时以 `STATUS_ENTRYPOINT_NOT_FOUND` 失败），不含 `requestedExecutionLevel`，不会在启动时请求管理员权限。
 
@@ -2347,7 +2355,7 @@ pub fn restart_as_admin_cmd(app: tauri::AppHandle, enable_tun: bool) -> Result<(
 - 新实例通过 `--zephyr-wait-pid=<pid>` 得知要替换的旧实例，启动后先等待其退出（最长 15 秒），超时则 `TerminateProcess`
 - 等待与终止之前用 `QueryFullProcessImageNameW` 确认目标进程运行的是**同一个可执行文件**（规范化路径、大小写不敏感比较），防止 PID 被复用或参数被伪造时误杀其他进程；参数指向自身 PID 时直接忽略
 
-**TUN 偏好与提升状态绑定**：重启前先把 TUN 偏好保存为开启（保存失败则不重启）；用户拒绝 UAC 或启动失败时恢复原偏好。非提升状态下 `to_global_prefs` 把 TUN 强制为关闭（而不是"未设置"），防止配置文件中的 `tun.enable: true` 被交给一个无法启动 TUN 的内核。
+**TUN 偏好与提升状态绑定**：重启前先把 TUN 偏好保存为开启（保存失败则不重启）；用户拒绝 UAC 或启动失败时恢复原偏好。内核没有管理员权限时（应用未提升，内核也不经 TUN 服务运行），`to_global_prefs` 把 TUN 强制为关闭（而不是"未设置"），防止配置文件中的 `tun.enable: true` 被交给一个无法启动 TUN 的内核；内核启动时按这次的启动方式（`CoreLauncher::Service` 或已提升）重新决定。
 
 **UIPI 与单实例转发**：提升后的进程默认不接收来自普通进程的 `WM_COPYDATA`。`allow_forwarding_from_unelevated` 只对单实例插件自己的消息窗口（先确认窗口属于本进程）调用 `ChangeWindowMessageFilterEx` 放行该消息，进程其余部分保持默认过滤；`forward_to_elevated_instance` 让普通权限的二次启动把参数（含 `clash://` 链接）按插件格式转交给管理员实例后退出，避免出现两个完整实例争用端口。
 
@@ -2401,6 +2409,26 @@ let output = std::process::Command::new("pkexec")
 - 内核路径必须是合法 UTF-8
 - 用户在认证对话框中取消时返回 `canceled`
 
+### 12.4 Windows：TUN 服务 (v2.6.5)
+
+TUN 服务（`crates/service`，程序 `zephyr-service.exe`，Windows 服务 `ZephyrService`）以 `LocalSystem` 运行，但**从不以 SYSTEM 身份运行调用者指定的任何东西**：它只为安装过它的账户、以该账户 UAC 链接的提升令牌启动固定的内核，权限与「以管理员身份重启」相同，只是省去每次的 UAC。应用侧在 `service_mode.rs`。
+
+| 环节 | 机制 |
+|------|------|
+| 安装 | 应用只经 UAC（`elevation::run_elevated_and_wait`，最长等待 120 秒）运行随包分发的 `service\zephyr-service.exe install`（v2.6.5 起该文件由 SignPath 签名，见 [7.9](#79-windows-代码签名signpath)），不运行其他位置找到的程序；安装程序把自身复制到 `%ProgramData%\Zephyr\service` 后注册为自动启动服务，并把调用账户的 SID 加入注册表 `...\Services\ZephyrService\Parameters` 的 `AuthorizedUsers`（仅管理员可改；现有列表读不出时安装失败，而不是覆盖成只剩当前账户） |
+| 文件目录 | `%ProgramData%\Zephyr` 属主为 Administrators，受保护 ACL `O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)`（普通用户只能读和执行）。已存在的目录若是链接、不归 Administrators / SYSTEM 所有、或 ACL 允许其他账户修改，先挪到一旁再以受保护 ACL 一步创建；`service` 子目录每次安装都重建 |
+| 管道 | `\\.\pipe\zephyr-service`，`PIPE_REJECT_REMOTE_CLIENTS` 拒绝远程客户端；首个实例带 `FILE_FLAG_FIRST_PIPE_INSTANCE`，名称被抢先创建时服务启动失败；DACL 只给 SYSTEM、Administrators 与 `AuthorizedUsers` 中的账户，后者只有读写权限，不含 `FILE_CREATE_PIPE_INSTANCE`，无法开出服务端冒充服务；单行消息上限 64 KiB |
+| 客户端校验服务端 | 应用在写入任何数据前用 `GetNamedPipeServerProcessId` 确认管道由正在运行的 `ZephyrService` 进程提供，否则视为 `UntrustedServer` |
+| 握手 | 首个请求必须是 `Hello`；服务从管道取调用者令牌，SID 不在 `AuthorizedUsers` 中即拒绝（`not_authorized`）；协议版本（`PROTOCOL_VERSION = 1`）不同时关闭连接，应用提示更新服务 |
+| 启动内核 | 请求不含可执行路径。服务从调用者令牌解析其 `%APPDATA%\com.zephyr.desktop\core`，请求中的目录只用于比对（必须是普通盘符路径，拒绝 `..`、UNC 与 `\\.\` 等前缀以及备用数据流）；**以调用者身份**读取其中的 `zephyr-mihomo.exe`（上限 256 MiB）并打开日志（必须是盘符路径下的 `.log` 文件），复制到 `%ProgramData%\Zephyr\service\core\<SID>\` 后从那里运行，SHA-256 写入服务日志；调用者没有链接的管理员令牌时拒绝（`not_admin`） |
+| 内核哈希 | 上游内核没有代码签名，改以哈希确认身份：应用在 `mihomo -t` 预检前计算 `zephyr-mihomo.exe` 的 SHA-256（`service_mode::hash_core`，独立线程、最长 20 秒，同时只允许一次读取），随 `StartCore.expected_core_sha256` 发送，缓存重试沿用同一哈希；服务读入文件后、停止现有内核之前比对，不符即拒绝（`core_changed`），复制并运行的正是比对过的字节。服务在 `Started.core_sha256` 中回报所运行文件的哈希，应用再比对一次，不符时经进程句柄结束该内核（最多等待 2 秒确认退出），报错 `tun_service_core_changed`，不回退为本地启动。该字段可选，协议版本仍为 1：旧版服务忽略它，由应用侧的二次比对兜底 |
+| 参数 | 最多 64 个，单个不超过 4,096 字符、不含 NUL，并拒绝与应用相同的保留参数（`zephyr_service::core_args`） |
+| 进程句柄 | 服务把内核进程句柄复制进应用进程，只带同步、查询与终止权限，应用据此等待或结束内核 |
+| 生命周期 | 内核属于启动它的连接，连接关闭（应用退出、崩溃或被结束）即停止；每个账户最多一个内核；所有内核在服务的 Job Object 中，服务结束时一并结束 |
+| 服务对象权限 | SYSTEM 与 Administrators 完全控制；交互式用户只能查询与启动（服务停止时应用会自行启动它）；只有 `AuthorizedUsers` 中的账户能发送自定义控制码 128（NSIS 钩子与 MSI 的 WiX fragment 在替换文件前执行 `sc control ZephyrService 128`，停止全部内核）；普通用户不能停止、修改或删除服务 |
+| 移除 | `uninstall` 停止并删除服务（允许列表随服务键一起删除），只在安装时建立的受信目录中删除文件、不跟随链接；正在运行的服务程序改名后在下次重启时删除。MSI 完整卸载（`REMOVE="ALL"` 且不是升级）以 commit 自定义动作、`LocalSystem` 身份执行：服务注册的 `ImagePath` 恰为安装时写入的 `"%ProgramData%\Zephyr\service\zephyr-service.exe" run` 时运行其 `uninstall`；随后用原生 System32 的 `net stop` / `sc delete` 删除仍存在的注册（不运行服务的任何文件）。卸载失败回滚时不执行，所有动作忽略返回值 |
+| 超时 | 应用对服务的每次调用都有上限（连接约 2 秒、`Hello` / `Status` 5 秒、`StopCore` 8 秒、`StartCore` 20 秒，连接前计算内核哈希 20 秒，`zephyr_service::timeouts`），超时视为服务不可用，绝不让无响应的服务卡住启动、界面或退出 |
+
 ---
 
 ## 第十三层：CI/CD 安全流水线
@@ -2414,12 +2442,12 @@ let output = std::process::Command::new("pkexec")
 | 工作流 | 触发 | 职责 |
 |--------|------|------|
 | `security.yml` | push `main`/`dev`、PR → `main`、每日 `0 3 * * *`（UTC）、手动 | 14 个安全 Job（见下） |
-| `ci.yml` | 所有 PR、push `main` | 前端 i18n/ESLint/typecheck/测试（覆盖率）、已提交的 CodeMirror 产物 `apps/desktop/src/cm6.bundle.js` 与按锁文件重建结果一致（缺失或有差异即失败）、第三方许可证漂移检查、Rust fmt/clippy/测试（覆盖率）、多平台测试 |
+| `ci.yml` | 所有 PR、push `main` | 前端 i18n/ESLint/typecheck/测试（覆盖率）、已提交的 CodeMirror 产物 `apps/desktop/src/cm6.bundle.js` 与按锁文件重建结果一致（缺失或有差异即失败）、第三方许可证漂移检查、Rust fmt/clippy/测试（覆盖率）、多平台测试、MSI 服务 fragment 的 WiX 编译链接与动作顺序检查 |
 | `codeql.yml` | push/PR `main`、每周一 `0 2 * * 1`、手动 | CodeQL（JavaScript + Rust，`security-extended`，`build-mode: none`） |
 | `codspeed.yml` | push `main`、PR、手动 | `zephyr-core` 基准测试（CodSpeed 模拟模式）；跳过 fork PR（拿不到 OIDC 令牌，也避免在持有 `id-token` 权限的 Job 中运行不受信任代码），`id-token: write` 只在 Job 级别授予，顶层仍为 `contents: read` |
 | `gitguardian.yml` | push `main`/`dev`、PR → `main`、手动 | ggshield 密钥扫描（补充 TruffleHog 只报告已验证密钥的不足）；未配置 `GITGUARDIAN_API_KEY` 时跳过 |
 | `snyk.yml` | 依赖清单变更时的 push/PR、每周一 `0 4 * * 1`、手动 | Snyk JS 依赖测试（`--severity-threshold=high`，阻断）+ Snyk Code（观察模式，不阻断）；未配置 `SNYK_TOKEN` 时跳过 |
-| `release.yml` | Release 标签 | 构建、内置资源校验、SignPath 签名、Minisign 签名、SBOM |
+| `release.yml` | Release 标签 | 构建、内置资源校验、SignPath 签名（先签 `Zephyr.exe` / `zephyr-service.exe` 再打包，最后解包校验）、Minisign 签名、SBOM |
 | `unlock-drift.yml` | 每日 `17 3 * * *`（UTC）、手动 | 只读地检查解锁检测依赖的官方名单与回应特征是否变化；顶层 `contents: read`，只有该 Job 申请 `issues: write`，用于开启 / 更新 / 关闭 `unlock-drift` 跟踪 Issue（仅默认分支的运行会写）；checkout 设 `persist-credentials: false` |
 | `mac-debug.yml` | 仅手动 | 交互式 macOS 调试会话（见[调试会话的访问控制](#调试会话的访问控制)） |
 
@@ -2901,13 +2929,13 @@ overrides:
 | 协议处理器滥用 | 借 `openUrl` 执行本地程序 | 第二层 | `openUrl` 仅接受 http(s) |
 | 恶意更新包 | 替换内核或安装包 | 第七层 | SHA256（必需）+ 客户端 Minisign 签名 + 可信域名（仅 HTTPS）+ 版本/路径校验 + 持启动锁的原子替换与回滚 |
 | Deep Link 投毒 | 静默导入恶意订阅 | 第十一层 | URL 解析 + 协议白名单 + 名称净化 + 用户确认 + 后续 SSRF/清理 |
-| 本地提权 | 借特权操作攻击系统 | 第十二层 | 清单不请求管理员、仅拆分管理员令牌提升、PID 可执行文件复核、日志符号链接防护、AppleScript 两阶段转义、退出时取消待授权的 root 脚本、polkit 用户名校验 |
+| 本地提权 | 借特权操作攻击系统 | 第十二层 | 清单不请求管理员、仅拆分管理员令牌提升、TUN 服务（仅安装账户可连接的本地管道 + 服务端 PID 校验 + 以调用者身份读文件 + 只运行固定内核副本）、PID 可执行文件复核、日志符号链接防护、AppleScript 两阶段转义、退出时取消待授权的 root 脚本、polkit 用户名校验 |
 | 元数据/配置泄露 | 文件被复制 | 第四层 + 第九层 | AES-256-GCM（元数据始终、配置可选；拒绝用会话密钥加密）+ owner-only 文件权限（私有临时文件发布，Windows 写入前在句柄上设 DACL） |
 | 凭据经前端泄露 | 渲染进程读到控制器或诊断凭据 | 第十层 | `strip_secret_from_yaml`（含带标签键与 `<<` 合并源）+ 剥离测速监听器的随机凭据 |
 | 系统代理劫持 | 把其他程序的代理改指向 Zephyr，或关机后代理指向已关闭端口 | 第十层 | `is_sysproxy_owned_active` 全部端点归属校验 + Windows 注销/关机时关闭系统代理 |
 | 命令滥用 | 频繁调用敏感命令 | 第八层 | 最小间隔限流 + 滑动窗口限流 + 专用冷却 + `CORE_START_LOCK` 启动互斥 |
 | 沙盒资源耗尽 | 脚本无限占用 CPU/内存 | 第十层 | `validate_script_limits` 边界校验 |
-| 沙盒权限提升 | 静默授予文件系统/子进程权限 | 第十层 | `PRISM_SANDBOX_CHANGED` 审计日志 + UI 确认 + 取消回滚 |
+| 沙盒逃逸 | 脚本取得文件系统 / 网络 / 子进程能力 | 第十层 | 运行时不提供宿主 API、Function 构造器入口锁死；沙箱标志不赋予能力，Zephyr 始终严格预检 |
 | 网络切换配置失效 | 配置未真正生效 | 第十层 | Fail-closed 双重验证（HTTP 2xx + ACK） |
 | 密钥泄露 | 源码中硬编码凭证 | 第十三层 | TruffleHog + GitGuardian + 自定义 grep |
 | 依赖漏洞 / 投毒 | 第三方库 CVE 或恶意版本 | 第十三层 + 依赖治理 | cargo audit + cargo-deny + dependency-review + Snyk + OSV + Renovate 延迟采纳 + pnpm overrides |

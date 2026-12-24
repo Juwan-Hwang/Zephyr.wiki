@@ -1,6 +1,6 @@
 # 常见问题解答 (FAQ)
 
-本文档汇总了 Zephyr 使用过程中的常见问题与解答（对应 v2.6.4）。如果本文档未能解决你的问题，请在 [GitHub Issues](https://github.com/Juwan-Hwang/Zephyr/issues) 中提交。
+本文档汇总了 Zephyr 使用过程中的常见问题与解答（对应 v2.6.5）。如果本文档未能解决你的问题，请在 [GitHub Issues](https://github.com/Juwan-Hwang/Zephyr/issues) 中提交。
 
 ## 目录
 
@@ -48,7 +48,7 @@ flowchart TD
     E1 -->|部分应用不走代理| E4["改用 TUN<br/>或 UWP 环回免除"]
 
     T --> T1{平台?}
-    T1 -->|Windows| T2["按提示以管理员身份重启"]
+    T1 -->|Windows| T2["安装 TUN 服务<br/>或以管理员身份重启"]
     T1 -->|macOS| T3["在密码框中授权"]
     T1 -->|Linux| T4["授予网络权限和策略规则"]
 ```
@@ -88,7 +88,7 @@ flowchart TD
 
 ### Q3: 安装时被杀毒软件拦截怎么办？
 
-**A:** Zephyr 是开源项目。Windows 的安装包（NSIS `.exe`、`.msi`）和便携版 exe 都由 SignPath Foundation 提供的证书进行 Authenticode 签名，可以先确认签名有效：
+**A:** Zephyr 是开源项目。Windows 的安装包（NSIS `.exe`、`.msi`）、其中的 `Zephyr.exe` 与 `zephyr-service.exe`（v2.6.5 起）以及便携版 exe 都由 SignPath Foundation 提供的证书进行 Authenticode 签名（内置内核 `zephyr-mihomo.exe` 是上游构建，不在其列），可以先确认签名有效：
 
 ```powershell
 Get-ChildItem .\Zephyr_*.exe, .\Zephyr_*.msi -File -ErrorAction SilentlyContinue | Get-AuthenticodeSignature
@@ -111,7 +111,7 @@ Get-ChildItem .\Zephyr_*.exe, .\Zephyr_*.msi -File -ErrorAction SilentlyContinue
 | 端口被占用 | 关闭占用 7890 等端口的程序，或在 设置 → 网络 → 端口设置 中修改端口 |
 | 配置文件语法错误 | 修复订阅/配置文件，或切换到其他配置 |
 | Lite 版没有内核 | 按 [Q2](#q2-full-版lite-版和便携版有什么区别) 放置内核 |
-| 自定义启动参数有误 | 在 高级设置 → 自定义启动参数 中修正并「应用并重启内核」 |
+| 自定义启动参数有误 | 在 高级设置 → 自定义启动参数 中修正并「应用并重启内核」；若卡片提示参数由 Zephyr 自行设置（如 `-ext-ui`、`-config`），点「重试」会删除该参数后启动 |
 
 如果当前配置无效或为空，Zephyr 会改用最小配置启动内核并提示「配置 '…' 无效或为空，正在使用最小配置。」，此时流量全部直连。
 
@@ -336,7 +336,7 @@ flowchart TD
 
 | 平台 | 开启方式 |
 |------|---------|
-| **Windows** | 需要管理员权限。未以管理员身份运行时，Zephyr 会询问「TUN 模式需要管理员权限。以管理员身份重新启动 Zephyr？」，确认后通过 UAC 重启并以开启 TUN 的状态启动 |
+| **Windows** | 需要管理员权限。内核没有管理员权限时，Zephyr 提示「TUN 模式需要管理员权限。」并提供两种方式：**安装 TUN 服务**（推荐，Windows 只询问一次权限，之后开启 TUN 无需重启 Zephyr，也不会再弹窗），或**以管理员身份重启**（通过 UAC 重启并以开启 TUN 的状态启动）。便携版不支持 TUN 服务，只会询问「以管理员身份重新启动 Zephyr？」 |
 | **macOS** | 弹出系统密码框，授权后以 root 身份重启内核（Zephyr 本身不以 root 运行） |
 | **Linux** | 首次开启时询问「TUN 模式需要网络权限和策略规则。是否现在授权？」，授权后为内核设置 `cap_net_admin`、`cap_net_bind_service` 能力并安装 polkit 规则，然后重启内核 |
 
@@ -346,10 +346,13 @@ flowchart TD
 
 **A:**
 
-- **需要管理员账户**：以管理员身份重启只对属于管理员组的账户提供（UAC 弹出的是「是/否」确认）。标准账户会提示「TUN 模式需要管理员权限，而当前 Windows 账户不是管理员」——此时用其他管理员的凭据提权会让 Zephyr 以那个用户身份运行、读取那个用户的配置，所以不会提供重启选项
+- **需要管理员账户**：安装 TUN 服务与以管理员身份重启都只对属于管理员组的账户提供（UAC 弹出的是「是/否」确认）。标准账户会提示「TUN 模式需要管理员权限，而当前 Windows 账户不是管理员」——此时用其他管理员的凭据提权会让 Zephyr（或服务启动的内核）以那个用户身份运行、读取那个用户的配置，所以不会提供这两个选项
+- **TUN 服务（v2.6.5）**：安装后，设置 → 网络 → **TUN 服务** 显示「已安装并运行」，之后的每次内核启动（包括开机自启、托盘操作）都经服务以管理员权限运行，TUN 偏好直接生效。安装服务之前就已启动的内核不会因此获得管理员权限：此时再点 TUN 开关，Zephyr 会直接经服务重启内核，不再询问
+- **服务状态**：「需要更新」时在设置中点「更新」（或在 TUN 开关的提示中选「更新 TUN 服务」）；「已为其他 Windows 账户安装」时再安装一次即可把当前账户加入；「已安装，但没有响应」时可重新安装。服务没有及时响应时，不需要 TUN 的启动会直接以普通权限运行内核，需要 TUN 的那次启动会失败
+- **移除服务**：设置 → 网络 → TUN 服务 →「移除」（会经 UAC 确认；服务对所有账户一并移除，移除后内核以普通权限重启、TUN 关闭）。用 NSIS 卸载 Zephyr 时勾选「删除应用数据」也会通过 UAC 一并移除，MSI 完整卸载会自动移除；否则服务保留（它只在安装过它的账户请求时运行内核），之后可在管理员命令提示符中运行 `%ProgramData%\Zephyr\service\zephyr-service.exe uninstall` 移除
 - **取消 UAC**：提示「授权已取消」，TUN 保持关闭
-- **之后普通启动**：TUN 偏好只在以管理员身份运行时生效。下次未提权启动时，Zephyr 会以 TUN 关闭的状态启动（即使配置文件里写了 `tun.enable: true`），开关再次点击时会重新询问是否以管理员身份重启
-- **已经是管理员仍然失败**：提示「开启 TUN 失败，详情见内核日志」，请查看内核日志
+- **之后普通启动**：没有安装 TUN 服务时，TUN 偏好只在以管理员身份运行时生效。下次未提权启动时，Zephyr 会以 TUN 关闭的状态启动（即使配置文件里写了 `tun.enable: true`），开关再次点击时会重新询问
+- **已经是管理员仍然失败**：以管理员身份运行、或内核已经经 TUN 服务运行时，提示「开启 TUN 失败，详情见内核日志」，请查看内核日志
 - **系统代理**：以管理员身份重启前开启的系统代理，会在提权后的新实例中恢复
 - **提权运行期间再次打开 Zephyr**：普通启动会把参数（例如 `clash://` 链接）交给正在运行的管理员实例，而不会再启动一个新实例
 
@@ -360,6 +363,7 @@ flowchart TD
 | 提示 | 含义 |
 |------|------|
 | 授权已取消 | 在 UAC / 密码框 / polkit 授权中选择了取消 |
+| 无法安装 TUN 服务。你也可以改为以管理员身份重启 Zephyr。 | Windows：服务安装失败（例如安装包中缺少服务程序），可改用以管理员身份重启 |
 | TUN 启动失败，正在恢复核心... | TUN 未能启动，Zephyr 正在用原设置恢复内核 |
 | 无法启用 TUN：偏好设置保存失败 | 无法写入设置文件，本次不会启用 TUN（避免下次启动时状态不一致） |
 | TUN 已启用/已关闭，但偏好设置保存失败 | TUN 状态已经切换，但下次启动可能不会记住 |
@@ -398,7 +402,7 @@ clash://install-config?url=<URL 编码的订阅地址>&name=<URL 编码的名称
 - 启动时随命令行传入，或在页面加载期间到达的链接会排队保存（最多 8 条），页面就绪后按顺序逐条确认
 - 如果这是第一个订阅，导入后会自动启用
 
-> 注意：v2.6.4 的安装包配置中没有向系统注册 `clash://` 协议。如果在浏览器中点击 `clash://` 链接没有反应，可以复制链接中的订阅地址，在 订阅管理 → 添加订阅 中手动添加。
+> 注意：v2.6.5 的安装包配置中没有向系统注册 `clash://` 协议。如果在浏览器中点击 `clash://` 链接没有反应，可以复制链接中的订阅地址，在 订阅管理 → 添加订阅 中手动添加。
 
 ### Q26: 如何检查和安装更新？
 
@@ -530,6 +534,7 @@ dns:
 | 已开启「保存内核日志」 | 数据目录下 `logs/core/YYYY-MM-DD.log`，超过单文件上限后依次写入 `YYYY-MM-DD-2.log` 等 |
 | 未开启 | 数据目录下 `logs/core/runtime/zephyr-mihomo-*.log`，只保留最近几次启动的文件，下次启动 Zephyr 时自动清理；该目录不可用时才写到系统临时目录 |
 | macOS TUN（root 内核） | `/Library/Logs/Zephyr/tun.log` |
+| Windows TUN 服务运行的内核 | 内核输出仍写入上面两行所述的内核日志文件（由服务以当前用户身份追加）；服务自身的日志在 `%ProgramData%\Zephyr\service\logs\service.log`，超过 1 MB 时改名为 `service.log.old` |
 
 开启「保存应用日志」后，应用日志写入数据目录下的 `logs/app/`。两项开关在 设置 → 数据与安全 → **日志** 一行的「设置」中，另可设置保留天数（1–30 天，默认 3 天）和单文件大小上限（1–500 MB，默认 50 MB）；「导出…」可按日期导出日志。Zephyr 不对内核日志内容进行修改。
 
@@ -550,7 +555,7 @@ dns:
 **A:** 发布页的每个文件都附带一个同名的 `.minisig` 签名文件（Minisign / Ed25519）。使用 [minisign](https://jedisct1.github.io/minisign/) 和 Zephyr 的公钥验证：
 
 ```bash
-minisign -Vm Zephyr_2.6.4_windows-x86_64-setup-full.exe \
+minisign -Vm Zephyr_2.6.5_windows-x86_64-setup-full.exe \
   -P RWRkVQqGWolsGBbhZRpFQ3sPG/i4A2dGlf2E0NXJvZAviVd/I+sUzw1Z
 ```
 
@@ -558,12 +563,12 @@ minisign -Vm Zephyr_2.6.4_windows-x86_64-setup-full.exe \
 
 **Windows (PowerShell):**
 ```powershell
-Get-FileHash .\Zephyr_2.6.4_windows-x86_64-setup-full.exe -Algorithm SHA256
+Get-FileHash .\Zephyr_2.6.5_windows-x86_64-setup-full.exe -Algorithm SHA256
 ```
 
 **macOS / Linux:**
 ```bash
-shasum -a 256 Zephyr_2.6.4_macos-aarch64-full.dmg   # Linux 可用 sha256sum
+shasum -a 256 Zephyr_2.6.5_macos-aarch64-full.dmg   # Linux 可用 sha256sum
 ```
 
 Windows 安装包还可以检查 Authenticode 签名，见 [Q3](#q3-安装时被杀毒软件拦截怎么办)。每个 Release 还附带 CycloneDX 格式的 SBOM（软件物料清单）。

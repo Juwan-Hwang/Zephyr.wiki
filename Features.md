@@ -1,6 +1,6 @@
 # 功能特性
 
-> Zephyr 提供了一套完整的代理管理功能集，涵盖实时流量监控、智能节点选择、高级安全防护与跨平台适配。本文档描述 **v2.6.4** 的功能实现，并通过 Mermaid 图表直观展示数据流与处理逻辑。章节标题中的版本号表示该功能新增或重做于哪个版本，标注 `(v2.6.0)` 的章节为本版本新增或重做的功能。
+> Zephyr 提供了一套完整的代理管理功能集，涵盖实时流量监控、智能节点选择、高级安全防护与跨平台适配。本文档描述 **v2.6.5** 的功能实现，并通过 Mermaid 图表直观展示数据流与处理逻辑。章节标题中的版本号表示该功能新增或重做于哪个版本，标注 `(v2.6.0)` 的章节为本版本新增或重做的功能。
 
 ---
 
@@ -522,7 +522,7 @@ Zephyr 支持通过 TUN 虚拟网卡实现系统级透明代理，接管所有�
 | 平台 | 权限获取方式 | 说明 |
 |------|------------|------|
 | macOS | `osascript` 提权 | 弹出系统授权对话框，确认后以 root 身份启动内核 |
-| Windows | UAC 以管理员身份重启 (v2.5.0) | 需要管理员权限，见下文 |
+| Windows | TUN 服务 (v2.6.5，推荐) 或 UAC 以管理员身份重启 (v2.5.0) | 需要管理员权限，见下文 |
 | Linux | `pkexec` 授权 | 为 mihomo 授予 `CAP_NET_ADMIN` 并安装 polkit 规则，后续无需重复授权 |
 
 ### macOS TUN 提权流程
@@ -553,6 +553,42 @@ flowchart TD
     style R fill:#991B1B,color:#fff
 ```
 
+### Windows TUN 服务 (v2.6.5)
+
+Windows 上内核需要管理员权限才能创建 Wintun 适配器并改写路由。除了以管理员身份重启整个应用，Zephyr 还可以安装随应用分发的小型 Windows 服务 `zephyr-service.exe`（`crates/service`，服务名 `ZephyrService`，显示名「Zephyr TUN Service」，自动启动）：只在安装时经过一次 UAC，之后每次启动内核都由服务以当前账户的管理员令牌运行，开启 TUN 无需重启 Zephyr，也不再弹窗。应用侧实现在 `service_mode.rs`。
+
+- **入口**：在首页、托盘或快捷键打开 TUN 而内核没有管理员权限时，弹窗「TUN 模式需要管理员权限。」提供「安装 TUN 服务」（推荐，默认焦点；服务版本不匹配时为「更新 TUN 服务」）、「以管理员身份重启」与「取消」（`ui/tun-privilege.js`）；也可在 设置 › 网络 ›「TUN 服务」中安装、更新或移除（`ui/settings/tun-service.js`）
+- **安装后**：前端把 TUN 偏好记为开启并重启内核，新内核经服务启动；只有重启后的内核报告 `tun.enable: true` 才显示 TUN 已开启，否则把偏好改回关闭。服务已就绪而当前内核是在安装之前启动的，再次打开 TUN 时直接经服务重启内核（「正在通过 TUN 服务重启内核...」），不再询问
+- **适用范围**：只对能以自身提升的管理员账户（UAC 拆分令牌）提供，标准账户提示需要管理员权限。便携版不支持（设置中不显示该行），只能以管理员身份重启；内核不是托管的 `zephyr-mihomo.exe` 或内核目录位于网络共享（漫游文件夹重定向）时，同样只提供管理员重启。已提权运行的 Zephyr 不使用服务，仍自行运行内核
+- **多账户**：服务只为安装过它的账户运行内核；其他账户看到「已为其他 Windows 账户安装」，再安装一次即把自己加入允许列表
+- **状态**：`get_tun_service_status` 返回 `ready`、`not_installed`、`not_authorized`、`outdated`（协议版本不同，需重新安装）、`unavailable`（已安装但无响应）或 `unsupported`（非 Windows 或便携版）；服务已安装但处于停止状态时，应用会先启动它（不需要提权）
+- **内核校验**：经服务启动前，应用先计算自己内核目录中 `zephyr-mihomo.exe` 的 SHA-256（最长 20 秒）并随请求发送；服务读到的文件与之不符时拒绝启动（`core_changed`），也不停止正在运行的内核。服务在应答中返回实际运行文件的哈希，应用再比对一次，不符时结束该内核（应对旧版服务忽略该字段的情况）。两种情况都不回退为本地启动
+- **超时与回退**：与服务的每次通信都有上限（等待管道约 2 秒、普通请求 5 秒、停止内核 8 秒、启动内核 20 秒）。服务没有及时响应时视为不可用（60 秒后再询问），并发出警告 `CORE_SERVICE_UNREACHABLE`（1015）；这次运行配置没有开启 TUN 时内核直接改为本地启动，开启了 TUN 则本次启动失败，之后的启动不再经过服务
+- **生命周期**：内核与启动它的管道连接绑定，Zephyr 退出、崩溃或被结束时服务立即停止该内核；服务进程结束时，它运行的所有内核随其 Job Object 一起结束
+- **更新与移除**：更新服务会停止服务中运行的内核，完成后 Zephyr 经新服务重新启动内核。设置中「移除」先确认，再经 UAC 卸载服务（对所有账户生效）；内核若在服务中运行会随之停止，Zephyr 以普通权限重新启动内核（TUN 因此关闭）。NSIS 与 MSI 安装、升级、修复和卸载前，安装器都用 `sc control ZephyrService 128` 停止服务运行的内核（MSI 由 WiX fragment `windows/service.wxs` 实现）；NSIS 卸载时若勾选「删除应用数据」（且不是静默 / 被动卸载，也不是更新），会通过 UAC 一并移除服务；MSI 完整卸载（不是升级）成功后自动移除服务，卸载失败回滚时服务保留。安全模型见 [[Security]] 第十二层
+
+```mermaid
+%%{init: {'themeVariables': {'fontSize': '9px'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 12, 'rankSpacing': 15}}}%%
+flowchart TD
+    A[开启 TUN 失败<br/>内核无管理员权限] --> B{进程已提权?}
+    B -->|是| X[提示开启失败，查看内核日志]
+    B -->|否| C{可提升为自身?<br/>拆分令牌管理员}
+    C -->|否| E[提示需要管理员权限]
+    C -->|是| D{当前内核已有管理员权限?}
+    D -->|是| X
+    D -->|否| F{TUN 服务已就绪?}
+    F -->|是| G[经服务重启内核，无弹窗]
+    F -->|否，可安装 / 更新| H[选择：安装 TUN 服务 /<br/>以管理员身份重启 / 取消]
+    F -->|否，不适用| I[询问以管理员身份重启]
+    H -->|安装| J[UAC 安装服务<br/>→ 经服务重启内核]
+    H -->|重启| K[UAC 以管理员身份重启应用]
+
+    style G fill:#10B981,stroke:#059669,color:#fff
+    style J fill:#10B981,stroke:#059669,color:#fff
+    style H fill:#F59E0B,stroke:#D97706,color:#fff
+    style E fill:#6B7280,stroke:#4B5563,color:#fff
+```
+
 ### Windows UAC 提权 (v2.5.0)
 
 Windows 上 TUN 需要管理员权限。Zephyr 通过 `elevation.rs` 以 `ShellExecuteExW`（`runas` 动词）请求 UAC，以管理员身份重新启动自身：
@@ -560,7 +596,7 @@ Windows 上 TUN 需要管理员权限。Zephyr 通过 `elevation.rs` 以 `ShellE
 - **按需提供**：仅当当前用户属于拆分令牌的管理员（可以提升为自身）时才提供「以管理员身份重启」；相关命令为 `is_process_elevated`、`can_elevate_as_self`、`restart_as_admin_cmd`
 - **交接**：新实例等待旧实例完全退出后再接管
 - **后续启动转发**：提权实例运行期间，普通方式再次启动 Zephyr 会被转发给已提权实例
-- **安全默认**：未提权的普通启动一律以 TUN 关闭状态启动，避免无权限时启动失败
+- **安全默认**：既未提权、也没有经 TUN 服务启动内核时，一律以 TUN 关闭状态启动，避免无权限时启动失败
 - **错误码**：提权重启相关错误为 6025–6026
 
 ```mermaid
@@ -932,7 +968,7 @@ flowchart TD
 - **结论**：可用 / 官方拒绝 / 仅自制剧（Netflix）/ 待定；人机验证、WAF 拦截、限流、超时与网络错误只算「待定」，不等于不支持。每项附依据（服务端信号 / 官方名单比对 / 推断）、地区、原因与可复制的证据
 - **规则时效**：每项检测的规则记录最后核实日期，超过 90 天（`STALE_AFTER_DAYS`）未核实时标「规则可能过期」，结论不变
 - **执行方式**：与下载测速共用隐藏组 `ZEPHYR-SPEED-TEST` 与环回监听器，节点逐个检测；同一节点内最多 6 项并发，每项最长 45 秒；检测前后都确认隐藏组仍指向该节点，内核重启、重载或选择变化时整轮停止。下载测速进行中不能开始；检测期间开始下载测速时，检测不再发起新的项目，被打断的项不计为失败
-- **单节点 / 多节点对比**：对比视图可勾选多个节点并排查看；可停止、重试失败项或单独重测某一项
+- **单节点 / 多节点对比**：对比视图可勾选多个节点并排查看；可停止、重试失败项或单独重测某一项。对比表横向滚动时表头与服务列保持固定；检测进行中页面原地修补而不是整页重写（`utils/dom-morph.js` 的 `morphChildren`），表格的滚动、触控板惯性与滚动条拖动不会被重绘打断，纵向滚到表格顶部或底部后继续滚动页面
 - **隐私**：结果只保存在本次运行的内存中
 
 仓库中的 `unlock-drift.yml` 工作流每天（UTC 03:17）运行 `zephyr-unlock drift`，重新抓取各服务公布的支持地区名单并回放各检测依赖的回应特征，发现变化时开启或更新一个标签为 `unlock-drift` 的跟踪 Issue（详见 `crates/unlock/DRIFT.md`）。
@@ -1006,7 +1042,7 @@ Zephyr 基于 Tauri v2，在 Windows、macOS 和 Linux 上提供一致的功能�
 ### Windows 特性
 
 - **系统代理**：通过注册表写入系统代理
-- **TUN 提权**：UAC 以管理员身份重启（见 [Windows UAC 提权](#windows-uac-提权-v250)）
+- **TUN 提权**：一次性安装的 TUN 服务（见 [Windows TUN 服务](#windows-tun-服务-v265)），或 UAC 以管理员身份重启（见 [Windows UAC 提权](#windows-uac-提权-v250)）
 - **WebView2 崩溃恢复**：监听 `ProcessFailed`；Render 进程退出时 `reload()`，10 秒内 3 次则升级为完整窗口重建；30 秒内连续 3 次无响应时强制 `reload()`；GPU 进程 60 秒内退出 5 次升级为窗口重建；Browser 进程退出时重建窗口。另有每 5 秒运行的看门狗：WebView2 浏览器进程所有线程被挂起（例如内存不足时崩溃转储中断）导致界面或托盘点击卡死时，自动结束该僵尸进程并恢复窗口
 - **重建后不重复启动**：轻量模式重开窗口或崩溃恢复重建窗口时，前端复用正在运行的内核；若该内核上已确认完成 Prism + 覆写重建，则跳过启动重建
 - **UWP 环回免除**：为非框架 UWP 应用添加环回免除，使其可以走代理；操作前确认，5 分钟限流
@@ -1580,8 +1616,8 @@ Zephyr 集成了 **Clash Prism Engine**，一个基于 `.prism.yaml` 声明式�
 |------|------|
 | **声明式规则引擎** | `.prism.yaml` 声明规则，支持条件匹配、变量模板、规则分组 |
 | **规则库** | 规则文件管理，见 [规则库](#规则库-v250) |
-| **插件系统** | JavaScript 插件加载/卸载/调用，插件级沙箱权限控制 |
-| **脚本沙箱** | 完整的 JavaScript 沙箱运行时，多维资源限制（执行时间/内存/输出/日志/脚本大小/字符串长度/循环/递归） |
+| **插件系统** | JavaScript 插件加载/卸载/调用；插件级沙箱标志只做记录，不赋予任何能力 |
+| **脚本沙箱** | QuickJS（rquickjs 0.15）沙箱：运行时本身没有文件、网络、子进程与模块加载能力，`eval` 被删除、各类 Function 构造器入口被锁死；多维资源限制（执行时间/内存/输出/日志/脚本大小/字符串长度/中断检查次数/`call`·`apply` 嵌套深度） |
 | **智能路由** | 基于节点测试历史的评分，见 [自动切换与定时测速](#自动切换与定时测速-v250) |
 | **配置热重载** | `PUT /configs?force=true` 携带 `run_config.yaml` 路径 |
 | **速率限制** | 滑动窗口：`script_execute` 10 次/10s、`rule_import_url` 5 次/10s；Smart Score IPC 并发上限 2 |
@@ -1589,7 +1625,7 @@ Zephyr 集成了 **Clash Prism Engine**，一个基于 `.prism.yaml` 声明式�
 | **YAML 覆写清洗** | Prism YAML 覆写同样经过危险键与控制面键清洗 |
 | **WiFi SSID 条件** | `__when__.ssid` 按当前 WiFi 应用不同规则 |
 | **网络切换协调器** | 自动检测网络切换并重新编译应用配置 |
-| **沙盒边界验证** | `script_set_limits` 强制边界（执行时间 100ms–300s、内存 1MB–512MB、循环 1K–10M、递归 8–512），权限提升时发出 `PRISM_SANDBOX_CHANGED`（3007）警告 |
+| **沙盒边界验证** | `script_set_limits` 强制边界（执行时间 100ms–300s、内存 1MB–512MB、循环 1K–10M、递归 8–512）；沙箱标志变更以 INFO 级 `PRISM_SANDBOX_CHANGED`（3007）记录 |
 
 ### WiFi SSID 条件
 
@@ -1647,7 +1683,7 @@ graph TB
 | **名称长度** | 名称最长 1,024 字节 |
 | **插件 ID 验证** | `validate_plugin_id` — URL 解码 + 128 字符 + 拒绝路径分隔符 |
 | **YAML 清洗** | 导入规则与 YAML 覆写时剥离危险键与控制面键 |
-| **沙箱默认安全** | `SandboxConfig::strict()` — network/filesystem/child_process/workers 全部关闭 |
+| **沙箱默认安全** | `SandboxConfig::strict()` — network/filesystem/child_process/workers 的 `allow_*` 全部为 false（严格预检）；Zephyr 的脚本运行时不读取 `script_set_sandbox` 记录的标志，始终以严格预检执行 |
 | **URL 验证** | `validate_subscription_url_with_ip` — DNS 解析 + IP pinning |
 
 ---
@@ -1675,6 +1711,10 @@ dns:
 
 支持的操作符：`$prepend`、`$append`、`$override`、`$default`、`$filter`、`$transform`、`$remove`。
 
+- `$filter` / `$remove` / `$transform` 的表达式由 Prism 内置的求值器执行，不经过 JS 引擎，支持 JavaScript 写法的子集：比较、`&&` / `||` / `!`、`includes`、`match(/正则/)`，以及 Prism Engine 0.3.1 新增的 `startsWith`、`endsWith`、与 `-1` / `0` 比较的 `indexOf` 和 `/正则/.test(p.字段)`；表达式出错时该元素原样保留并记录警告
+- `$default` 以整个字段为单位：字段已存在（且不为 null）时整块都不注入
+- `rules` 的 `$prepend` / `$append` 中可以给单条规则加条件（`__when__` + `__rule__`，0.3.1），条件不满足的规则不写入配置
+
 ### JavaScript 脚本（命令式）
 
 QuickJS 沙箱执行，适合动态分组、条件判断、链式代理注入等复杂逻辑：
@@ -1685,6 +1725,13 @@ function main(config) {
     return config;
 }
 ```
+
+Prism Engine 0.3.1（v2.6.5）修正了几处脚本 API 的旧行为，依赖旧行为的脚本结果可能不同：
+
+- `utils.rules.prepend(a, b)` 按给出的顺序插入，得到 `[a, b, ...原规则]`（以前是倒序）
+- `utils.proxies.remove(pred)` / `utils.rules.remove(pred)` 删除 `pred` 返回 true 的元素（以前保留）
+- `utils.*` 与 `config.set` 的修改会写入输出：`main(config)` 中与 `config` 对象同步，普通脚本中按顶层字段生成覆盖（以前被丢弃）
+- `main(config)` 中每次调用 `utils.*` / `config.*` 后，`config` 的顶层字段会按共享配置重建：调用前保存的引用（如 `const rules = config.rules`）需在调用后重新读取再修改
 
 ### 执行管道
 
@@ -1726,7 +1773,7 @@ Prism Patches → JS 覆写（按 order 排序）→ 写回 run_config → 热�
 
 | 组件 | 文件 | 说明 |
 |------|------|------|
-| **事件定义** | `backend_event.rs` | `BackendEvent` 结构体 + 4 级日志 + 11 模块 + 101 错误码 |
+| **事件定义** | `backend_event.rs` | `BackendEvent` 结构体 + 4 级日志 + 11 模块 + 102 错误码 |
 | **前端监听** | `backend-events.js` | 监听 `backend-event` + `prism-event`，缓冲事件，Fatal/Error 自动提示 |
 
 后端共向前端发出 18 种事件，包括 `core-restarted-after-resume`（休眠恢复后重启内核）、无载荷的 deep-link 通知（页面随后从队列拉取）、`diagnostics-invalidated`、下载测速进度 `speed-test-progress` 与订阅定时更新通知 `subscription-updated`。
@@ -1735,11 +1782,12 @@ Prism Patches → JS 覆写（按 order 排序）→ 写回 run_config → 热�
 
 - **4 个级别**：Fatal / Error / Warn / Info
 - **11 个模块**：Core、Subscription、Prism、Config、Plugin、System、Updater、Override、Rule、Smart、Frontend
-- **101 个错误码**：按模块分段（Core 1000+、Subscription 2000+、Prism 3000+、Config 4000+、Plugin 5000+、System 6000+、Updater 7000+、Override 8000+、Rule 9000+、Smart 10000+、Frontend 11000+）
+- **102 个错误码**：按模块分段（Core 1000+、Subscription 2000+、Prism 3000+、Config 4000+、Plugin 5000+、System 6000+、Updater 7000+、Override 8000+、Rule 9000+、Smart 10000+、Frontend 11000+）
 
 | 错误码 | 含义 |
 |--------|------|
 | 1012–1014 | GLOBAL 组切换与恢复 |
+| 1015 | `CORE_SERVICE_UNREACHABLE` Windows TUN 服务未及时响应或无法连接，内核不经服务运行（Warn） |
 | 2007–2016 | 订阅下载细粒度诊断 |
 | 2017 | `SUB_UA_INVALID` 订阅 UA 无效 |
 | 4006–4013 | 配置加密/解密 |
@@ -1780,7 +1828,7 @@ emit_error!(Core, CORE_START_FAILED, "mihomo failed to start: {e}");
 | 外观 | 语言、主题模式、主题色、不透明度、UI 缩放、首页视图（精简 / 控制台）、显示 IP 地址 |
 | 通用 | 最小化到托盘、开机自启、静默启动、轻量模式、全局快捷键 |
 | 代理 | 故障转移、节点评分与参数、定时测速、隐藏超时节点、统一延迟、延迟测试地址、下载测速（测试文件与时长）、高级配置入口 |
-| 网络 | 端口设置、局域网连接、IPv6、DNS 覆写、系统代理绕过（忽略的主机与域）、复制代理环境变量、端口转发、网络优化、UWP 环回免除（Windows） |
+| 网络 | 端口设置、局域网连接、IPv6、DNS 覆写、WebRTC 防泄漏、系统代理绕过（忽略的主机与域）、复制代理环境变量、端口转发、网络优化、UWP 环回免除与 TUN 服务（Windows） |
 | 订阅与规则 | 订阅客户端伪装（UA）、规则库自动应用与文件管理、Geo 数据更新 |
 | 数据与安全 | 备份与恢复、配置加密、配置文件夹、日志设置与导出 |
 | 关于 | 版本信息与检查更新、自动检查更新、第三方许可、隐私政策、GitHub 主页、恢复默认设置 |
@@ -1805,7 +1853,7 @@ TUN 开关不在设置页，统一在首页/模式控制区域切换。
 
 ## 国际化与 RTL (v2.4.3)
 
-支持 **14 种语言**，每种约 1,320 个翻译键。
+支持 **14 种语言**，每种约 1,350 个翻译键。
 
 ### RTL 基础设施
 

@@ -82,7 +82,7 @@ graph LR
 
 所有安装包均发布在 [GitHub Releases](https://github.com/Juwan-Hwang/Zephyr/releases)。
 
-| 平台 | 文件名（`<版本>` 如 `2.6.4`） |
+| 平台 | 文件名（`<版本>` 如 `2.6.5`） |
 |------|------------------------------|
 | Windows 安装器 | `Zephyr_<版本>_windows-x86_64-setup-full.exe` / `Zephyr_<版本>_windows-x86_64-setup-lite.exe`（ARM64 将 `windows-x86_64` 换为 `windows-aarch64`） |
 | Windows MSI | `Zephyr_<版本>_windows-x86_64_zh-CN-full.msi` / `Zephyr_<版本>_windows-x86_64_zh-CN-lite.msi`（ARM64 同上） |
@@ -100,17 +100,19 @@ graph LR
 - **Minisign**：每个文件都附带同名 `.minisig` 签名文件，可用 [minisign](https://jedisct1.github.io/minisign/) 校验：
 
   ```bash
-  minisign -Vm Zephyr_2.6.4_windows-x86_64-setup-full.exe \
+  minisign -Vm Zephyr_2.6.5_windows-x86_64-setup-full.exe \
     -P RWRkVQqGWolsGBbhZRpFQ3sPG/i4A2dGlf2E0NXJvZAviVd/I+sUzw1Z
   ```
 
-- **Windows Authenticode**：Windows 安装器、MSI 与便携版中的 `Zephyr.exe` 由 SignPath Foundation 证书签名，可在 PowerShell 中检查：
+- **Windows Authenticode**：Windows 安装器与 MSI 本身、其中的 `Zephyr.exe` 与 TUN 服务 `zephyr-service.exe`（v2.6.5 起，打包前先签名），以及便携版中的 `Zephyr.exe` 都由 SignPath Foundation 证书签名，可在 PowerShell 中检查：
 
   ```powershell
   Get-AuthenticodeSignature .\Zephyr_*.exe, .\Zephyr_*.msi
   ```
 
-  状态应为 **Valid**，签名者为 **SignPath Foundation**。详见仓库 `CODE_SIGNING_POLICY.md`。
+  安装后可在安装目录中检查 `Get-AuthenticodeSignature -FilePath .\Zephyr.exe, .\service\zephyr-service.exe`；装过 TUN 服务时，服务运行的是自己的副本 `%ProgramData%\Zephyr\service\zephyr-service.exe`，也可一并检查。
+
+  状态应为 **Valid**，签名者为 **SignPath Foundation**。服务副本在升级 Zephyr 时不会被替换；若它没有签名（例如来自签名流程之前的测试构建），在 设置 → 网络 → TUN 服务 中移除后重新安装即可换成安装目录中已签名的版本。内置内核 `zephyr-mihomo.exe` 是 MetaCubeX 的上游构建，不使用此证书签名。详见仓库 `CODE_SIGNING_POLICY.md`。
 
 - **SBOM**：每个 Release 附带 CycloneDX 格式的软件物料清单 `v<版本>.cdx.json`。
 
@@ -132,7 +134,7 @@ graph LR
 
 MSI 适合需要通过组策略、Intune 等工具批量部署的场景。
 
-> **关于管理员权限**：`Zephyr.exe` 内嵌的应用清单（源码 `apps/desktop/src-tauri/windows-app-manifest.xml`，由 `build.rs` 在链接时嵌入）只声明对 Common Controls v6 的依赖，没有声明 `requestedExecutionLevel`。因此启动 Zephyr 本身不会弹出 UAC，安装版、MSI 与便携版都以普通权限运行；只有开启 TUN 时才按需以管理员身份重启（见 [TUN 模式的权限](#tun-模式的权限)）。
+> **关于管理员权限**：`Zephyr.exe` 内嵌的应用清单（源码 `apps/desktop/src-tauri/windows-app-manifest.xml`，由 `build.rs` 在链接时嵌入）只声明对 Common Controls v6 的依赖，没有声明 `requestedExecutionLevel`。因此启动 Zephyr 本身不会弹出 UAC，安装版、MSI 与便携版都以普通权限运行；只有开启 TUN 时才按需请求管理员权限：一次性安装 TUN 服务，或以管理员身份重启（见 [TUN 模式的权限](#tun-模式的权限)）。
 
 ### 方式三：包管理器
 
@@ -145,7 +147,7 @@ scoop bucket add zephyr https://github.com/Juwan-Hwang/scoop-bucket
 scoop install zephyr
 ```
 
-包管理器中的版本在 GitHub Release 发布后由工作流自动更新，可能略有延迟。Winget 清单只收录 Full 版 NSIS 安装包（`*-setup-full.exe`，x64 与 ARM64）。
+包管理器中的版本在 GitHub Release 发布后由工作流自动更新，可能略有延迟。Winget 清单只收录 Full 版 NSIS 安装包（`*-setup-full.exe`，x64 与 ARM64）。Scoop 安装的是便携版，不支持 TUN 服务，开启 TUN 需要以管理员身份重启。
 
 ---
 
@@ -175,16 +177,16 @@ scoop install zephyr
 
 ```bash
 # 以 x64 Full 版为例；ARM64 将 linux-x86_64 换为 linux-aarch64
-wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v2.6.4/Zephyr_2.6.4_linux-x86_64-full.deb
-sudo apt install ./Zephyr_2.6.4_linux-x86_64-full.deb
+wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v2.6.5/Zephyr_2.6.5_linux-x86_64-full.deb
+sudo apt install ./Zephyr_2.6.5_linux-x86_64-full.deb
 ```
 
 ### Fedora / RHEL / openSUSE（.rpm）
 
 ```bash
 # 以 x64 Full 版为例；ARM64 将 x86_64 换为 aarch64
-wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v2.6.4/Zephyr-2.6.4-1.x86_64-full.rpm
-sudo dnf install ./Zephyr-2.6.4-1.x86_64-full.rpm
+wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v2.6.5/Zephyr-2.6.5-1.x86_64-full.rpm
+sudo dnf install ./Zephyr-2.6.5-1.x86_64-full.rpm
 ```
 
 ### Arch Linux（AUR）
@@ -200,9 +202,9 @@ AUR 包 `zephyr-clash-bin` 基于 x64 Full 版 `.deb`（`Zephyr_<版本>_linux-x
 ### AppImage（通用）
 
 ```bash
-wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v2.6.4/Zephyr_2.6.4_amd64-full.AppImage
-chmod +x Zephyr_2.6.4_amd64-full.AppImage
-./Zephyr_2.6.4_amd64-full.AppImage
+wget https://github.com/Juwan-Hwang/Zephyr/releases/download/v2.6.5/Zephyr_2.6.5_amd64-full.AppImage
+chmod +x Zephyr_2.6.5_amd64-full.AppImage
+./Zephyr_2.6.5_amd64-full.AppImage
 ```
 
 AppImage 内含 WebKitGTK 运行库，并已修补其辅助进程路径，可在不同发行版上运行；GPU/Mesa 驱动库不打包，使用宿主系统自带的版本。
@@ -341,11 +343,11 @@ flowchart TD
 
 ## TUN 模式的权限
 
-TUN 需要创建虚拟网卡并修改路由，因此需要提升权限。Zephyr 不安装常驻后台服务，各平台的处理方式如下：
+TUN 需要创建虚拟网卡并修改路由，因此需要提升权限。macOS 与 Linux 上 Zephyr 不安装后台服务；Windows 上可以选择安装 TUN 服务。各平台的处理方式如下：
 
 | 平台 | 方式 |
 |------|------|
-| Windows | 内核继承应用的权限令牌。普通启动时开启 TUN，Zephyr 会询问"以管理员身份重新启动 Zephyr？"，确认后通过 UAC 以管理员身份重启整个应用，并在新实例中直接启用 TUN。仅当当前账户本身是管理员（UAC 拆分令牌）时提供此选项；标准用户账户会提示无法开启。之后以普通方式启动时，不会自动以管理员身份应用 TUN |
+| Windows | 内核需要管理员权限。普通启动时开启 TUN，Zephyr 提供两种方式：**安装 TUN 服务**（推荐，v2.6.5）——经一次 UAC 安装 Windows 服务 `ZephyrService`（显示名 Zephyr TUN Service），之后内核由服务以当前账户的管理员权限启动，开启 TUN 无需重启 Zephyr、也不再询问，可在 设置 → 网络 → TUN 服务 中更新或移除；或**以管理员身份重启**——通过 UAC 以管理员身份重启整个应用，并在新实例中直接启用 TUN。两者都只对本身是管理员（UAC 拆分令牌）的账户提供；标准用户账户会提示无法开启。便携版不支持 TUN 服务。没有安装服务时，之后以普通方式启动不会自动以管理员身份应用 TUN |
 | macOS | 通过系统密码对话框授权，仅以 root 身份重启内核（应用本身不提权）。TUN 运行日志写入 `/Library/Logs/Zephyr/` |
 | Linux | 开启 TUN 失败时，Zephyr 会询问是否授予权限；确认后通过 `pkexec` 授权一次：为内核授予 `cap_net_admin`、`cap_net_bind_service` 能力，并安装 PolicyKit 规则 `/etc/polkit-1/rules.d/50-zephyr-tun.rules`，使当前用户之后修改 DNS / 路由无需再次输入密码 |
 
@@ -379,8 +381,8 @@ TUN 需要创建虚拟网卡并修改路由，因此需要提升权限。Zephyr 
 
 | 平台 | 卸载方式 |
 |------|----------|
-| Windows（NSIS） | 设置 → 应用 → 已安装的应用 → Zephyr → 卸载。卸载向导中可勾选"删除应用数据"，同时删除 `%APPDATA%\com.zephyr.desktop` 与 `%LOCALAPPDATA%\com.zephyr.desktop` |
-| Windows（MSI） | 设置 → 应用 → 已安装的应用 → Zephyr → 卸载 |
+| Windows（NSIS） | 设置 → 应用 → 已安装的应用 → Zephyr → 卸载。卸载向导中可勾选"删除应用数据"，同时删除 `%APPDATA%\com.zephyr.desktop` 与 `%LOCALAPPDATA%\com.zephyr.desktop`；勾选后（非静默卸载）若装有 TUN 服务，还会通过 UAC 一并移除 |
+| Windows（MSI） | 设置 → 应用 → 已安装的应用 → Zephyr → 卸载。装有 TUN 服务时，完整卸载（不是升级）成功后会一并移除服务及其 `%ProgramData%\Zephyr\` 目录，不再额外询问；用户数据 `%APPDATA%` 保留 |
 | Windows（Winget / Scoop） | `winget uninstall Juwan.Zephyr` / `scoop uninstall zephyr` |
 | macOS | 退出 Zephyr 后，将 `/Applications/Zephyr.app` 移到废纸篓 |
 | Linux（deb） | `sudo apt remove zephyr`（包名可用 `dpkg -l \| grep -i zephyr` 确认） |
@@ -390,11 +392,11 @@ TUN 需要创建虚拟网卡并修改路由，因此需要提升权限。Zephyr 
 
 ### 彻底清理数据
 
-除 NSIS 卸载时勾选"删除应用数据"外，卸载不会删除配置和日志。如需彻底清理，手动删除：
+除 NSIS 卸载时勾选"删除应用数据"外，卸载不会删除配置和日志（MSI 卸载只移除 TUN 服务及其目录，不删除用户数据）。如需彻底清理，手动删除：
 
 | 平台 | 位置 |
 |------|------|
-| Windows | `%APPDATA%\com.zephyr.desktop\`（设置、订阅、内核、日志）、`%LOCALAPPDATA%\com.zephyr.desktop\`（WebView 缓存）；若存在，还有 `%APPDATA%\Zephyr\` |
+| Windows | `%APPDATA%\com.zephyr.desktop\`（设置、订阅、内核、日志）、`%LOCALAPPDATA%\com.zephyr.desktop\`（WebView 缓存）；若存在，还有 `%APPDATA%\Zephyr\`；装过 TUN 服务而卸载时没有一并移除（NSIS 卸载未勾选「删除应用数据」等）时还有 `%ProgramData%\Zephyr\`（需管理员权限，请用 设置 → 网络 → TUN 服务 →「移除」，或在管理员命令提示符中运行 `%ProgramData%\Zephyr\service\zephyr-service.exe uninstall`，会同时删除服务与该目录） |
 | macOS | `~/Library/Application Support/com.zephyr.desktop/`、`~/Library/Caches/com.zephyr.desktop/`；用过 TUN 时还有 `/Library/Logs/Zephyr/`（需管理员权限删除）；若存在，还有 `~/Library/Application Support/Zephyr/` |
 | Linux | `~/.local/share/com.zephyr.desktop/`；若存在，还有 `~/.config/Zephyr/`；用过 TUN 时删除 `/etc/polkit-1/rules.d/50-zephyr-tun.rules`；应用过网络优化时删除 `/etc/sysctl.d/99-zephyr-tcp-tuning.conf`（或先在应用内"Revert"） |
 
@@ -434,7 +436,7 @@ TUN 需要创建虚拟网卡并修改路由，因此需要提升权限。Zephyr 
 
 ### Q: Windows 开启 TUN 时提示需要管理员权限
 
-**A:** 选择"以管理员身份重新启动"并在 UAC 中确认即可。若提示"当前 Windows 账户不是管理员"，说明使用的是标准用户账户，无法以本人身份提权，TUN 不可用，可改用系统代理模式。
+**A:** 选择"安装 TUN 服务"（推荐，只需在 UAC 中确认一次，之后开启 TUN 无需重启 Zephyr），或选择"以管理员身份重启"并在 UAC 中确认。若提示"当前 Windows 账户不是管理员"，说明使用的是标准用户账户，无法以本人身份提权，TUN 不可用，可改用系统代理模式。
 
 ### Q: 便携版数据仍写入系统目录
 

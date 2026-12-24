@@ -36,7 +36,7 @@ graph TB
     subgraph Frontend["前端层 (Frontend Layer)"]
         direction LR
         main_js["main.js<br/>应用入口"]
-        ui_js["src/ui/<br/>104 个 UI 模块"]
+        ui_js["src/ui/<br/>107 个 UI 模块"]
         api_js["api.js<br/>IPC + REST 封装"]
         ws_js["websocket.js<br/>流量流"]
         mod_js["src/modules/<br/>连接 / 流量图 / 后端事件 / 启动重建 / 订阅更新"]
@@ -45,7 +45,7 @@ graph TB
 
     subgraph Bridge["Tauri IPC 桥接层 (Bridge Layer)"]
         direction LR
-        cmd_registry["generate_handler!<br/>205 个命令"]
+        cmd_registry["generate_handler!<br/>211 个命令"]
         event_sys["emit_to_main / emit<br/>18 个后端事件"]
         state_mgr["Tauri State<br/>托管状态"]
         rate_lim["RateLimiter<br/>命令限流"]
@@ -60,9 +60,10 @@ graph TB
         tray_rs["tray.rs<br/>系统托盘"]
         updater["updater.rs<br/>内核 / Geo / 客户端更新"]
         rt_rs["runtime_dns.rs / speed_test.rs<br/>运行时 DNS 覆盖 · 测速 · 出口 IP · 解锁检测"]
-        more_rs["elevation / process_icon /<br/>network_coordinator / backup ..."]
+        more_rs["elevation / service_mode /<br/>process_icon / network_coordinator / backup ..."]
         zcore["crates/core<br/>zephyr-core 纯逻辑"]
         zunlock["crates/unlock<br/>zephyr-unlock 解锁检测"]
+        zservice["crates/service<br/>zephyr-service Windows TUN 服务"]
     end
 
     subgraph Core["Mihomo 内核层 (Core Layer)"]
@@ -167,7 +168,7 @@ Zephyr 是 Cargo workspace + pnpm workspace 组成的 monorepo。
 
 ```text
 Zephyr/
-├── Cargo.toml                 # Cargo workspace：apps/desktop/src-tauri、crates/core、crates/core-ffi、crates/unlock
+├── Cargo.toml                 # Cargo workspace：apps/desktop/src-tauri、crates/core、crates/core-ffi、crates/service、crates/unlock
 ├── Cargo.lock                 # 整个 workspace 唯一的锁文件（src-tauri/ 下不再有单独的 Cargo.lock）
 ├── package.json               # pnpm 根（dev / build / lint / test / typecheck 脚本）
 ├── pnpm-workspace.yaml        # packages: apps/*, packages/*
@@ -187,13 +188,16 @@ Zephyr/
 │           ├── capabilities/  # Tauri v2 权限声明
 │           ├── icons/         # 应用图标与托盘图标
 │           ├── bundled/       # 随包资源
+│           ├── service/       # Windows：发布流程构建的 zephyr-service.exe 放在这里随包分发（仓库中只有 .gitkeep）
 │           ├── THIRD-PARTY-LICENSES.txt
-│           ├── tauri.conf.json · tauri.linux.conf.json
+│           ├── tauri.conf.json · tauri.linux.conf.json · tauri.windows.conf.json（Windows 资源另加 service/*）
+│           ├── windows/       # hooks.nsh（NSIS 钩子）· service.wxs（MSI 的 WiX fragment：停止服务内核、完整卸载时移除 TUN 服务）
 │           ├── windows-app-manifest.xml   # Windows MSVC 下由 build.rs 让链接器嵌入每个产物（含单元测试二进制）
 │           └── Cargo.toml
 ├── crates/
 │   ├── core/                  # zephyr-core：平台无关纯逻辑（可选 uniffi feature）
 │   ├── core-ffi/              # zephyr-core-ffi：cdylib/staticlib，供移动端 UniFFI 绑定
+│   ├── service/               # zephyr-service：Windows TUN 服务（服务程序 + 应用共用的协议、管道客户端与自定义参数规则）
 │   └── unlock/                # zephyr-unlock：AI 与流媒体解锁检测库 + zephyr-unlock CLI（含 drift 子命令）
 ├── packages/
 │   ├── shared/                # @zephyr/shared：IPC 命令名常量（单一来源）
@@ -232,7 +236,7 @@ flowchart TD
     K -->|"失败"| ERR1["返回错误<br/>日志可在错误卡片中查看"]
     K -->|"通过"| L{"需要 TUN 且为 macOS?"}
     L -->|"是"| ROOT["restart_core_as_root<br/>管理员授权后以 root 启动"]
-    L -->|"否"| M["spawn_with_cache_retry<br/>启动 zephyr-mihomo<br/>cache.db 锁冲突时重试"]
+    L -->|"否"| M["spawn_with_cache_retry<br/>启动 zephyr-mihomo（Windows 可经 TUN 服务）<br/>cache.db 锁冲突时重试"]
     M --> N["孤儿防护<br/>Windows Job Object<br/>Unix 进程组 + PR_SET_PDEATHSIG"]
     N --> O["认证健康检查<br/>GET /version + Bearer<br/>错误令牌必须返回 401<br/>最多 20 次，50ms→1s 退避"]
     ROOT --> O
@@ -253,9 +257,10 @@ flowchart TD
 |------|------|
 | **内核二进制** | 托管二进制名为 `zephyr-mihomo`（Windows 为 `zephyr-mihomo.exe`），位于 `{app_data_dir}/core/` |
 | **运行配置** | 最终写入 `{app_data_dir}/core/run_config.yaml`；`external-controller` 被固定为 `127.0.0.1:<port>`，缺省时补 `unified-delay: true` |
-| **全局偏好** | `Settings::to_global_prefs()` 把 mode、TUN、端口、IPv6、allow-lan 等用户偏好覆盖到订阅 YAML 上；开启 `webrtc_leak_protection` 时在 `rules` 最前面插入 STUN UDP（3478 / 19302）走代理的规则；Windows 在未提权时强制以 TUN 关闭启动 |
+| **全局偏好** | `Settings::to_global_prefs()` 把 mode、TUN、端口、IPv6、allow-lan 等用户偏好覆盖到订阅 YAML 上；开启 `webrtc_leak_protection` 时在 `rules` 最前面插入 STUN UDP（3478 / 19302）走代理的规则；Windows 在内核没有管理员权限（应用未提权、也不经 TUN 服务）时强制以 TUN 关闭启动 |
 | **无订阅** | 无可用订阅时以内置最小配置启动（`MATCH,DIRECT`），前端进入「无订阅」状态 |
 | **macOS 回滚** | macOS 上通过 `RunConfigRestoreGuard` 在启动失败时恢复上一份 `run_config.yaml` |
+| **Windows TUN 服务** | 应用未提权、账户是拆分令牌管理员且服务就绪时，`service_mode::launcher_for` 选 `CoreLauncher::Service`：服务以用户的提升令牌运行内核副本，`CoreData` 保存 `CoreChild::Service`（经服务复制来的进程句柄等待 / 结束）。运行配置的 TUN 按这次的启动方式决定（经服务或应用已提权时用保存的偏好，否则写为关闭）；服务没有及时响应且这次不需要 TUN 时，改为本地启动 |
 | **TUN 失败回退** | 前端在 TUN 启动失败时会记录 TUN 关闭（`record_tun_enabled`）并以非 TUN 方式重试 |
 | **启动锁** | `CORE_START_LOCK` 是 `tokio::sync::Mutex`，只有持有守卫的启动能释放它；用户主动的启动以 `StartLockWait::Bounded` 等待最多 `CORE_START_LOCK_TIMEOUT`（45 秒），超时返回 `CORE_ALREADY_STARTING`；唤醒恢复与内核更新后的重启用 `StartLockWait::UntilFree` 一直等到前一个启动结束。`update_config` 也在整个热重载期间持有该锁 |
 | **用户停止** | 停止按钮、托盘退出、管理员重启等经 `note_user_stop()` 计数；启动先等待仍在进行的停止（`wait_for_running_stops`），并在用户中途停止时以 `core was stopped by the user meanwhile` 等错误结束，不会再拉起内核 |
@@ -666,16 +671,16 @@ fn encrypt_persistent_string(s: &str, key_bytes: &[u8], persisted: bool) -> Resu
 
 ## Tauri Commands 分类表
 
-`lib.rs` 的 `tauri::generate_handler!` 共注册 **205 个** Tauri Commands：核心与系统功能 109 个，Prism Engine 96 个。下表按功能分组；「用户参数」列为前端需传入的参数（`State`、`AppHandle`、`Window` 由 Tauri 注入，不列出；前端以 camelCase 传参）。
+`lib.rs` 的 `tauri::generate_handler!` 共注册 **211 个** Tauri Commands：核心与系统功能 115 个，Prism Engine 96 个。下表按功能分组；「用户参数」列为前端需传入的参数（`State`、`AppHandle`、`Window` 由 Tauri 注入，不列出；前端以 camelCase 传参）。
 
 | 分组 | 数量 |
 |------|:----:|
 | 1. 核心进程与运行模式 | 7 |
 | 2. 订阅与配置文件 | 15 |
 | 3. 运行配置热重载 | 2 |
-| 4. 设置 | 9 |
+| 4. 设置 | 10 |
 | 5. 系统代理 | 6 |
-| 6. TUN 与权限 | 12 |
+| 6. TUN 与权限 | 17 |
 | 7. 网络优化 | 3 |
 | 8. 网络切换协调 | 2 |
 | 9. 系统托盘 | 9 |
@@ -695,7 +700,7 @@ fn encrypt_persistent_string(s: &str, key_bytes: &[u8], persisted: bool) -> Resu
 | 23. Prism Failover | 5 |
 | 24. Prism KV 存储 | 4 |
 | 25. Prism Trace | 2 |
-| **合计** | **205** |
+| **合计** | **211** |
 
 ### 1. 核心进程与运行模式
 
@@ -749,6 +754,7 @@ fn encrypt_persistent_string(s: &str, key_bytes: &[u8], persisted: bool) -> Resu
 | `update_last_config` | `config_name` | `Result<(), String>` | 原子更新 `last_config` |
 | `set_ui_scale` | `scale` | `Result<f64, String>` | 设置界面缩放 |
 | `is_machine_key_persisted` | -- | `bool` | 机器密钥是否已持久化 |
+| `find_reserved_core_arg` | `args` | `Option<String>` | 返回第一个由 Zephyr 保留的自定义内核参数（只含参数名），没有则为 `null`；设置页据此在保存前拒绝 |
 
 ### 5. 系统代理
 
@@ -776,6 +782,11 @@ fn encrypt_persistent_string(s: &str, key_bytes: &[u8], persisted: bool) -> Resu
 | `is_process_elevated` | -- | `bool` | Windows：当前进程是否已提权（其他平台恒为 false） |
 | `can_elevate_as_self` | -- | `bool` | Windows：是否为可自我提权的管理员账户 |
 | `restart_as_admin_cmd` | `enable_tun` | `Result<(), String>` | Windows：通过 UAC 以管理员身份重启整个应用 |
+| `can_run_tun` | -- | `bool` | Windows：当前能否以 TUN 运行内核（已提权，或 TUN 服务就绪，首次会询问服务）；其他平台恒为 true |
+| `get_tun_privilege` | -- | `TunPrivilege { runningCorePrivileged, serviceRunsCore }` | Windows：当前内核是否已有管理员权限、服务能否运行本安装的内核（托管内核名且在本地盘）；其他平台均为 false |
+| `get_tun_service_status` | -- | `TunServiceStatus { state, version?, detail? }` | TUN 服务状态：`ready` / `not_installed` / `not_authorized` / `outdated` / `unavailable` / `unsupported` |
+| `install_tun_service` | -- | `Result<TunServiceStatus, String>` | 经一次 UAC 安装或升级 TUN 服务并允许当前账户使用；`coreStopped` 表示服务中的内核被停止、需要重启；错误 `canceled` / `not_admin_user` / `service_missing` / `unsupported` / `install_failed: …`（内核已停止时带 `core_stopped: ` 前缀） |
+| `uninstall_tun_service` | -- | `Result<bool, String>` | 经一次 UAC 移除 TUN 服务；返回内核是否曾在服务中运行（已随服务停止，调用方需重启内核） |
 | `apply_windows_tcp_optimizations` | -- | `Result<(), String>` | Windows TCP 参数优化 |
 
 ### 7. 网络优化
@@ -959,13 +970,13 @@ fn encrypt_persistent_string(s: &str, key_bytes: &[u8], persisted: bool) -> Resu
 | `script_execute_write` | `script, script_name` | `Result<Value, String>` | 执行并写回配置、热重载（5 次 / 10s） |
 | `script_validate` | `script` | `Result<bool, String>` | 校验脚本 |
 | `script_get_sandbox` | -- | `Result<Value, String>` | 沙箱配置 |
-| `script_set_sandbox` | `allow_network, allow_filesystem, allow_child_process, allow_workers` | `Result<(), String>` | 设置沙箱配置 |
+| `script_set_sandbox` | `allow_network, allow_filesystem, allow_child_process, allow_workers` | `Result<(), String>` | 记录沙箱预检标志（不赋予能力，INFO 日志） |
 | `script_get_limits` | -- | `Result<Value, String>` | 资源限制 |
 | `script_set_limits` | `max_execution_time_ms?, max_memory_bytes?, max_loop_iterations?, max_recursion_depth?` | `Result<(), String>` | 设置资源限制 |
-| `script_grant_plugin` | `plugin_id, allow_network, allow_filesystem` | `Result<(), String>` | 授予插件权限 |
-| `script_revoke_plugin` | `plugin_id` | `Result<(), String>` | 撤销插件权限 |
-| `script_check_plugin_permission` | `plugin_id, permission` | `Result<bool, String>` | 检查插件权限 |
-| `script_is_sandbox_safe` | -- | `Result<bool, String>` | 沙箱是否处于安全配置 |
+| `script_grant_plugin` | `plugin_id, allow_network, allow_filesystem` | `Result<(), String>` | 记录插件沙箱标志（仅记录） |
+| `script_revoke_plugin` | `plugin_id` | `Result<(), String>` | 删除插件沙箱标志记录 |
+| `script_check_plugin_permission` | `plugin_id, permission` | `Result<bool, String>` | 读取插件的某个沙箱标志 |
+| `script_is_sandbox_safe` | -- | `Result<bool, String>` | 预检标志是否全为严格默认值 |
 
 ### 21. 覆写系统
 
@@ -1141,7 +1152,7 @@ await listen('core-download-status', (event) => {
 
 - **级别**：Fatal / Error / Warn / Info
 - **模块**（11 个）：Core、Subscription、Prism、Config、Plugin、System、Updater、Override、Rule、Smart、Frontend
-- **错误码**：`codes` 模块中共 101 个（如 Subscription 号段的 `SUB_UA_INVALID` = 2017），按模块划分号段（Core 1000–1999、Subscription 2000–2999 … Frontend 11000–11999）
+- **错误码**：`codes` 模块中共 102 个（如 Subscription 号段的 `SUB_UA_INVALID` = 2017），按模块划分号段（Core 1000–1999、Subscription 2000–2999 … Frontend 11000–11999）
 - 消息中的应用数据路径在发出前被脱敏；开启 `log_app_enabled` 后同时写入 `logs/app/` 每日轮转文件
 
 ---
@@ -1153,7 +1164,7 @@ await listen('core-download-status', (event) => {
 ```rust
 /// 由 MihomoState(Mutex<CoreData>) 托管；字段私有，通过 getter/setter 访问
 pub struct CoreData {
-    process: Option<Child>,                     // 子进程句柄（macOS TUN 根进程时为 None）
+    process: Option<CoreChild>,                 // 内核进程：Local(Child)，或 Windows 上 Service(ServiceCore)（TUN 服务运行的内核）；macOS TUN 根进程时为 None
     last_secret: String,                        // API Secret（32 位字母数字）
     last_config_path: Option<String>,           // 当前订阅文件名
     last_custom_args: Option<Vec<String>>,      // 自定义启动参数
@@ -1232,7 +1243,7 @@ pub struct ReadLogResult {
 
 ### Settings -- 持久化设置
 
-`Settings`（`lib.rs`）序列化为 `{app_data_dir}/settings.json`，共 48 个字段，带 `schema_version` 自动迁移（当前版本 1）。主要分组：
+`Settings`（`lib.rs`）序列化为 `{app_data_dir}/settings.json`，共 48 个字段，带 `schema_version` 自动迁移（当前版本 2）。主要分组：
 
 | 分组 | 字段 |
 |------|------|
@@ -1382,7 +1393,7 @@ graph TD
 
 ## Rust 后端模块详解
 
-桌面端 Rust 代码位于 `apps/desktop/src-tauri/src/`，共 71 个 `.rs` 文件、约 7.79 万行（含测试）。`lib.rs` 声明 22 个顶层模块。
+桌面端 Rust 代码位于 `apps/desktop/src-tauri/src/`，共 72 个 `.rs` 文件、约 7.96 万行（含测试）。`lib.rs` 声明 23 个顶层模块。
 
 ### 文件树
 
@@ -1421,7 +1432,8 @@ src-tauri/src/
 ├── sys_proxy.rs               # 系统代理 + 所有权守卫
 ├── tray.rs (+ tray_tests.rs)  # 托盘图标与菜单
 ├── updater.rs                 # 内核 / Geo / 客户端更新、WebView 保持
-├── elevation.rs               # Windows 管理员重启（UAC）
+├── elevation.rs               # Windows 管理员重启（UAC）、经 UAC 运行 TUN 服务的安装 / 卸载
+├── service_mode.rs            # Windows TUN 服务的应用侧：状态探测、经服务启动 / 停止内核、安装与移除
 ├── process_icon.rs            # 连接进程的应用图标
 ├── deep_link.rs               # clash:// 解析与队列
 ├── global_shortcut.rs         # 全局快捷键
@@ -1448,6 +1460,7 @@ graph TB
     LIB --> UP["updater.rs<br/>更新"]
     LIB --> SP["sys_proxy.rs<br/>系统代理"]
     LIB --> ELEV["elevation.rs<br/>Windows 提权重启"]
+    LIB --> SVC["service_mode.rs<br/>Windows TUN 服务"]
     LIB --> PI["process_icon.rs<br/>应用图标"]
     LIB --> NCO["network_coordinator/<br/>网络切换协调"]
     LIB --> RT["runtime_dns.rs · speed_test.rs<br/>运行时 DNS · 测速 / 出口 IP / 解锁检测"]
@@ -1493,7 +1506,7 @@ graph TB
 
 ### lib.rs -- 应用入口与生命周期
 
-`lib.rs`（约 4,380 行）是 Rust 后端的入口文件。
+`lib.rs`（约 4,420 行）是 Rust 后端的入口文件。
 
 | 职责 | 说明 |
 |------|------|
@@ -1523,7 +1536,7 @@ flowchart TD
     F4 --> F5["PrismState / 订阅调度器 / 网络协调器"]
     F5 --> F6["init_tray<br/>Windows 监听任务栏主题"]
     F6 --> F7["处理命令行 deep link<br/>Windows 武装 WebView2 崩溃恢复"]
-    F7 --> G["on_window_event + invoke_handler（205 个命令）"]
+    F7 --> G["on_window_event + invoke_handler（211 个命令）"]
     G --> H["build + run 事件循环<br/>ExitRequested / Exit / Resumed"]
 
     style A fill:#fff3e0,stroke:#e65100,color:#bf360c
@@ -1535,12 +1548,12 @@ flowchart TD
 
 ### core_manager.rs → core/ 模块
 
-`core_manager.rs`（约 105 行）通过 `#[path = "core/mod.rs"] pub mod core;` 引入 `core/` 目录，并 re-export 常用函数、类型与常量。`core/` 共 15 个 `.rs` 文件、约 2.59 万行。
+`core_manager.rs`（约 105 行）通过 `#[path = "core/mod.rs"] pub mod core;` 引入 `core/` 目录，并 re-export 常用函数、类型与常量。`core/` 共 15 个 `.rs` 文件、约 2.65 万行。
 
 | 子模块 | 行数 | 职责 |
 |--------|------|------|
-| `mod.rs` | ~435 | 共享类型（`CoreData`、`MihomoState`、`AppPaths`、`ConfigInfo`、`ProxyEndpoint`、`CoreStartResult`、`ReadLogResult`）、启动锁（`CORE_START_LOCK`、`wait_for_start_lock`）、全局原子变量、re-export |
-| `core_process.rs` | ~6,320 | 内核启动 / 停止 / 版本 / uptime、运行配置生成与全局偏好注入、`mihomo -t` 预检、认证健康检查、孤儿进程防护（Windows Job Object / Unix 进程组 + `PR_SET_PDEATHSIG`）、便携模式路径、内核日志文件的打开与清理（见下文「内核日志文件」） |
+| `mod.rs` | ~485 | 共享类型（`CoreData`、`CoreChild`（本地子进程或 Windows TUN 服务运行的内核）、`MihomoState`、`AppPaths`、`ConfigInfo`、`ProxyEndpoint`、`CoreStartResult`、`ReadLogResult`）、启动锁（`CORE_START_LOCK`、`wait_for_start_lock`）、全局原子变量、re-export |
+| `core_process.rs` | ~6,670 | 内核启动 / 停止 / 版本 / uptime、启动方式选择（`CoreLauncher::Local` / Windows `Service`）与服务无响应时的本地回退、经服务启动前计算内核 SHA-256、自定义参数校验（`validate_custom_args`、`find_reserved_core_arg`）、运行配置生成与全局偏好注入、`mihomo -t` 预检、认证健康检查、孤儿进程防护（Windows Job Object / Unix 进程组 + `PR_SET_PDEATHSIG`）、便携模式路径、内核日志文件的打开与清理（见下文「内核日志文件」） |
 | `subscription.rs` | ~6,850 | 订阅下载（三层策略、DNS pinning、细粒度错误分类、URL 脱敏）、`switch_mode` / `switch_global_node` 的实现、临时全局模式的恢复标记与校准 |
 | `subscription_scheduler.rs` | ~770 | 按每个订阅的间隔后台自动更新；保存后向主窗口发出 `subscription-updated`，并比较更新前后解析出的 YAML 判断配置内容是否变化 |
 | `fetch_util.rs` | ~1,350 | HTTP 客户端构建、SSRF 错误类型、重定向上限、经托管内核的代理回退 |
@@ -1566,7 +1579,7 @@ flowchart TD
 | `rule_library.rs` | ~1,510 | 规则库文件 CRUD、导入（文本 / 文件 / URL）、从订阅提取，保存前统一 YAML 清洗 |
 | `rule_groups.rs` | ~170 | 规则分组与自动应用开关 |
 | `plugin_commands.rs` | ~250 | 插件发现 / 加载 / 启停 / 钩子 / 权限 |
-| `script_commands.rs` | ~390 | 脚本沙箱执行、写回、沙箱与资源限制、插件权限 |
+| `script_commands.rs` | ~500 | 脚本沙箱执行、写回、资源限制，沙箱预检标志与插件标志的记录 |
 | `smart_commands.rs` | ~275 | 智能节点评分 / 排名 / 配置 |
 | `smart_state.rs` | ~450 | Smart 状态异步持久化（WAL + DashMap + mpsc） |
 | `failover_commands.rs` | ~175 | 自动故障转移策略 |
@@ -1602,6 +1615,7 @@ Windows 上 TUN 需要提权进程（内核要创建 Wintun 适配器并改写�
 - 新实例通过 `--zephyr-wait-pid=<pid>` 等待旧实例退出（最多 15 秒，超时则终止旧实例），避免 single-instance 插件把它交回旧实例。
 - 仅对 UAC 拆分令牌的管理员账户（`can_elevate_as_self`）提供该功能；标准账户提权会以另一个用户身份运行，丢失原用户的数据目录。
 - 提权实例运行时，普通启动会被转发给它。
+- `run_elevated_and_wait`（v2.6.5）：在工作线程上初始化 COM 后经 `ShellExecuteExW` + `runas` 运行 TUN 服务程序的 `install` / `uninstall`，隐藏窗口并等待退出码（`service_mode` 给出 120 秒上限）；用户拒绝 UAC 时返回 `canceled`。
 - macOS 改为以 root 重启内核本身，Linux 为内核二进制授予 capabilities；这两个平台上相关命令为空实现。
 
 ### process_icon.rs -- 应用图标
@@ -1674,7 +1688,7 @@ flowchart TD
 
 | 模块 | 职责 |
 |------|------|
-| `backend_event.rs` | `BackendEvent`、`emit_error!/emit_warn!/emit_info!` 宏、101 个错误码、路径脱敏、应用日志写入、`lock_critical` / `lock_best_effort` 锁辅助 |
+| `backend_event.rs` | `BackendEvent`、`emit_error!/emit_warn!/emit_info!` 宏、102 个错误码、路径脱敏、应用日志写入、`lock_critical` / `lock_best_effort` 锁辅助 |
 | `core_event_bridge.rs` | 实现 `zephyr-core` 的 `CoreEventCallback`，把 core crate 事件转发到 Tauri |
 | `deep_link.rs` | 解析 `clash://install-config`，名称清洗（路径穿越、Windows 保留名、长度 128），排队投递 |
 | `global_shortcut.rs` | 注册 / 注销全局快捷键，触发时发出 `global-shortcut`；`KNOWN_ACTIONS` 列出 6 个可绑定的动作（与前端 `SUPPORTED_ACTIONS` 一致）。更换组合键时先释放旧键，系统不肯释放就保留原登记并报错；同一动作再次注册相同组合键时直接返回成功；插件已不再持有的组合键视为已释放 |
@@ -1685,6 +1699,7 @@ flowchart TD
 | `runtime_dns.rs` | 运行时 DNS 覆盖层（见[运行时 DNS 覆盖层](#运行时-dns-覆盖层)）、`switch_proxy_node`、读取已确认的 `tunnels` |
 | `speed_test.rs` | 向运行配置注入隐藏 select 组 `ZEPHYR-SPEED-TEST` 与 loopback mixed 监听器 `zephyr-speed-test`，经其选择节点并下载测速（每 500ms 发出 `speed-test-progress`）；出口 IP 查询；配置变化时发出 `diagnostics-invalidated`；AI / 流媒体解锁检测命令（`unlock_check` 等，调用 `zephyr-unlock`），其取消代数与出口 IP 查询分开 |
 | `uwp_loopback.rs` | Windows UWP 应用环回免除 |
+| `service_mode.rs` | Windows TUN 服务的应用侧（v2.6.5）：缓存服务是否可用（不可用时 60 秒后再询问）与当前内核是否有管理员权限（`running_core_tun_capable`，供 `to_global_prefs` 与托盘使用）；`launcher_for` 决定内核经服务还是本地启动；`hash_core` 计算内核 SHA-256（最长 20 秒），`spawn_core` / `stop_core` 经管道启动 / 停止内核（`spawn_core` 随请求发送哈希，并核对服务回报的哈希，不符时结束该内核并返回 `tun_service_core_changed`），服务无响应时标记为不可用并发出 `CORE_SERVICE_UNREACHABLE`（1015）；`ServiceCore` 以服务复制来的进程句柄等待与结束内核，丢弃时关闭连接让服务停止内核；`install` / `uninstall` 经 UAC 运行随包分发的 `service\zephyr-service.exe`。便携版不使用服务 |
 | `windows_window_guard.rs` | Windows 专用（v2.6.2）。主窗口子类：拖动标题栏或边框后未进入系统移动 / 缩放循环时，补发 `WM_EXITSIZEMOVE`，避免窗口此后再也拖不动（规避 tao 的 `dragging` 状态卡住，源码注释记为 tao 0.37.3 的问题）。会话结束监听：启动时创建隐藏的顶层窗口接收 `WM_ENDSESSION`（轻量模式销毁主窗口后仍有效），确认注销 / 关机时停止 WebView2 看门狗与网络协调器，被取消的关机不处理 |
 | `webview_recovery.rs` | Windows WebView2 崩溃恢复。第一层监听 `ProcessFailed`：渲染进程退出时 reload（10 秒内 3 次升级为重建窗口），30 秒内连续 3 次无响应强制 reload，GPU 进程 60 秒内退出 5 次升级为重建窗口，浏览器进程退出时重建窗口。第 1.5 层在显示窗口前于主线程外探测浏览器进程健康，并由每 5 秒一次的看门狗处理「所有线程挂起」的僵尸 `msedgewebview2.exe`：主窗口同时无响应时 2 个周期（浏览器窗口仅挂起未暂停时为 4 个周期）即结束该进程以解除主线程死锁，主窗口正常时连续 3 个周期（约 15 秒）也会主动结束它。进程身份按窗口代次、PID 与创建时间核对，不会误杀无关进程 |
 
@@ -1724,30 +1739,45 @@ AI 与流媒体解锁检测库（8 个 `.rs` 文件，约 1.03 万行），桌�
 | `http.rs` | 精简 HTTP 层：响应体上限 16 MiB、默认不跟随重定向（需要时只跟随到公网主机）、按主机缓存 `/cdn-cgi/trace` |
 | `drift.rs` · `bin/zephyr-unlock.rs` | `zephyr-unlock` CLI：直接运行检测，或用 `drift` 子命令重新抓取官方名单并回放回应特征；由 `.github/workflows/unlock-drift.yml` 每日运行 |
 
+### crates/service -- zephyr-service
+
+Windows TUN 服务（21 个 `.rs` 文件，含 `build.rs`，约 5,200 行）。库部分为纯逻辑，所有平台都编译与测试；服务程序 `zephyr-service.exe`（`install` / `uninstall` / `run`）只在 Windows 上工作，其他平台只提示「runs on Windows only」。桌面端以路径依赖引用它（`service_mode.rs` 用其协议与管道客户端；`core_args` 在所有平台上用于校验自定义参数）。信任模型见 [[Security]] 第十二层。
+
+| 模块 | 职责 |
+|------|------|
+| `protocol.rs` | 管道协议：每行一个 JSON（上限 64 KiB），请求 `Hello` / `StartCore` / `StopCore` / `Status`，`PROTOCOL_VERSION = 1`（`StartCore` 可选字段 `expected_core_sha256`、`Started.core_sha256`、错误码 `core_changed`）；服务名 `ZephyrService`、管道 `\\.\pipe\zephyr-service`、唯一可运行的 `zephyr-mihomo.exe`、自定义控制码 128 |
+| `core_args.rs` | 保留的自定义内核参数（`RESERVED_FLAGS`，11 个）、`first_reserved`、`without_reserved`（设置迁移用） |
+| `validate.rs` | `StartCore` 请求校验：内核目录必须是调用者自己的、日志必须是 `.log` 文件、参数个数与长度上限、期望哈希须为 64 位十六进制 |
+| `layout.rs` · `security.rs` | `%ProgramData%\Zephyr\service` 目录布局与 `AuthorizedUsers` 注册表值；服务、管道与目录的 SDDL |
+| `copy.rs` · `start_tickets.rs` · `timeouts.rs` | 内核的哈希校验（`verify_core`）与副本复制（上限 256 MiB）；并发启动 / 停止的先后判定；应用侧各调用与哈希计算的超时 |
+| `build.rs` | Windows 上为 `zephyr-service.exe` 嵌入版本资源（产品名与版本取自 `apps/desktop/src-tauri/tauri.conf.json`），代码签名策略要求 |
+| `client.rs` · `client_error.rs` · `win.rs` | 应用侧管道客户端（重叠 I/O，超时以 `CancelIoEx` 取消，写入前校验服务端 PID）与错误分类；共用的 Win32 辅助 |
+| `server/` | 服务程序：`install.rs`（安装 / 升级 / 卸载）、`pipe.rs`（每个连接一个线程）、`token.rs`（调用者身份、模拟与提升令牌）、`launch.rs`（以提升令牌启动内核并放入 Job Object）、`runtime.rs`（服务控制与每个账户的内核）、`log.rs`（`service.log`，1 MB 轮转） |
+
 ---
 
 ## 前端架构
 
-Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也不经过打包器：`tauri.conf.json` 的 `frontendDist` 直接指向 `apps/desktop/src`。自有代码共 **141 个** ES Module（不含测试与预构建第三方库）：
+Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也不经过打包器：`tauri.conf.json` 的 `frontendDist` 直接指向 `apps/desktop/src`。自有代码共 **145 个** ES Module（不含测试与预构建第三方库）：
 
 | 位置 | 数量 | 内容 |
 |------|:----:|------|
 | `src/` 根目录 | 6 | `main.js`、`api.js`、`websocket.js`、`i18n.js`、`rules.js`、`latency-defaults.js` |
-| `src/ui/` | 104 | 73 个顶层模块 + `settings/` 15 + `editor/` 4 + `rule-library/` 5 + `unlock/` 7 |
+| `src/ui/` | 107 | 75 个顶层模块 + `settings/` 16 + `editor/` 4 + `rule-library/` 5 + `unlock/` 7 |
 | `src/modules/` | 5 | `connections.js`、`traffic-chart.js`、`backend-events.js`、`startup-rebuild.js`、`subscription-events.js` |
-| `src/utils/` | 25 | 工具模块 |
+| `src/utils/` | 26 | 工具模块 |
 | `src/types/` | 1 | `guards.js`（另有 `guards.d.ts`、`tauri.d.ts`） |
 
-预构建第三方库：`cm6.bundle.js`（CodeMirror 6，由 `ui/editor/cm6-entry.js` 经 esbuild 打包）、`js-yaml.min.js`。测试为与源码同目录的 134 个 `*.test.js`（Vitest + happy-dom），`src/test/index-dom.js` 为测试辅助。
+预构建第三方库：`cm6.bundle.js`（CodeMirror 6，由 `ui/editor/cm6-entry.js` 经 esbuild 打包）、`js-yaml.min.js`。测试为与源码同目录的 140 个 `*.test.js`（Vitest + happy-dom），`src/test/index-dom.js` 为测试辅助。
 
 ### 核心模块（src/ 根目录）
 
 | 模块 | 行数 | 职责 |
 |------|------|------|
-| `main.js` | ~1,015 | 应用初始化编排、内核启动与 TUN 失败回退、自动更新检查、唤醒重启后的恢复、心跳 |
+| `main.js` | ~1,020 | 应用初始化编排、内核启动与 TUN 失败回退、自动更新检查、唤醒重启后的恢复、心跳 |
 | `api.js` | ~1,930 | Tauri IPC 桥接（`window.__TAURI_INTERNALS__`）、`listen()`、Mihomo REST API 封装、`ApiError` |
 | `websocket.js` | ~495 | `/traffic` 流连接管理（fetch ReadableStream）、状态机、指数退避重连（1s 起，最多 30s、15 次）、30s 静默判定断线 |
-| `i18n.js` | ~19,240 | 14 种语言翻译（en、zh、ja、ko、ru、es、fa、tk、my、ar、ur、sw、tr、vi）与运行时切换 |
+| `i18n.js` | ~19,650 | 14 种语言翻译（en、zh、ja、ko、ru、es、fa、tk、my、ar、ur、sw、tr、vi）与运行时切换 |
 | `rules.js` | ~95 | Shadowrocket 规则转 Clash 规则 |
 | `latency-defaults.js` | ~10 | 内置延迟测试地址（`https://www.gstatic.com/generate_204`）与地址规范化 |
 
@@ -1757,7 +1787,7 @@ Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也�
 
 | 模块 | 行数 | 职责 |
 |------|------|------|
-| `settings.js` | ~4,630 | 设置页主逻辑 |
+| `settings.js` | ~4,650 | 设置页主逻辑 |
 | `settings/subscriptions.js` | ~3,210 | 订阅列表、添加 / 更新 / 排序；定时更新后把新内容原地热重载进运行中的内核（`reloadScheduledProfile`） |
 | `settings/webrtc-protection.js` | ~505 | 「WebRTC 防泄漏」开关：开启前确认，保存后重建运行配置，按返回的 `webrtc_protection_active` 提示是否生效 |
 | `settings/auto-switch.js` | ~395 | 节点自动切换等代理行为开关 |
@@ -1776,15 +1806,15 @@ Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也�
 | `console-home.js` | ~3,070 | 控制台首页（信息密集型仪表盘） |
 | `home-stats.js` · `home-node-picker.js` · `home-profile.js` · `status-ring.js` | — / ~915 / ~310 / — | 极简首页数据条；从当前节点栏向上展开的节点列表；流量卡片左上角的订阅菜单（含用量与剩余天数）；环形进度指示 |
 | `speed-test.js` · `exit-ip.js` · `node-details.js` | ~600 / ~360 / ~485 | 代理页下载测速（监听 `speed-test-progress`）；当前节点的出口 IP（设置「显示 IP 地址」，默认关闭）；从 IP 行打开的「节点详情」卡片 |
-| `unlock/page.js` · `unlock/runner.js` · `unlock/entry.js` · `unlock/model.js` | ~950 / ~1,110 / ~340 / ~300 | 解锁检测页（单节点 / 多节点对比）；检测队列与结果（逐节点、节点内最多 6 项并发，结果只存内存）；首页与代理页入口；后端结论到「可用 / 官方拒绝 / 仅自制剧 / 待定」的映射（另有 `icons.js`、`logos.js`、`mark.js`） |
+| `unlock/page.js` · `unlock/runner.js` · `unlock/entry.js` · `unlock/model.js` | ~995 / ~1,110 / ~340 / ~300 | 解锁检测页（单节点 / 多节点对比）；检测队列与结果（逐节点、节点内最多 6 项并发，结果只存内存）；首页与代理页入口；后端结论到「可用 / 官方拒绝 / 仅自制剧 / 待定」的映射（另有 `icons.js`、`logos.js`、`mark.js`） |
 | `conn-rule.js` | ~1,435 | 连接详情中命中的规则，提供「编辑规则」与「添加规则」 |
-| `no-subscription.js` · `core-error.js` | — | 无订阅状态；内核启动失败的页内错误卡片（含重试） |
+| `no-subscription.js` · `core-error.js` | — | 无订阅状态；内核启动失败的页内错误卡片（含重试；失败原因是已保存的保留参数时说明是哪一个，重试前先删除它） |
 | `rule-library.js` | ~2,660 | Prism 规则库页面 |
 | `rule-library/yaml-utils.js` · `rule-library/rule-form.js` | ~805 / ~270 | 规则文件 YAML 解析与重建；规则表单共享组件 |
 | `rule-library/active-rules.js` · `rule-library/write-queue.js` · `rule-library/yaml-schema.js` | ~135 / ~5 / ~45 | 内核 `/rules` 中正在运行的规则分组展示；规则卡片与规则库共用的串行读写队列；自定义 YAML 标签的识别与保留 |
 | `plugins.js` | ~2,550 | 覆写管理（订阅页） |
-| `plugins-smart.js` | ~725 | 插件 / 脚本 / Smart / Failover 页面逻辑 |
-| `prism.js` | ~750 | Prism IPC 包装器 |
+| `plugins-smart.js` | ~665 | 插件 / 脚本 / Smart / Failover 页面逻辑（不再提供沙箱标志设置） |
+| `prism.js` | ~765 | Prism IPC 包装器 |
 | `editor/` | — | CodeMirror 6 编辑器工厂、Prism DSL 高亮与补全 |
 | `logs.js` · `log-highlight.js` · `app-log-format.js` | ~1,180 / ~230 / ~215 | 日志页（虚拟滚动）；日志行渲染与搜索高亮；应用日志格式化 |
 | `advanced.js` · `rules.js` · `dns-shared.js` · `dns.js` | — | 高级配置编辑；自定义规则；DNS 配置与重写（单一来源） |
@@ -1800,7 +1830,9 @@ Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也�
 | `network-change.js` | 订阅 / 模式 / TUN 变化开始时计数，让排队中的节点切换得知期间发生过变化 |
 | `config-update.js` | 统一解读 `update_config` 返回的 `ConfigUpdateResult` 并提示用户 |
 | `sysproxy-bypass.js` | 系统代理绕过列表的存取与 `buildBypassString` 拼接 |
-| `modes.js` · `tun.js` · `tun-status.js` · `sysproxy.js` | 运行模式、TUN（含 Windows 管理员重启入口）、系统代理开关 |
+| `modes.js` · `tun.js` · `tun-status.js` · `sysproxy.js` | 运行模式、TUN（含 Windows TUN 服务安装与管理员重启入口）、系统代理开关 |
+| `tun-privilege.js` · `settings/tun-service.js` | Windows：TUN 需要管理员权限时的选择对话框（安装 / 更新 TUN 服务、以管理员身份重启）；设置页「TUN 服务」一行（状态、安装 / 更新 / 移除，经 Bus 事件 `TUN_SERVICE_CHANGED` 与 TUN 开关同步） |
+| `core-args.js` | 自定义启动参数：解析输入框、调用 `find_reserved_core_arg`、识别 `reserved_core_arg: ` 错误、删除已保存的保留参数 |
 | `tray.js` | 托盘事件监听、10s 统一同步、代理环境变量格式 |
 | `network-optim.js` | 网络优化开关 |
 | `deep-link.js` · `link-dialog.js` | `clash://` 处理；链接输入对话框 |
@@ -1842,6 +1874,7 @@ Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也�
 | `logger.js` · `frontend-log.js` | 分级日志；转发到后端应用日志 |
 | `format.js` · `intl-cache.js` | 大小 / 速度 / 时间格式化；Intl 实例缓存 |
 | `virtual-scroll.js` · `keyed-list.js` | 虚拟滚动；轮询表格的 keyed 列表协调 |
+| `dom-morph.js` | `morphChildren`：按新标记原地修补容器的子节点（按 `data-key` / `id` 匹配，保留滚动位置、焦点与进行中的动画），解锁检测页重绘使用 |
 | `focus-trap.js` · `roving-tabindex.js` · `context-menu.js` | 模态框焦点陷阱；列表键盘导航；右键菜单 |
 | `page-visibility.js` · `cleanup-registry.js` | 页面不可见时暂停计时器 / RAF；统一资源清理 |
 | `sequential.js` · `debounce.js` · `throttle.js` | 同 key 顺序执行；防抖；节流 |
@@ -1853,7 +1886,7 @@ Zephyr 前端采用原生 JavaScript 构建，无任何前端框架依赖，也�
 
 | 包 | 职责 |
 |----|------|
-| `@zephyr/shared` | `src/index.js` 导出 23 个命名空间（CORE、CONFIG_FILES、SYS_PROXY、TUN、TRAY、UPDATER、SETTINGS、PRISM、RULE、OVERRIDE、NETWORK_COORDINATOR 等）共 204 个 IPC 命令名，并合并为 `COMMANDS`（已注册命令中唯一未收录的是 `script_execute_write`）。前端调用 `invoke()` 时统一引用它，为将来 tauri-specta 自动生成做准备 |
+| `@zephyr/shared` | `src/index.js` 导出 23 个命名空间（CORE、CONFIG_FILES、SYS_PROXY、TUN、TRAY、UPDATER、SETTINGS、PRISM、RULE、OVERRIDE、NETWORK_COORDINATOR 等）共 210 个 IPC 命令名，并合并为 `COMMANDS`（已注册命令中唯一未收录的是 `script_execute_write`）。前端调用 `invoke()` 时统一引用它，为将来 tauri-specta 自动生成做准备 |
 | `tokens` | 设计令牌（primitive / semantic / component JSON），经 style-dictionary 生成 `variables.css`、`theme.css` |
 | `scripts` | `check-i18n.js`：校验各语言翻译键 |
 
@@ -1964,6 +1997,7 @@ else {
 | `CORE_START_LOCK` | `core/mod.rs` | 内核启动互斥（`tokio::sync::Mutex`，经 `wait_for_start_lock` 获取；`update_config` 在整个热重载期间也持有） |
 | `CoreStartGuard` / `core_start_in_progress()` | `prism/pipeline.rs` | 内核启动 / 设置重载进行中的计数守卫：期间热重载目标与 Prism host 的 apply 直接失败（调用方稍后重试）；获取与释放时都会取消进行中的测速与出口 IP 查询 |
 | `TUN_TOGGLING` | `core/mod.rs` | TUN 切换互斥（`try_acquire_tun_toggle` / `release_tun_toggle`） |
+| `READINESS` / `RUNNING_CORE_PRIVILEGED` | `service_mode.rs` | Windows：TUN 服务是否可用的缓存（带代次，较早的探测结果不会覆盖较新的安装 / 移除 / 启动失败）；当前内核是否以管理员权限运行（内核写入 `CoreData` 时在同一把锁下记录，停止时清除） |
 | `PROFILE_CRYPTO_TRANSFORM` | `lib.rs` | 串行化订阅加密批处理与所有订阅写入；必须先于设置锁获取 |
 | `SettingsState` 互斥锁 | `lib.rs` | 设置的内存快照；写入先持久化，成功后才发布到内存 |
 | `RUN_CONFIG_LOCK` | `prism/pipeline.rs` | 串行化 run_config.yaml 的写回（`update_config` 最多等待 3 秒） |
@@ -2051,15 +2085,15 @@ graph TD
 | `rand` | 0.10.1 | 随机数 |
 | `zip` / `flate2` / `tar` | 9.0 / 1 / 0.4 | 解压与备份 |
 | `minisign` | 0.11 | 客户端更新签名校验 |
-| `clash-prism-core` / `-extension` / `-plugin` / `-script` / `-smart` | 0.1.5 / 0.1.9（watcher） / 0.1.1 / 0.1.3 / 0.1.1 | Prism Engine |
+| `clash-prism-core` / `-extension` / `-plugin` / `-script` / `-smart` | 0.3.1（`-extension` 启用 watcher） | Prism Engine（脚本运行时 `rquickjs` 0.15） |
 | `dashmap` / `chrono` / `toml` / `arboard` | 6.0 / 0.4 / 1.1 / 3.3 | 并发 Map、时间、TOML、剪贴板（Linux 启用 Wayland） |
 | `windows-sys` / `winreg` / `webview2-com` | 0.101 / 0.56 / =0.39.1 | Windows API；webview2-com 固定为与 tauri/wry 一致的版本 |
 | `plist` | 1 | macOS：读取 `.app` 的 Info.plist（应用图标） |
 | `libc` / `glib` | 0.2 / ≥0.20 | Unix：`PR_SET_PDEATHSIG` 等 |
 | `unicode-normalization` | 0.1 | 订阅文件名的 Unicode 规范化比较 |
-| `zephyr-core` / `zephyr-unlock` | 0.1.0（路径依赖） | 共享纯逻辑；AI 与流媒体解锁检测 |
+| `zephyr-core` / `zephyr-unlock` / `zephyr-service` | 0.1.0（路径依赖） | 共享纯逻辑；AI 与流媒体解锁检测；Windows TUN 服务的协议、管道客户端与自定义参数规则 |
 
-工具链固定为 Rust 1.100.1（`rust-toolchain.toml`），crate 声明 `rust-version = "1.95"`。截至 v2.6.4 的 `Cargo.lock` 中，`tauri` 解析为 2.13.1、`reqwest` 0.13.5、`tokio` 1.55.0。`crates/core` 依赖 `aes-gcm` 0.11、`rand` 0.10、`thiserror` 2、`memchr` 2、`uniffi` 0.33（可选）以及 `clash-prism-core` / `clash-prism-smart`。
+工具链固定为 Rust 1.100.1（`rust-toolchain.toml`），crate 声明 `rust-version = "1.95"`。截至 v2.6.5 的 `Cargo.lock` 中，`tauri` 解析为 2.13.1、`reqwest` 0.13.5、`tokio` 1.55.0、`rquickjs` 0.15.0。`crates/core` 依赖 `aes-gcm` 0.11、`rand` 0.10、`thiserror` 2、`memchr` 2、`uniffi` 0.33（可选）以及 `clash-prism-core` / `clash-prism-smart`。
 
 ### 前端（package.json）
 
